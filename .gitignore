@@ -1,0 +1,33 @@
+# Gradle
+.gradle/
+.gradle-home/
+.kotlin/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android
+local.properties
+.android-home/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.hprof
+
+# Signing (never commit these)
+*.jks
+*.keystore
+keystore.properties
+
+# IDE
+.idea/
+*.iml
+
+# Scratch space used while working (never part of the project)
+.scratch/
+
+# OS
+.DS_Store
+AGENTS.md
+docs

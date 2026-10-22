@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Semantic Photo Search</string>
+    <string name="home_placeholder">Search your photos by description.</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_open_content_description">Open settings</string>
+    <string name="back_content_description">Back</string>
+    <string name="developer_options_entry">Developer</string>
+    <string name="developer_options_title">Developer tools</string>
+    <string name="developer_options_placeholder">Developer tools arrive with the later slices.</string>
+</resources>

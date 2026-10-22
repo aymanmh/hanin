@@ -1,0 +1,44 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.ui
+
+import androidx.compose.runtime.Composable
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
+import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object Home : NavKey
+
+@Serializable
+data object Settings : NavKey
+
+@Composable
+fun PhotoSearchNavDisplay(developerOptions: DeveloperOptions) {
+    val backStack = rememberNavBackStack(Home)
+
+    NavDisplay(
+        backStack = backStack,
+        onBack = { backStack.removeLastOrNull() },
+        entryProvider =
+            entryProvider<NavKey> {
+                entry<Home> {
+                    HomeScreen(onOpenSettings = { backStack.add(Settings) })
+                }
+                entry<Settings> {
+                    SettingsScreen(
+                        developerOptions = developerOptions,
+                        onBack = { backStack.removeLastOrNull() },
+                        onOpenDeveloperOptions = { key: NavKey -> backStack.add(key) },
+                    )
+                }
+                developerOptions.registerEntries(scope = this, onBack = { backStack.removeLastOrNull() })
+            },
+    )
+}

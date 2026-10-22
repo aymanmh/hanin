@@ -1,0 +1,14 @@
+# Semantic Photo Search
+
+Semantic Photo Search is an Android app that finds photos by describing them: you type what you
+are looking for and the app ranks your pictures by meaning rather than by file name or album. The
+embeddings are computed on the phone with EmbeddingGemma 2 and LiteRT-LM; there are no accounts, no
+cloud and no analytics. Phase 1 is photos only, and the app requires a 64-bit ARM device running
+Android 13 or newer. The project is licensed under GPL-3.0.
+
+To build, install a JDK 21 and the Android SDK pieces listed in `scripts/setup-host.sh` (run
+`./scripts/setup-host.sh --check` to see what is missing), then run `./gradlew check` and one of
+`./gradlew :app:assembleDebug`, `:app:assembleBenchmark` or `:app:assembleRelease`. The Gradle
+wrapper pins the toolchain, so no global Gradle install is needed. The model file is not committed
+and is not bundled in the APK: it is downloaded at runtime on first use, so the build works without
+it and no model ever enters the repository.
