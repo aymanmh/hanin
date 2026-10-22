@@ -1,0 +1,96 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.domain
+
+import kotlinx.coroutines.flow.Flow
+
+/** Ranking over the in-memory search cache (§3.5). Implemented by SearchCache in :data. */
+interface VectorSearch {
+    /** Best first, at most [k]. Rows outside [filters] or in [exclude] are never considered. */
+    suspend fun topK(
+        query: Embedding,
+        filters: SearchFilters,
+        k: Int,
+        exclude: Set<MediaId> = emptySet(),
+    ): List<ScoredPhoto>
+
+    /** Rows whose tokenized name matches every word (FileNameMatcher.matches); filtered; newest first; at most [cap]. */
+    suspend fun nameMatches(
+        queryWords: List<String>,
+        filters: SearchFilters,
+        cap: Int,
+    ): List<MediaId>
+}
+
+enum class ModelStatus {
+    READY,
+    MISSING,
+}
+
+/** Model file on the device. Implemented by ModelFilesImpl in :data. */
+interface ModelFiles {
+    /** By file size against the pinned size. Cheap; never hashes. */
+    fun status(): ModelStatus
+
+    /** Full SHA-256 against the pinned hash (~1–2 s). Stores model_file_sha256 on success. */
+    suspend fun verify(): Boolean
+}
+
+/** Indexing state that is not a user setting. Implemented over DataStore (§4) in :data. */
+interface IndexRunStore {
+    suspend fun pendingMassRemoval(): PendingMassRemoval?
+
+    suspend fun setPendingMassRemoval(value: PendingMassRemoval?)
+
+    /** Volume -> version. */
+    suspend fun mediaStoreVersions(): Map<String, String>
+
+    suspend fun setMediaStoreVersions(versions: Map<String, String>)
+
+    suspend fun lastAccessLevel(): PhotoAccess?
+
+    suspend fun setLastAccessLevel(access: PhotoAccess)
+
+    /** 0 before the first diff. */
+    suspend fun lastEligibleCount(): Int
+
+    suspend fun setLastEligibleCount(count: Int)
+
+    /** 0 = never. */
+    suspend fun lastUpdateCompletedMs(): Long
+
+    suspend fun setLastUpdateCompletedMs(ms: Long)
+
+    val bulkIndexInProgress: Flow<Boolean>
+
+    suspend fun setBulkIndexInProgress(value: Boolean)
+
+    val userPaused: Flow<Boolean>
+
+    suspend fun setUserPaused(value: Boolean)
+}
+
+data class PendingMassRemoval(
+    val count: Int,
+    val firstSeenMs: Long,
+)
+
+/** Active pause reasons. Slice 4 binds an always-empty implementation; slice 5 the real one. */
+interface PauseConditions {
+    val active: Flow<Set<PauseReason>>
+}
+
+/** Implemented by IndexingCoordinator in :data. */
+interface IndexingControl {
+    /** Drop/start rules of runtime-behaviour.md §1 apply. */
+    fun request(trigger: IndexTrigger)
+
+    /**
+     * Stops any active run at the next photo boundary, waits for it to end, and runs [block]
+     * while no run can start. Triggers arriving meanwhile are dropped.
+     */
+    suspend fun <T> withIndexingStopped(block: suspend () -> T): T
+}

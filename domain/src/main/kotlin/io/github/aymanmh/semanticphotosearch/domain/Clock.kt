@@ -5,12 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.domain
 
-import org.junit.Assert.assertTrue
-import org.junit.Test
-
-class ModuleSmokeTest {
-    @Test
-    fun moduleIsSetUp() {
-        assertTrue(true)
-    }
+/** Wall-clock time in ms. `:data` binds the system clock; tests use FakeClock. */
+fun interface Clock {
+    fun nowMs(): Long
 }
