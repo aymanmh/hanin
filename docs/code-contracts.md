@@ -1,0 +1,728 @@
+# Code contracts
+
+Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding LLM implements **against these**; changing a signature is a spec change, not an implementation detail. Runtime behaviour (state machines, MediaStore, download, manifest) is in `runtime-behaviour.md`. Written 2026-10-22 from `spec.md`, `toolchain-versions.md` and the benchmark app's `LiteRtRuntime.kt` / `EmbeddingRuntime.kt`.
+
+> **Rev. 2 (2026-10-22, after slice 1):** added `Clock` and the port interfaces of §1.5a; use cases are implemented in `:domain`; revised use-case constructors; `IndexProgress.abort`; `EmbedderFactory.descriptorFor`; `ModelEngine.unload`; `VectorIndex.get`/`indexedVolumes`; `IndexDiff` `rebuiltVolumes`; ETA in active time; query extension stripping; year boundaries; three new DataStore keys.
+>
+> **Rev. 2.1 (2026-10-22, slice-1 follow-up review):** ETA rule order made explicit (§1.8); `queryWithoutYear` strips the separators around the year (§1.8); `indexedFraction` written as float division (§1.9); new `ImageDecodeException` and an exact failure classification for `RunIndexing` (§1.5, §1.9).
+>
+> **Rev. 2.2 (2026-10-24, after slice 3):** `ModelDownloadPrefs` port (§1.5a, §4); `AbortReason.EMPTY_GALLERY`, so an empty gallery with full access is no longer reported as `CATALOG_FAILED` (§1.9).
+
+Signatures are normative. Bodies, private helpers and exact file layout are not.
+
+---
+
+## 0. What the benchmark code establishes
+
+The spike's LiteRT-LM usage is the reference implementation. Port it; do not re-derive it from docs.
+
+| Fact from the benchmark | Consequence |
+|---|---|
+| `EmbeddingEngine(EmbeddingEngineConfig(...))`, then `initialize()`, `computeEmbedding(...)`, `close()`. All **blocking** calls. Per the LiteRT-LM docs, `computeEmbedding()` is **thread-safe** (the engine synchronises internally; calls still run one at a time on the accelerator) | The `Embedder` wraps them in `suspend` functions on `Dispatchers.IO`. `initialize()` must never run on the main thread. Not cancellable mid-call; cancellation is checked between images |
+| `computeEmbedding(listOf(InputData.Image(bytes)), options)` takes **encoded image bytes** (the spike fed 512 px long-side PNG files, 120–530 KB) | **Spec change:** the `domain` image type is *encoded bytes*, not pixels. See §0.1 |
+| The `listOf(...)` is the parts of **one** input, not a batch | **Spec change:** there is no batched `embedImages(list)`. One call per image |
+| `EmbeddingOptions(normalize = true, insertSpecialTokens = true, outputSize = 768, visionTokensPerImage = N)` | Fixed per descriptor. The spike also L2-normalised the output again in Kotlin; keep one `l2Normalize` as a cheap guard |
+| `EmbeddingEngineConfig(modelPath, backend, visionBackend = backend, audioBackend = Backend.CPU(1), cacheDir, maxInputLength = 2048, visionTokensPerImage = N)` | Same values in production. `cacheDir` is per backend (`cacheDir/litert-gpu`, `cacheDir/litert-cpu`) and holds the compiled-shader cache that cuts GPU load time |
+| `Backend.GPU()` / `Backend.CPU(threadCount = 4)` | CPU threads = 4 (benchmarked). Not user-configurable |
+| The query prefix `task: search result | query: ` is added by the caller; images get no prefix | The prefix belongs to the descriptor (§1.3), applied inside `embedText` |
+
+### 0.1 Image preprocessing (decided here; verify once)
+
+The spike embedded pre-made PNGs scaled to a 512 px long side. Real photos are 3–8 MB JPEG or HEIC, may carry EXIF rotation, and the engine's own decoder is unknown (assume JPEG/PNG only, no EXIF handling). So every image goes through one preprocessor in `data` before the embedder:
+
+1. Decode with `ImageDecoder` (handles HEIC/HEIF, PNG, WebP, JPEG; applies EXIF orientation), downsampled at decode time so the **long side is 1024 px** (decided 2026-10-22; the spike used 512).
+2. Re-encode as **JPEG, quality 90**.
+3. Pass those bytes as `EncodedImage` to `Embedder.embedImage`.
+
+The engine resizes to its own vision input, so 1024 px vs 512 px mainly changes decode cost and may slightly change quality. **Verification (part of the 0.18.1 quick check):** on the 200-photo eval set, compare recall@10, MRR and ms/image against the spike's numbers. Recall or MRR more than ~1 point lower, or a clearly slower embed, means revisiting the size or format (PNG vs JPEG).
+
+The preprocessor is also where an unreadable file fails: decode failure counts as an indexing attempt (§3.3 `index_failure`).
+
+---
+
+## 1. `:domain` (pure Kotlin, no Android)
+
+Package root: `io.github.aymanmh.semanticphotosearch.domain`. Dependencies: `kotlinx-coroutines-core`, `javax.inject` (via `hilt-core`).
+
+### 1.1 Basic types
+
+```kotlin
+@JvmInline value class MediaId(val value: Long)          // MediaStore _ID
+
+/**
+ * Unit-length embedding. Construct only through [of], which normalises.
+ * [of] throws IllegalArgumentException for an empty, all-zero or non-finite (NaN/Inf) vector.
+ * [dot] throws IllegalArgumentException when the dimensions differ.
+ */
+class Embedding private constructor(val values: FloatArray) {
+    val dims: Int get() = values.size
+    infix fun dot(other: Embedding): Float                // == cosine, both unit length
+    companion object { fun of(raw: FloatArray): Embedding }
+}
+
+/** Encoded image bytes (JPEG after preprocessing). Never a Bitmap. */
+class EncodedImage(val bytes: ByteArray, val mimeType: String = "image/jpeg")
+
+enum class BackendKind { GPU, CPU }
+
+enum class Engine { UI, INDEXER }   // who is asking for the model engine
+
+/** Wall-clock time in ms. `:data` binds the system clock; tests use FakeClock. */
+fun interface Clock { fun nowMs(): Long }
+```
+
+### 1.2 Photo metadata
+
+```kotlin
+data class Photo(
+    val id: MediaId,
+    val volume: String,              // MediaStore volume name; generation counters are per volume
+    val displayName: String,
+    val bucketId: Long,              // folder
+    val bucketName: String,
+    val dateTakenMs: Long,           // DATE_TAKEN, falling back to DATE_ADDED * 1000
+    val generationModified: Long,    // GENERATION_MODIFIED. Never DATE_MODIFIED
+    val mimeType: String,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
+)
+
+data class Folder(val bucketId: Long, val name: String, val photoCount: Int)
+```
+
+### 1.3 Embedder
+
+```kotlin
+data class EmbedderDescriptor(
+    val modelId: String,             // "embeddinggemma-2-text-vision-440m"
+    val runtime: String,             // "litert-lm"
+    val runtimeVersion: String,      // "0.18.1"
+    val quantization: String,        // from the model artifact config
+    val visionTokens: Int,           // 70 or 140
+    val dims: Int,                   // 768
+    val queryPrefix: String,         // "task: search result | query: "
+) {
+    /** What the index metadata row must match. Backend is deliberately excluded. */
+    val indexKey: String get() = "$modelId|$runtime|$quantization|$visionTokens|$dims"
+}
+
+interface Embedder : AutoCloseable {
+    val descriptor: EmbedderDescriptor
+    val backend: BackendKind
+
+    suspend fun load()                                   // idempotent; throws EmbedderLoadException
+    suspend fun embedText(query: String): Embedding      // applies descriptor.queryPrefix
+    suspend fun embedImage(image: EncodedImage): Embedding
+    override fun close()
+}
+
+interface EmbedderFactory {
+    fun create(backend: BackendKind, visionTokens: Int): Embedder
+    /** Equal to create(any backend, visionTokens).descriptor, without building an engine. */
+    fun descriptorFor(visionTokens: Int): EmbedderDescriptor
+}
+
+class EmbedderLoadException(message: String, cause: Throwable?) : Exception(message, cause)
+class EmbedderUnavailableException(message: String) : Exception(message)  // wrong state, model missing
+```
+
+`runtimeVersion` is informational only. It is stored, shown in the Viewer info panel, and logged; it is **not** part of `indexKey`, so a library update does not wipe the index. (If a LiteRT-LM update changes outputs, that is caught by the setup quick check, and a forced reindex is a deliberate code change.)
+
+### 1.4 Model engine owner
+
+The single owner of the loaded `Embedder` (`spec.md` §5.2). Lives in `domain` as an interface, implemented in `data`.
+
+```kotlin
+sealed interface EngineState {
+    data object Unloaded : EngineState
+    data class Loading(val backend: BackendKind) : EngineState
+    data class Ready(val backend: BackendKind, val users: Set<Engine>) : EngineState
+    data class Failed(val backend: BackendKind, val error: Throwable) : EngineState
+}
+
+interface ModelEngine {
+    val state: StateFlow<EngineState>
+
+    /**
+     * Runs [block] with the loaded embedder, loading [preferred] if nothing is loaded.
+     * If another backend is loaded and in use, uses that one instead (the GPU serves
+     * UI queries during the bulk index). Concurrent calls are allowed (the engine is thread-safe).
+     */
+    suspend fun <T> use(who: Engine, preferred: BackendKind, block: suspend (Embedder) -> T): T
+
+    /** Marks [who] as no longer needing the engine; unloads when nobody does. */
+    fun release(who: Engine)
+
+    /** Unload whatever is loaded and load [backend] (end of bulk index: GPU -> CPU). */
+    suspend fun switchTo(backend: BackendKind)
+
+    /**
+     * Closes the loaded embedder (exclusive lease: waits for in-flight calls) without
+     * changing the set of users. The next `use` loads again. Used by ChangeModel.
+     */
+    suspend fun unload()
+}
+```
+
+Rules: one engine at a time. `computeEmbedding()` is thread-safe, so embed calls are **not** serialised by us; `use` only holds a shared lease that stops the engine being closed or switched mid-call. `switchTo`, `unload` and unloading on release take the lease exclusively and wait for in-flight calls. A UI query issued during the bulk index queues at the accelerator behind at most the current image (~0.4 s cold, ~0.8 s throttled). `release(UI)` happens when the app goes to the background; the engine unloads only if `INDEXER` is not a user.
+
+Every load creates the embedder with `factory.create(backend, settings.visionTokens)`, reading `visionTokens` at load time. The engine never caches the token budget across loads.
+
+### 1.5 Repositories
+
+```kotlin
+interface PhotoCatalog {                                  // MediaStore
+    /** Throws CatalogUnavailableException on missing permission or a failed query. Never returns an empty list for a failure. */
+    suspend fun allPhotos(): List<Photo>
+    suspend fun folders(): List<Folder>
+    /**
+     * Preprocessed (§0.1). Throws ImageDecodeException when the bytes were read but cannot be
+     * decoded or re-encoded (including ImageDecoder's own DecodeException, which is an IOException
+     * and must be wrapped); throws IOException when the file cannot be opened or read.
+     */
+    suspend fun readImage(id: MediaId): EncodedImage
+    fun accessLevel(): PhotoAccess
+    fun mountedVolumes(): Set<String>                     // MediaStore.getExternalVolumeNames()
+    fun volumeVersions(): Map<String, String>             // MediaStore.getVersion per volume
+}
+enum class PhotoAccess { FULL, PARTIAL, NONE }            // PARTIAL = Android 14 selected photos
+class CatalogUnavailableException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class ImageDecodeException(message: String, cause: Throwable? = null) : Exception(message, cause)  // not an IOException
+
+data class IndexedPhoto(
+    val id: MediaId,
+    val volume: String, // maps to photo_vector.volume
+    val embedding: Embedding,
+    val backend: BackendKind,
+    val generationModified: Long,
+    val dateTakenMs: Long,
+    val bucketId: Long,
+    val displayName: String,
+)
+
+interface VectorIndex {
+    suspend fun metadata(): IndexMetadata?
+    /** One transaction: delete all vectors and failures, write [new] metadata. */
+    suspend fun resetFor(new: IndexMetadata)
+    suspend fun upsert(photos: List<IndexedPhoto>)
+    suspend fun delete(ids: Collection<MediaId>)
+    suspend fun indexedGenerations(): Map<MediaId, Long>  // for the diff
+    /** Volume of every indexed row; used by the unmounted-volume guard. */
+    suspend fun indexedVolumes(): Map<MediaId, String>
+    /** One row, or null if not indexed. Source vector for Similar, Viewer info, "find similar" enablement. */
+    suspend fun get(id: MediaId): IndexedPhoto?
+    suspend fun count(): Int
+    /** Emits whenever the table changes; the search cache uses it to mark itself stale. */
+    val changes: Flow<Unit>
+}
+
+data class IndexMetadata(
+    val indexKey: String,            // EmbedderDescriptor.indexKey
+    val modelId: String,
+    val runtime: String,
+    val quantization: String,
+    val visionTokens: Int,
+    val dims: Int,
+    val createdAtMs: Long,
+) {
+    companion object {
+        fun from(d: EmbedderDescriptor, createdAtMs: Long) = IndexMetadata(
+            indexKey = d.indexKey, modelId = d.modelId, runtime = d.runtime,
+            quantization = d.quantization, visionTokens = d.visionTokens, dims = d.dims,
+            createdAtMs = createdAtMs,
+        )
+    }
+}
+
+interface FailureLog {
+    suspend fun recordFailure(id: MediaId, generationModified: Long, reason: FailureReason)
+    suspend fun skipped(): Map<MediaId, SkippedPhoto>    // attempts >= MAX_ATTEMPTS
+    suspend fun clear(id: MediaId)
+    suspend fun clearAll()                               // "Retry skipped"
+    companion object { const val MAX_ATTEMPTS = 3 }
+}
+enum class FailureReason { DECODE, EMBED, IO, UNKNOWN }
+data class SkippedPhoto(val id: MediaId, val attempts: Int, val reason: FailureReason, val generationModified: Long)
+
+interface SearchHistory {
+    val recent: Flow<List<String>>                        // newest first, max 20
+    suspend fun add(query: String)                        // no-op when history is off; de-duplicates
+    suspend fun remove(query: String)
+    suspend fun clear()
+}
+
+interface SettingsRepository {
+    val settings: Flow<AppSettings>
+    suspend fun update(transform: (AppSettings) -> AppSettings)
+}
+```
+
+### 1.5a Ports used by the use cases
+
+The use cases (§1.9) depend only on §1.5 and these interfaces. `:data` and `:app` implement them.
+
+```kotlin
+/** Ranking over the in-memory search cache (§3.5). Implemented by SearchCache in :data. */
+interface VectorSearch {
+    /** Best first, at most [k]. Rows outside [filters] or in [exclude] are never considered. */
+    suspend fun topK(
+        query: Embedding,
+        filters: SearchFilters,
+        k: Int,
+        exclude: Set<MediaId> = emptySet(),
+    ): List<ScoredPhoto>
+
+    /** Rows whose tokenized name matches every word (FileNameMatcher.matches); filtered; newest first; at most [cap]. */
+    suspend fun nameMatches(queryWords: List<String>, filters: SearchFilters, cap: Int): List<MediaId>
+}
+
+/** Model file on the device. Implemented by ModelFilesImpl in :data. */
+enum class ModelStatus { READY, MISSING }
+interface ModelFiles {
+    /** By file size against the pinned size. Cheap; never hashes. */
+    fun status(): ModelStatus
+    /** Full SHA-256 against the pinned hash (~1–2 s). Stores model_file_sha256 on success. */
+    suspend fun verify(): Boolean
+}
+
+/** Indexing state that is not a user setting. Implemented over DataStore (§4) in :data. */
+interface IndexRunStore {
+    suspend fun pendingMassRemoval(): PendingMassRemoval?
+    suspend fun setPendingMassRemoval(value: PendingMassRemoval?)
+    suspend fun mediaStoreVersions(): Map<String, String>          // volume -> version
+    suspend fun setMediaStoreVersions(versions: Map<String, String>)
+    suspend fun lastAccessLevel(): PhotoAccess?
+    suspend fun setLastAccessLevel(access: PhotoAccess)
+    suspend fun lastEligibleCount(): Int                            // 0 before the first diff
+    suspend fun setLastEligibleCount(count: Int)
+    suspend fun lastUpdateCompletedMs(): Long                       // 0 = never
+    suspend fun setLastUpdateCompletedMs(ms: Long)
+    val bulkIndexInProgress: Flow<Boolean>
+    suspend fun setBulkIndexInProgress(value: Boolean)
+    val userPaused: Flow<Boolean>
+    suspend fun setUserPaused(value: Boolean)
+}
+data class PendingMassRemoval(val count: Int, val firstSeenMs: Long)
+
+/** Active pause reasons. Slice 4 binds an always-empty implementation; slice 5 the real one. */
+interface PauseConditions { val active: Flow<Set<PauseReason>> }
+
+/** Implemented by IndexingCoordinator in :data. */
+interface IndexingControl {
+    /** Drop/start rules of runtime-behaviour.md §1 apply. */
+    fun request(trigger: IndexTrigger)
+    /**
+     * Stops any active run at the next photo boundary, waits for it to end, and runs [block]
+     * while no run can start. Triggers arriving meanwhile are dropped.
+     */
+    suspend fun <T> withIndexingStopped(block: suspend () -> T): T
+}
+
+/** User's approval to download the model over mobile data. Implemented over DataStore (§4) in :data. Used from slice 8. */
+interface ModelDownloadPrefs {
+    val mobileDataAllowed: Flow<Boolean>
+    suspend fun setMobileDataAllowed(value: Boolean)
+}
+```
+
+### 1.6 Settings model
+
+```kotlin
+data class AppSettings(
+    val excludedBucketIds: Set<Long> = emptySet(),
+    val historyEnabled: Boolean = true,
+    val updatesOnlyWhileCharging: Boolean = true,
+    val backendMode: BackendMode = BackendMode.AUTO,
+    val visionTokens: Int = 70,
+    val onboardingDone: Boolean = false,
+    val batteryExemptionAsked: Boolean = false,
+)
+enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU otherwise
+```
+
+### 1.7 Search
+
+```kotlin
+data class SearchFilters(
+    val dateRange: DateRange? = null,
+    val bucketIds: Set<Long> = emptySet(),   // empty = all folders
+)
+data class DateRange(val fromMs: Long, val toMsExclusive: Long)
+
+sealed interface SearchInput {
+    data class Text(val query: String) : SearchInput
+    data class Similar(val source: MediaId) : SearchInput
+}
+
+data class SearchResult(
+    val nameMatches: List<MediaId>,           // max 20, newest first, filtered
+    val semantic: List<ScoredPhoto>,          // max 100, best first, name matches removed
+    val dividerIndex: Int?,                   // first index in [semantic] below the divider; null = none
+    val yearSuggestion: YearSuggestion?,
+    val indexedFraction: Float,               // drives the "X% indexed" notice
+)
+data class ScoredPhoto(val id: MediaId, val score: Float)
+data class YearSuggestion(val year: Int, val queryWithoutYear: String)
+
+data class ScoringConfig(
+    val floor: Float,          // 0.64
+    val gap: Float,            // 0.09
+    val topK: Int = 100,
+    val nameMatchCap: Int = 20,
+) {
+    companion object { val DEFAULT = ScoringConfig(floor = 0.64f, gap = 0.09f) }
+}
+
+/** Thresholds per index key; a missing key falls back to DEFAULT with a logged warning. */
+interface ScoringConfigProvider { fun forIndex(indexKey: String): ScoringConfig }
+```
+
+### 1.8 Pure functions (unit-tested, no I/O)
+
+```kotlin
+object Divider {
+    /** Index of the first semantic result below max(floor, best - gap). Result 0 is never below. */
+    fun index(scores: FloatArray, config: ScoringConfig): Int?
+}
+
+object FileNameMatcher {
+    /** Image extensions stripped from a query that ends with ".<ext>" (case-insensitive). */
+    val IMAGE_EXTENSIONS: Set<String> = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif")
+    /** Split on `_`, `-`, `.`, whitespace; lowercase; drop the extension (the part after the last `.`). */
+    fun tokenize(fileName: String): Set<String>
+    /**
+     * Same splitting and lowercasing. The last token is dropped only if the trimmed query ends
+     * with "." + one of IMAGE_EXTENSIONS ("IMG_1234.jpg" -> [img, 1234]; "beach jpg" keeps "jpg").
+     */
+    fun tokenizeQuery(query: String): List<String>
+    /** True if every query word equals a file-name word. An empty query matches nothing. */
+    fun matches(queryWords: List<String>, nameWords: Set<String>): Boolean
+}
+
+object YearDetector {
+    /**
+     * The first standalone year 1900..2099, or null. "Standalone" = not preceded or followed by a
+     * letter or digit: (?<![\p{L}\p{N}])(19\d\d|20\d\d)(?![\p{L}\p{N}]).
+     * "20230712" and "in2023" are not years; "2023_trip" and "2019-07" are.
+     * queryWithoutYear: the year and every separator character directly before and after it
+     * (whitespace, `_`, `-`, `.`, `,`, `/`) are replaced by one space; then whitespace is collapsed
+     * and the result trimmed. "2023_trip" -> "trip"; "summer 2019-07" -> "summer 07";
+     * "beach-2023-party" -> "beach party"; "2023" -> "".
+     */
+    fun detect(query: String): YearSuggestion?
+}
+
+object IndexDiff {
+    data class Plan(
+        val toIndex: List<MediaId>,          // newest first
+        val toRemove: Set<MediaId>,
+        val toReindex: List<MediaId>,        // generation changed, newest first
+    )
+    /**
+     * eligible = catalog - excluded folders; toIndex = eligible - indexed - skipped;
+     * toRemove = indexed - eligible; toReindex = indexed with a higher catalog generation.
+     * A skipped photo whose generation changed is moved back into toIndex.
+     * For photos on a volume in [rebuiltVolumes] (MediaStore version changed), an indexed photo is
+     * reindexed when its catalog generation != the stored one (not only when higher).
+     * Must only be called with a successful catalog read (PhotoCatalog throws otherwise).
+     */
+    fun plan(
+        catalog: List<Photo>,
+        excludedBucketIds: Set<Long>,
+        indexed: Map<MediaId, Long>,
+        skipped: Map<MediaId, SkippedPhoto>,
+        rebuiltVolumes: Set<String> = emptySet(),
+    ): Plan
+}
+
+object EtaEstimator {
+    /**
+     * All times are ACTIVE indexing time since the run started (paused time excluded);
+     * RunIndexing keeps that clock. An implicit RateSample(0, 0) at run start always exists.
+     * Rules, applied in this order (the first that matches wins):
+     * 1. remaining == 0 -> Single(0).
+     * 2. latest photosDone < MIN_SAMPLES_PHOTOS -> Unknown (in either phase).
+     * 3. no rate can be computed (latest atMs == 0) -> Unknown.
+     * 4. elapsedMs < RANGE_PHASE_MS -> rate over all samples; Range(t, t * RANGE_FACTOR).
+     * 5. otherwise -> rate over the samples inside the last ROLLING_WINDOW_MS; if fewer than two
+     *    samples fall inside it, the two most recent samples; Single(t). A sparse window falls
+     *    back as stated and never produces Unknown on its own.
+     * Rate between two samples = Δphotos / Δms. If Δms == 0 or Δphotos == 0 over the chosen
+     * samples, use the overall rate (latest photosDone / latest atMs), which rules 2–3 guarantee
+     * is defined and positive. t = remaining / rate, rounded to whole ms.
+     * The estimator never reads a clock; pause handling is RunIndexing's (tested in U-RUN 9).
+     */
+    fun estimate(remaining: Int, samples: List<RateSample>, elapsedMs: Long): Eta
+}
+data class RateSample(val atMs: Long, val photosDone: Int)
+sealed interface Eta {
+    data object Unknown : Eta                              // fewer than ~20 photos measured
+    data class Range(val minMs: Long, val maxMs: Long) : Eta
+    data class Single(val ms: Long) : Eta
+}
+```
+
+### 1.9 Use cases
+
+Use cases are implemented in `:domain` against the interfaces of §1.5 and §1.5a. `:data` provides the implementations. Their tests are JVM tests in `:domain` with fakes.
+
+#### `SearchPhotos`
+
+```kotlin
+class SearchPhotos @Inject constructor(
+    private val engine: ModelEngine,
+    private val vectorIndex: VectorIndex,
+    private val vectorSearch: VectorSearch,
+    private val runStore: IndexRunStore,
+    private val settings: SettingsRepository,
+    private val scoring: ScoringConfigProvider,
+) {
+    /** Caller debounces (~200 ms). Throws IndexMismatchException if engine and index keys differ. */
+    suspend operator fun invoke(input: SearchInput, filters: SearchFilters): SearchResult
+}
+class IndexMismatchException(val engineKey: String, val indexKey: String) : Exception()
+```
+
+Behaviour:
+1. `vectorIndex.metadata()` is null → return an empty result with `indexedFraction = 0f`.
+2. **Text:** `engine.use(UI, preferred)`, where `preferred` is GPU if `backendMode == GPU`, else CPU. Inside the block, if `embedder.descriptor.indexKey != metadata.indexKey`, throw `IndexMismatchException`; otherwise call `embedText`. Name matches come from `vectorSearch.nameMatches(FileNameMatcher.tokenizeQuery(q), filters, config.nameMatchCap)`. Semantic results come from `topK(…, config.topK, exclude = nameMatches)`. The year suggestion comes from `YearDetector` and is never applied.
+3. **Similar:** `vectorIndex.get(source)`; null means an empty result. No embedder call and no key check. No name matches. `exclude = {source}`. `yearSuggestion = null`.
+4. `dividerIndex = Divider.index(semantic scores, scoring.forIndex(metadata.indexKey))`.
+5. `indexedFraction`: `eligible = runStore.lastEligibleCount()`. If eligible is 0, the value is `1f`; otherwise `min(1f, vectorIndex.count().toFloat() / eligible)`.
+6. It does not write search history. The UI does that on submit or when a result is opened.
+
+#### `RunIndexing`
+
+```kotlin
+class RunIndexing @Inject constructor(
+    private val catalog: PhotoCatalog,
+    private val vectorIndex: VectorIndex,
+    private val failureLog: FailureLog,
+    private val engine: ModelEngine,
+    private val embedderFactory: EmbedderFactory,
+    private val modelFiles: ModelFiles,
+    private val settings: SettingsRepository,
+    private val runStore: IndexRunStore,
+    private val pauses: PauseConditions,
+    private val clock: Clock,
+) {
+    /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
+    suspend fun pendingCount(): Int
+
+    /** One run: diff, then embed in batches of [batchSize] on [backend], checkpointing after each batch. */
+    fun run(trigger: IndexTrigger, backend: BackendKind, batchSize: Int = 16): Flow<IndexProgress>
+}
+enum class IndexTrigger { FIRST_INDEX, APP_OPEN, PERIODIC, RETRY_SKIPPED, REINDEX }
+
+data class IndexProgress(
+    val phase: IndexPhase,
+    val done: Int,
+    val total: Int,
+    val skipped: Int,
+    val backend: BackendKind?,
+    val msPerPhoto: Float?,          // rolling median
+    val eta: Eta,
+    val pause: PauseReason?,
+    val abort: AbortReason?,         // non-null only when phase == ABORTED
+)
+enum class IndexPhase { DIFFING, INDEXING, PAUSED, SWITCHING_BACKEND, DONE, ABORTED }
+enum class PauseReason { THERMAL, LOW_BATTERY, BATTERY_SAVER, USER }
+enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MISSING, ENGINE_FAILED, INDEX_MISMATCH }
+```
+
+`pauses` is the pause input: `run` reads `pauses.active` between photos. It is a constructor dependency (`PauseConditions`), not a `run` parameter and not a raw `Flow<Set<PauseReason>>`.
+
+`run` ends at DONE. For a GPU run, `IndexingCoordinator` emits `SWITCHING_BACKEND` after the flow completes, then calls `switchTo(CPU)` when the UI is a user of the engine (otherwise `release(INDEXER)`), and emits the final DONE. `RunIndexing` never emits `SWITCHING_BACKEND`.
+
+`run` behaviour, in order:
+1. `modelFiles.status() == MISSING` → ABORTED(MODEL_MISSING).
+2. `catalog.accessLevel() == NONE` → ABORTED(NO_PERMISSION). `allPhotos()` throws → ABORTED(CATALOG_FAILED). Empty catalog with FULL access → ABORTED(EMPTY_GALLERY) (not a failure for the UI: "No photos found on this device"). Nothing is deleted in either case.
+3. `expected = IndexMetadata.from(embedderFactory.descriptorFor(settings.visionTokens), clock.nowMs())`. If `metadata()` is null, call `resetFor(expected)`. If the stored key differs from `expected.indexKey` → ABORTED(INDEX_MISMATCH).
+4. `rebuiltVolumes` = volumes whose `catalog.volumeVersions()` value differs from `runStore.mediaStoreVersions()`. A volume with no stored version is not rebuilt. Then `IndexDiff.plan(…, rebuiltVolumes)`.
+5. **Removals:** keep only ids whose `indexedVolumes()` volume is in `mountedVolumes()`. If access is PARTIAL, apply them immediately (no mass guard). Otherwise, if the removal set is more than 30% of `count()` and more than 500 photos, use `pendingMassRemoval()`:
+   - nothing pending → store `(n, now)`, skip the removals;
+   - pending, `now − firstSeenMs ≥ 10 min`, n within ±10% → apply and clear;
+   - pending, within ±10%, less than 10 min old → skip, keep the pending value;
+   - pending, n outside ±10% → replace with `(n, now)`, skip.
+
+   Below the threshold: clear any pending value and apply.
+6. `setLastEligibleCount(eligible)`, `setLastAccessLevel(access)`.
+7. **INDEXING:** `toReindex` first, then `toIndex`, via `engine.use(INDEXER, backend)`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
+
+   | Step | Exception | Result |
+   |---|---|---|
+   | any | `CancellationException` | rethrown; never recorded |
+   | `readImage` | `ImageDecodeException` | `recordFailure(DECODE)` |
+   | `readImage` | `IOException` | `recordFailure(IO)` |
+   | `readImage` | anything else | `recordFailure(UNKNOWN)` |
+   | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED); nothing recorded for the photo (the coordinator handles the AUTO GPU→CPU fallback) |
+   | `embedImage` | anything else | `recordFailure(EMBED)` |
+8. **DONE:** `setMediaStoreVersions(catalog.volumeVersions())` (only here, so an interrupted run retries the `!=` comparison). For APP_OPEN, PERIODIC and RETRY_SKIPPED also `setLastUpdateCompletedMs(now)`.
+
+`bulkIndexInProgress` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
+
+#### `ChangeModel`
+
+```kotlin
+class ChangeModel @Inject constructor(
+    private val modelFiles: ModelFiles,
+    private val embedderFactory: EmbedderFactory,
+    private val vectorIndex: VectorIndex,
+    private val settings: SettingsRepository,
+    private val engine: ModelEngine,
+    private val indexing: IndexingControl,
+    private val clock: Clock,
+) {
+    /** Throws ModelVerificationException if the model file fails verification; nothing is changed then. */
+    suspend operator fun invoke(newVisionTokens: Int)
+}
+class ModelVerificationException : Exception()
+```
+
+Order:
+1. `modelFiles.verify()`. Failure → throw, change nothing.
+2. Inside `indexing.withIndexingStopped { … }`:
+   - `vectorIndex.resetFor(IndexMetadata.from(embedderFactory.descriptorFor(newVisionTokens), clock.nowMs()))`;
+   - `settings.update { it.copy(visionTokens = newVisionTokens) }`;
+   - `engine.unload()`.
+3. `indexing.request(REINDEX)`.
+
+Crash recovery: a crash between `resetFor` and the settings write leaves the index key and the engine key different. Search then throws `IndexMismatchException`, whose "Rebuild index" action calls `ChangeModel(currentTokens)`. "Clear index" in Settings is `ChangeModel(current visionTokens)`.
+
+`FindSimilar` is not a separate class: `SearchInput.Similar` reuses the stored vector of the source photo (no embedder call). It is unavailable for photos not yet indexed (`VectorIndex.get(id) == null`).
+
+---
+
+## 2. `:embedding-litert`
+
+### 2.1 Model artifact config
+
+```kotlin
+object ModelArtifact {
+    const val REPO = "litert-community/embeddinggemma-2-text-vision-440m-litert-lm"
+    const val COMMIT = "e301f74d5551b0c2641bd5cb4652a76239d5c5f8"
+    const val FILE = "embeddinggemma-2-text-vision-440m.litertlm"
+    const val SHA256 = "92dcbea108899e5d6e30d919b0744f90d9967e80c67a4ab5503ac16d54f62eb0"
+    const val SIZE_BYTES = 387_710_976L  // verified download, 2026-10-22
+    val URL = "https://huggingface.co/$REPO/resolve/$COMMIT/$FILE"
+}
+```
+
+### 2.2 `LiteRtEmbedder`
+
+Port of the benchmark's `LiteRtRuntime`:
+
+- Constructor: `(modelFile: File, cacheRoot: File, backend: BackendKind, visionTokens: Int)`. CPU threads fixed at 4, `maxInputLength` 2048, `audioBackend = Backend.CPU(1)`, `cacheDir = cacheRoot/litert-<gpu|cpu>`.
+- Engine calls run on `Dispatchers.IO` (blocking native calls). `computeEmbedding()` is thread-safe per the LiteRT-LM embedding docs; `load()` (`initialize()`) is never called on the main thread.
+- `load()` wraps `initialize()`; on failure it closes the half-built engine (as the spike does) and throws `EmbedderLoadException`.
+- `embedText` prepends `descriptor.queryPrefix`.
+- Output: `Embedding.of(result.embedding)`; assert `dims == 768`.
+- Manifest: the two `<uses-native-library>` entries from `toolchain-versions.md` go in `:app`.
+- R8: keep rules for `com.google.ai.edge.litertlm.**` (JNI).
+
+`LiteRtEmbedderFactory.descriptorFor(t)` builds the same descriptor that `create(_, t)` puts on the embedder (tested by U-DESC).
+
+---
+
+## 3. `:data`: Room schema
+
+Database `photo_index.db`, version 1, `exportSchema = true` (schemas in `data/schemas/`). Platform SQLite.
+
+### 3.1 `photo_vector`
+
+| Column | Type | Notes |
+|---|---|---|
+| `media_id` | INTEGER PK | MediaStore `_ID` |
+| `volume` | TEXT NOT NULL | |
+| `embedding` | BLOB NOT NULL | 768 × float16, little-endian (1536 bytes) |
+| `backend` | TEXT NOT NULL | `GPU` / `CPU` |
+| `generation_modified` | INTEGER NOT NULL | |
+| `date_taken_ms` | INTEGER NOT NULL | |
+| `bucket_id` | INTEGER NOT NULL | |
+| `display_name` | TEXT NOT NULL | |
+| `indexed_at_ms` | INTEGER NOT NULL | From the injected `Clock` |
+
+Indexes: none beyond the primary key (all search happens on the in-memory cache; the diff reads the whole table).
+
+float16 conversion lives in `data` (`android.util.Half` or a manual bit conversion); `domain` only sees `FloatArray`.
+
+### 3.2 `index_metadata` (exactly one row)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | always 1 |
+| `index_key` | TEXT NOT NULL | `EmbedderDescriptor.indexKey` |
+| `model_id`, `runtime`, `quantization` | TEXT NOT NULL | |
+| `vision_tokens`, `dims` | INTEGER NOT NULL | |
+| `created_at_ms` | INTEGER NOT NULL | |
+
+### 3.3 `index_failure`
+
+| Column | Type | Notes |
+|---|---|---|
+| `media_id` | INTEGER PK | |
+| `attempts` | INTEGER NOT NULL | skipped when ≥ 3 |
+| `reason` | TEXT NOT NULL | `FailureReason` |
+| `generation_modified` | INTEGER NOT NULL | at the last attempt |
+| `last_attempt_ms` | INTEGER NOT NULL | |
+
+A successful embed deletes the row. The table is not shown anywhere except the "N photos skipped" list.
+
+### 3.4 `search_history`
+
+| Column | Type | Notes |
+|---|---|---|
+| `query` | TEXT PK | trimmed, case preserved; re-adding updates the timestamp |
+| `used_at_ms` | INTEGER NOT NULL | |
+
+Trimmed to the newest 20 on each insert.
+
+### 3.5 In-memory search cache
+
+- `SearchCache` implements `VectorSearch` (§1.5a).
+- `FloatArray` of `n × 768` (row-major) plus parallel arrays: `MediaId`, `dateTakenMs`, `bucketId`, tokenized file name.
+- About 31 MB per 10k photos. Brute-force dot product over the filtered rows.
+- Rebuilt from the table when marked stale by `VectorIndex.changes`, at most once every ~20 s during the bulk index; the previous snapshot serves searches while rebuilding.
+
+---
+
+## 4. `:data`: DataStore keys (Preferences)
+
+File: `settings.preferences_pb`.
+
+| Key | Type | Default | Maps to |
+|---|---|---|---|
+| `excluded_bucket_ids` | `Set<String>` | empty | `AppSettings.excludedBucketIds` (Long as string) |
+| `history_enabled` | Boolean | true | `historyEnabled` |
+| `updates_only_charging` | Boolean | true | `updatesOnlyWhileCharging` |
+| `backend_mode` | String | `AUTO` | `backendMode` |
+| `vision_tokens` | Int | 70 | `visionTokens` |
+| `onboarding_done` | Boolean | false | `onboardingDone` |
+| `battery_exemption_asked` | Boolean | false | `batteryExemptionAsked` |
+| `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
+| `user_paused` | Boolean | false | `IndexRunStore.userPaused`: survives process death |
+| `model_file_sha256` | String | "" | Last verified hash of the installed model file (`ModelFilesImpl`) |
+| `mediastore_versions` | `Set<String>` | empty | `IndexRunStore.mediaStoreVersions`: `volume=version` pairs (`runtime-behaviour.md` §4.3) |
+| `pending_mass_removal` | Int | 0 | `IndexRunStore.pendingMassRemoval.count` (0 = none) (`runtime-behaviour.md` §4.4) |
+| `pending_mass_removal_at_ms` | Long | 0 | `IndexRunStore.pendingMassRemoval.firstSeenMs` |
+| `last_access_level` | String | "" | `IndexRunStore.lastAccessLevel` (`""` = null) |
+| `last_eligible_count` | Int | 0 | `IndexRunStore.lastEligibleCount` |
+| `last_update_completed_ms` | Long | 0 | `IndexRunStore.lastUpdateCompletedMs` (Samsung delay hint) |
+| `mobile_data_allowed_for_download` | Boolean | false | `ModelDownloadPrefs.mobileDataAllowed`: user approved the model download on mobile data |
+
+`visionTokens` changes only through `ChangeModel`, never by writing the key directly. The indexing keys (`bulk_index_in_progress`, `user_paused`, `mediastore_versions`, `pending_mass_removal*`, `last_*`) are accessed only through `IndexRunStore`; `mobile_data_allowed_for_download` only through `ModelDownloadPrefs`.
+
+---
+
+## 5. Settled small decisions
+
+| Item | Value |
+|---|---|
+| Batch size between checkpoints | 16 photos |
+| Search history size | 20 |
+| CPU threads | 4 |
+| Preprocessed image | long side 1024 px, JPEG q90, EXIF applied |
+| Engine concurrency | embed calls concurrent (engine is thread-safe); shared lease vs exclusive lease for close/switch/unload |
+| Debounce | 200 ms (in the ViewModel) |
+| Use-case location | `:domain`, against port interfaces (§1.5a) |
