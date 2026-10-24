@@ -42,10 +42,17 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.data.model.ModelInstallResult
+import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
+import io.github.aymanmh.semanticphotosearch.domain.Eta
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import kotlinx.serialization.Serializable
 import java.util.Locale
 import javax.inject.Inject
@@ -85,6 +92,9 @@ fun DevToolsScreen(onBack: () -> Unit) {
     val state by viewModel.state.collectAsState()
     val storageViewModel: StorageViewModel = hiltViewModel()
     val storageState by storageViewModel.state.collectAsState()
+    val indexViewModel: IndexViewModel = hiltViewModel()
+    val indexState by indexViewModel.state.collectAsState()
+    val requestPhotoAccess = rememberPhotoPermissionLauncher { indexViewModel.refresh() }
 
     Scaffold(
         topBar = {
@@ -117,6 +127,12 @@ fun DevToolsScreen(onBack: () -> Unit) {
             EvalPanel(state = state, viewModel = viewModel)
             HorizontalDivider()
             StoragePanel(state = storageState, viewModel = storageViewModel)
+            HorizontalDivider()
+            IndexPanel(
+                state = indexState,
+                onRequestPermissions = requestPhotoAccess,
+                onRun = indexViewModel::run,
+            )
             state.error?.let { ErrorLine(it) }
         }
     }
@@ -325,6 +341,142 @@ private fun StoragePanel(
         )
     }
 }
+
+@Composable
+private fun IndexPanel(
+    state: IndexUiState,
+    onRequestPermissions: () -> Unit,
+    onRun: (BackendKind) -> Unit,
+) {
+    Text(stringResource(R.string.devtools_index_title), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.devtools_index_access, accessLabel(state.access)))
+    val catalogCount = state.catalogCount
+    if (catalogCount != null) {
+        Text(stringResource(R.string.devtools_index_catalog_count, catalogCount))
+    } else {
+        Text(stringResource(R.string.devtools_index_catalog_unavailable))
+    }
+
+    Button(onClick = onRequestPermissions) {
+        Text(stringResource(R.string.devtools_index_request_permission))
+    }
+
+    val runningPhase = state.progress?.phase
+    val running = runningPhase != null && runningPhase in RUNNING_PHASES
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { onRun(BackendKind.GPU) }, enabled = !running) {
+            Text(stringResource(R.string.devtools_index_run_gpu))
+        }
+        Button(onClick = { onRun(BackendKind.CPU) }, enabled = !running) {
+            Text(stringResource(R.string.devtools_index_run_cpu))
+        }
+    }
+
+    val pending = state.pendingCount
+    if (pending != null) {
+        Text(stringResource(R.string.devtools_index_counts, state.indexedCount, state.skippedCount, pending))
+    } else {
+        Text(
+            stringResource(
+                R.string.devtools_index_counts_pending_unknown,
+                state.indexedCount,
+                state.skippedCount,
+            ),
+        )
+    }
+
+    state.progress?.let { IndexProgressDetails(it) }
+}
+
+@Composable
+private fun IndexProgressDetails(progress: IndexProgress) {
+    Text(stringResource(R.string.devtools_index_phase, phaseLabel(progress.phase)))
+    if (progress.phase == IndexPhase.INDEXING || progress.phase == IndexPhase.PAUSED) {
+        Text(stringResource(R.string.devtools_index_progress, progress.done, progress.total))
+        progress.msPerPhoto?.let { Text(stringResource(R.string.devtools_index_ms_per_photo, it)) }
+        Text(etaLabel(progress.eta))
+    }
+    progress.pause?.let { Text(stringResource(R.string.devtools_index_pause, pauseLabel(it))) }
+    progress.abort?.let { abort ->
+        val isError = abort != AbortReason.EMPTY_GALLERY
+        Text(
+            abortLabel(abort),
+            color =
+                if (isError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+        )
+    }
+}
+
+@Composable
+private fun accessLabel(access: PhotoAccess): String =
+    when (access) {
+        PhotoAccess.FULL -> stringResource(R.string.devtools_index_access_full)
+        PhotoAccess.PARTIAL -> stringResource(R.string.devtools_index_access_partial)
+        PhotoAccess.NONE -> stringResource(R.string.devtools_index_access_none)
+    }
+
+@Composable
+private fun phaseLabel(phase: IndexPhase): String =
+    when (phase) {
+        IndexPhase.DIFFING -> stringResource(R.string.devtools_index_phase_diffing)
+        IndexPhase.INDEXING -> stringResource(R.string.devtools_index_phase_indexing)
+        IndexPhase.PAUSED -> stringResource(R.string.devtools_index_phase_paused)
+        IndexPhase.SWITCHING_BACKEND -> stringResource(R.string.devtools_index_phase_switching)
+        IndexPhase.DONE -> stringResource(R.string.devtools_index_phase_done)
+        IndexPhase.ABORTED -> stringResource(R.string.devtools_index_phase_aborted)
+    }
+
+@Composable
+private fun pauseLabel(reason: PauseReason): String =
+    when (reason) {
+        PauseReason.THERMAL -> stringResource(R.string.devtools_index_pause_thermal)
+        PauseReason.LOW_BATTERY -> stringResource(R.string.devtools_index_pause_low_battery)
+        PauseReason.BATTERY_SAVER -> stringResource(R.string.devtools_index_pause_battery_saver)
+        PauseReason.USER -> stringResource(R.string.devtools_index_pause_user)
+    }
+
+@Composable
+private fun abortLabel(reason: AbortReason): String =
+    when (reason) {
+        AbortReason.NO_PERMISSION -> stringResource(R.string.devtools_index_abort_no_permission)
+        AbortReason.CATALOG_FAILED -> stringResource(R.string.devtools_index_abort_catalog_failed)
+        AbortReason.EMPTY_GALLERY -> stringResource(R.string.devtools_index_abort_empty_gallery)
+        AbortReason.MODEL_MISSING -> stringResource(R.string.devtools_index_abort_model_missing)
+        AbortReason.ENGINE_FAILED -> stringResource(R.string.devtools_index_abort_engine_failed)
+        AbortReason.INDEX_MISMATCH -> stringResource(R.string.devtools_index_abort_index_mismatch)
+    }
+
+@Composable
+private fun etaLabel(eta: Eta): String =
+    when (eta) {
+        Eta.Unknown -> {
+            stringResource(R.string.devtools_index_eta_unknown)
+        }
+
+        is Eta.Range -> {
+            stringResource(
+                R.string.devtools_index_eta_range,
+                eta.minMs / 1_000L,
+                eta.maxMs / 1_000L,
+            )
+        }
+
+        is Eta.Single -> {
+            stringResource(R.string.devtools_index_eta_single, eta.ms / 1_000L)
+        }
+    }
+
+private val RUNNING_PHASES =
+    setOf(
+        IndexPhase.DIFFING,
+        IndexPhase.INDEXING,
+        IndexPhase.PAUSED,
+        IndexPhase.SWITCHING_BACKEND,
+    )
 
 @Composable
 private fun ErrorLine(error: DevToolsError) {

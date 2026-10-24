@@ -1,0 +1,379 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.domain.fake
+
+import io.github.aymanmh.semanticphotosearch.domain.AppSettings
+import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.Embedder
+import io.github.aymanmh.semanticphotosearch.domain.EmbedderDescriptor
+import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
+import io.github.aymanmh.semanticphotosearch.domain.Embedding
+import io.github.aymanmh.semanticphotosearch.domain.EncodedImage
+import io.github.aymanmh.semanticphotosearch.domain.Engine
+import io.github.aymanmh.semanticphotosearch.domain.EngineState
+import io.github.aymanmh.semanticphotosearch.domain.FailureLog
+import io.github.aymanmh.semanticphotosearch.domain.FailureReason
+import io.github.aymanmh.semanticphotosearch.domain.Folder
+import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
+import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexedPhoto
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
+import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.PendingMassRemoval
+import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
+import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import io.github.aymanmh.semanticphotosearch.domain.SkippedPhoto
+import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+object FakeDescriptors {
+    fun forTokens(visionTokens: Int): EmbedderDescriptor =
+        EmbedderDescriptor(
+            modelId = "test-model",
+            runtime = "test-runtime",
+            runtimeVersion = "0.0-test",
+            quantization = "test",
+            visionTokens = visionTokens,
+            dims = 768,
+            queryPrefix = "test: ",
+        )
+}
+
+class FakePhotoCatalog(
+    val photos: MutableList<Photo> = mutableListOf(),
+    var access: PhotoAccess = PhotoAccess.FULL,
+) : PhotoCatalog {
+    var allPhotosFailure: Throwable? = null
+    var allPhotosCalls: Int = 0
+    val readImageCalls: MutableList<MediaId> = mutableListOf()
+    var imageFailure: (MediaId) -> Throwable? = { null }
+
+    val mounted: MutableSet<String> = mutableSetOf("external_primary")
+    val versions: MutableMap<String, String> = mutableMapOf("external_primary" to "1")
+
+    override suspend fun allPhotos(): List<Photo> {
+        allPhotosCalls++
+        allPhotosFailure?.let { throw it }
+        return photos.toList()
+    }
+
+    override suspend fun folders(): List<Folder> =
+        photos
+            .groupBy { it.bucketId }
+            .map { (bucketId, bucketPhotos) ->
+                Folder(
+                    bucketId = bucketId,
+                    name = bucketPhotos.first().bucketName,
+                    photoCount = bucketPhotos.size,
+                )
+            }
+
+    override suspend fun readImage(id: MediaId): EncodedImage {
+        readImageCalls += id
+        imageFailure(id)?.let { throw it }
+        return EncodedImage(id.value.toString().toByteArray())
+    }
+
+    override fun accessLevel(): PhotoAccess = access
+
+    override fun mountedVolumes(): Set<String> = mounted.toSet()
+
+    override fun volumeVersions(): Map<String, String> = versions.toMap()
+}
+
+class FakeVectorIndex : VectorIndex {
+    var metadataValue: IndexMetadata? = null
+    val rows: MutableMap<MediaId, IndexedPhoto> = LinkedHashMap()
+    val upsertCalls: MutableList<List<IndexedPhoto>> = mutableListOf()
+    val deleteCalls: MutableList<Set<MediaId>> = mutableListOf()
+    val resetCalls: MutableList<IndexMetadata> = mutableListOf()
+    private val changesFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
+
+    fun seed(photo: IndexedPhoto) {
+        rows[photo.id] = photo
+    }
+
+    override suspend fun metadata(): IndexMetadata? = metadataValue
+
+    override suspend fun resetFor(new: IndexMetadata) {
+        resetCalls += new
+        rows.clear()
+        metadataValue = new
+        changesFlow.tryEmit(Unit)
+    }
+
+    override suspend fun upsert(photos: List<IndexedPhoto>) {
+        upsertCalls += photos.toList()
+        photos.forEach { rows[it.id] = it }
+        changesFlow.tryEmit(Unit)
+    }
+
+    override suspend fun delete(ids: Collection<MediaId>) {
+        if (ids.isEmpty()) return
+        deleteCalls += ids.toSet()
+        ids.forEach { rows.remove(it) }
+        changesFlow.tryEmit(Unit)
+    }
+
+    override suspend fun indexedGenerations(): Map<MediaId, Long> = rows.mapValues { it.value.generationModified }
+
+    override suspend fun indexedVolumes(): Map<MediaId, String> = rows.mapValues { it.value.volume }
+
+    override suspend fun get(id: MediaId): IndexedPhoto? = rows[id]
+
+    override suspend fun count(): Int = rows.size
+
+    override val changes: Flow<Unit> = changesFlow
+}
+
+class FakeFailureLog : FailureLog {
+    data class Entry(
+        var attempts: Int,
+        var reason: FailureReason,
+        var generationModified: Long,
+    )
+
+    data class Recorded(
+        val id: MediaId,
+        val generationModified: Long,
+        val reason: FailureReason,
+    )
+
+    val entries: MutableMap<MediaId, Entry> = LinkedHashMap()
+    val recorded: MutableList<Recorded> = mutableListOf()
+
+    override suspend fun recordFailure(
+        id: MediaId,
+        generationModified: Long,
+        reason: FailureReason,
+    ) {
+        recorded += Recorded(id, generationModified, reason)
+        val entry = entries[id]
+        if (entry == null) {
+            entries[id] =
+                Entry(
+                    attempts = 1,
+                    reason = reason,
+                    generationModified = generationModified,
+                )
+        } else {
+            entry.attempts++
+            entry.reason = reason
+            entry.generationModified = generationModified
+        }
+    }
+
+    override suspend fun skipped(): Map<MediaId, SkippedPhoto> =
+        entries
+            .filterValues { it.attempts >= FailureLog.MAX_ATTEMPTS }
+            .mapValues { (id, entry) ->
+                SkippedPhoto(
+                    id = id,
+                    attempts = entry.attempts,
+                    reason = entry.reason,
+                    generationModified = entry.generationModified,
+                )
+            }
+
+    override suspend fun clear(id: MediaId) {
+        entries.remove(id)
+    }
+
+    override suspend fun clearAll() {
+        entries.clear()
+    }
+}
+
+class FakeEmbedder(
+    override val backend: BackendKind,
+    override val descriptor: EmbedderDescriptor,
+    var clock: FakeClock? = null,
+    var advancedPerEmbedMs: Long = 0,
+) : Embedder {
+    val images: MutableList<EncodedImage> = mutableListOf()
+    var embedCalls: Int = 0
+    var embedFailure: ((EncodedImage) -> Throwable?)? = null
+    var afterEmbed: (suspend (EncodedImage) -> Unit)? = null
+
+    override suspend fun load() = Unit
+
+    override suspend fun embedText(query: String): Embedding = Embedding.of(floatArrayOf(1f, 0f))
+
+    override suspend fun embedImage(image: EncodedImage): Embedding {
+        embedCalls++
+        images += image
+        embedFailure?.invoke(image)?.let { throw it }
+        clock?.advanceBy(advancedPerEmbedMs)
+        afterEmbed?.invoke(image)
+        return Embedding.of(floatArrayOf(1f, 0f))
+    }
+
+    override fun close() = Unit
+}
+
+class FakeEmbedderFactory : EmbedderFactory {
+    val created: MutableList<FakeEmbedder> = mutableListOf()
+
+    override fun create(
+        backend: BackendKind,
+        visionTokens: Int,
+    ): Embedder = FakeEmbedder(backend, FakeDescriptors.forTokens(visionTokens)).also { created += it }
+
+    override fun descriptorFor(visionTokens: Int): EmbedderDescriptor = FakeDescriptors.forTokens(visionTokens)
+}
+
+class FakeModelEngine(
+    private val embedder: Embedder,
+) : ModelEngine {
+    private val mutableState = MutableStateFlow<EngineState>(EngineState.Unloaded)
+    override val state = mutableState.asStateFlow()
+
+    var useFailure: Throwable? = null
+    val useCalls: MutableList<Pair<Engine, BackendKind>> = mutableListOf()
+    val released: MutableList<Engine> = mutableListOf()
+    val switchToCalls: MutableList<BackendKind> = mutableListOf()
+
+    override suspend fun <T> use(
+        who: Engine,
+        preferred: BackendKind,
+        block: suspend (Embedder) -> T,
+    ): T {
+        useCalls += who to preferred
+        useFailure?.let { throw it }
+        mutableState.value = EngineState.Ready(preferred, setOf(who))
+        return block(embedder)
+    }
+
+    override fun release(who: Engine) {
+        released += who
+    }
+
+    override suspend fun switchTo(backend: BackendKind) {
+        switchToCalls += backend
+    }
+
+    override suspend fun unload() {
+        mutableState.value = EngineState.Unloaded
+    }
+}
+
+class FakeModelFiles(
+    var statusValue: ModelStatus = ModelStatus.READY,
+) : ModelFiles {
+    var verifyResult: Boolean = true
+    var verifyCalls: Int = 0
+
+    override fun status(): ModelStatus = statusValue
+
+    override suspend fun verify(): Boolean {
+        verifyCalls++
+        return verifyResult
+    }
+}
+
+class FakeIndexRunStore : IndexRunStore {
+    var pending: PendingMassRemoval? = null
+    var versions: Map<String, String> = emptyMap()
+    var access: PhotoAccess? = null
+    var eligible: Int = 0
+    var lastUpdate: Long = 0
+
+    var writeCount: Int = 0
+    val versionWrites: MutableList<Map<String, String>> = mutableListOf()
+    val pendingWrites: MutableList<PendingMassRemoval?> = mutableListOf()
+    val lastUpdateWrites: MutableList<Long> = mutableListOf()
+
+    private val bulk = MutableStateFlow(false)
+    private val paused = MutableStateFlow(false)
+
+    override suspend fun pendingMassRemoval(): PendingMassRemoval? = pending
+
+    override suspend fun setPendingMassRemoval(value: PendingMassRemoval?) {
+        writeCount++
+        pending = value
+        pendingWrites += value
+    }
+
+    override suspend fun mediaStoreVersions(): Map<String, String> = versions
+
+    override suspend fun setMediaStoreVersions(versions: Map<String, String>) {
+        writeCount++
+        this.versions = versions.toMap()
+        versionWrites += versions.toMap()
+    }
+
+    override suspend fun lastAccessLevel(): PhotoAccess? = access
+
+    override suspend fun setLastAccessLevel(access: PhotoAccess) {
+        writeCount++
+        this.access = access
+    }
+
+    override suspend fun lastEligibleCount(): Int = eligible
+
+    override suspend fun setLastEligibleCount(count: Int) {
+        writeCount++
+        eligible = count
+    }
+
+    override suspend fun lastUpdateCompletedMs(): Long = lastUpdate
+
+    override suspend fun setLastUpdateCompletedMs(ms: Long) {
+        writeCount++
+        lastUpdate = ms
+        lastUpdateWrites += ms
+    }
+
+    override val bulkIndexInProgress: Flow<Boolean> = bulk.asStateFlow()
+
+    override suspend fun setBulkIndexInProgress(value: Boolean) {
+        writeCount++
+        bulk.value = value
+    }
+
+    override val userPaused: Flow<Boolean> = paused.asStateFlow()
+
+    override suspend fun setUserPaused(value: Boolean) {
+        writeCount++
+        paused.value = value
+    }
+}
+
+class FakePauseConditions(
+    initial: Set<PauseReason> = emptySet(),
+) : PauseConditions {
+    private val mutableActive = MutableStateFlow(initial)
+    override val active: Flow<Set<PauseReason>> = mutableActive
+
+    fun set(reasons: Set<PauseReason>) {
+        mutableActive.value = reasons
+    }
+}
+
+class FakeSettingsRepository(
+    initial: AppSettings = AppSettings(),
+) : SettingsRepository {
+    private val mutableSettings = MutableStateFlow(initial)
+    override val settings: Flow<AppSettings> = mutableSettings
+
+    fun set(value: AppSettings) {
+        mutableSettings.value = value
+    }
+
+    override suspend fun update(transform: (AppSettings) -> AppSettings) {
+        mutableSettings.update(transform)
+    }
+}

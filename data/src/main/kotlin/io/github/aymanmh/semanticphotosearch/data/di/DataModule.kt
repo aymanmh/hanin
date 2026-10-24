@@ -15,6 +15,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import io.github.aymanmh.semanticphotosearch.data.catalog.MediaStorePhotoCatalog
 import io.github.aymanmh.semanticphotosearch.data.db.IndexFailureDao
 import io.github.aymanmh.semanticphotosearch.data.db.IndexMetadataDao
 import io.github.aymanmh.semanticphotosearch.data.db.PhotoIndexDatabase
@@ -22,6 +23,7 @@ import io.github.aymanmh.semanticphotosearch.data.db.PhotoVectorDao
 import io.github.aymanmh.semanticphotosearch.data.db.SearchHistoryDao
 import io.github.aymanmh.semanticphotosearch.data.engine.ModelEngineImpl
 import io.github.aymanmh.semanticphotosearch.data.index.FailureLogImpl
+import io.github.aymanmh.semanticphotosearch.data.index.NoPauseConditions
 import io.github.aymanmh.semanticphotosearch.data.index.SearchHistoryImpl
 import io.github.aymanmh.semanticphotosearch.data.index.VectorIndexImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
@@ -36,6 +38,8 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
+import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
+import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
@@ -81,6 +85,14 @@ abstract class StorageModule {
     @Binds
     @Singleton
     abstract fun bindVectorSearch(impl: SearchCache): VectorSearch
+
+    @Binds
+    @Singleton
+    abstract fun bindPhotoCatalog(impl: MediaStorePhotoCatalog): PhotoCatalog
+
+    @Binds
+    @Singleton
+    abstract fun bindPauseConditions(impl: NoPauseConditions): PauseConditions
 
     @Binds
     @Singleton
