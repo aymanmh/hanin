@@ -18,9 +18,15 @@ android {
     defaultConfig {
         minSdk = 33
 
+        buildConfigField("String", "LITERTLM_VERSION", "\"${libs.versions.litertlm.get()}\"")
+
         ndk {
             abiFilters += "arm64-v8a"
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {
@@ -42,6 +48,7 @@ kotlin {
 
 dependencies {
     implementation(project(":domain"))
+    implementation(libs.kotlinx.coroutines.core)
     implementation(libs.litertlm.android)
 
     testImplementation(libs.junit)

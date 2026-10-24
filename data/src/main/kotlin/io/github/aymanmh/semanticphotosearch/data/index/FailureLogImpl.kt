@@ -1,0 +1,75 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.data.index
+
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
+import io.github.aymanmh.semanticphotosearch.data.db.IndexFailureDao
+import io.github.aymanmh.semanticphotosearch.data.db.IndexFailureEntity
+import io.github.aymanmh.semanticphotosearch.data.db.PhotoIndexDatabase
+import io.github.aymanmh.semanticphotosearch.domain.Clock
+import io.github.aymanmh.semanticphotosearch.domain.FailureLog
+import io.github.aymanmh.semanticphotosearch.domain.FailureReason
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.SkippedPhoto
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class FailureLogImpl
+    @Inject
+    constructor(
+        private val database: PhotoIndexDatabase,
+        private val failureDao: IndexFailureDao,
+        private val clock: Clock,
+    ) : FailureLog {
+        override suspend fun recordFailure(
+            id: MediaId,
+            generationModified: Long,
+            reason: FailureReason,
+        ) {
+            inTransaction {
+                val attempts = (failureDao.get(id.value)?.attempts ?: 0) + 1
+                failureDao.upsert(
+                    IndexFailureEntity(
+                        mediaId = id.value,
+                        attempts = attempts,
+                        reason = reason.name,
+                        generationModified = generationModified,
+                        lastAttemptMs = clock.nowMs(),
+                    ),
+                )
+            }
+        }
+
+        override suspend fun skipped(): Map<MediaId, SkippedPhoto> =
+            failureDao
+                .skipped()
+                .associate { entity ->
+                    MediaId(entity.mediaId) to
+                        SkippedPhoto(
+                            id = MediaId(entity.mediaId),
+                            attempts = entity.attempts,
+                            reason =
+                                FailureReason.entries.firstOrNull { it.name == entity.reason }
+                                    ?: FailureReason.UNKNOWN,
+                            generationModified = entity.generationModified,
+                        )
+                }
+
+        override suspend fun clear(id: MediaId) {
+            failureDao.delete(listOf(id.value))
+        }
+
+        override suspend fun clearAll() {
+            failureDao.clearAll()
+        }
+
+        private suspend fun <T> inTransaction(block: suspend () -> T): T =
+            database.useWriterConnection { transactor ->
+                transactor.immediateTransaction { block() }
+            }
+    }

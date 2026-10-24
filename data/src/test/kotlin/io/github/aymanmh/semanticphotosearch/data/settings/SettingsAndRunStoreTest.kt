@@ -1,0 +1,123 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.data.settings
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import io.github.aymanmh.semanticphotosearch.domain.AppSettings
+import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class SettingsAndRunStoreTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    private lateinit var scope: CoroutineScope
+    private lateinit var dataStore: DataStore<Preferences>
+    private lateinit var settings: SettingsRepositoryImpl
+    private lateinit var runStore: IndexRunStoreImpl
+
+    @Before
+    fun setUp() {
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        dataStore =
+            PreferenceDataStoreFactory.create(
+                scope = scope,
+                produceFile = { File(temporaryFolder.root, "settings.preferences_pb") },
+            )
+        settings = SettingsRepositoryImpl(dataStore)
+        runStore = IndexRunStoreImpl(dataStore)
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+    }
+
+    @Test
+    fun defaultsEqualAppSettings() =
+        runBlocking {
+            assertEquals(AppSettings(), settings.settings.first())
+        }
+
+    @Test
+    fun eachSettingRoundTrips() =
+        runBlocking {
+            val expected =
+                AppSettings(
+                    excludedBucketIds = setOf(1L, -2L, 3L),
+                    historyEnabled = false,
+                    updatesOnlyWhileCharging = false,
+                    backendMode = BackendMode.CPU,
+                    visionTokens = 140,
+                    onboardingDone = true,
+                    batteryExemptionAsked = true,
+                )
+
+            settings.update { expected }
+
+            assertEquals(expected, settings.settings.first())
+        }
+
+    @Test
+    fun indexRunStoreValuesRoundTrip() =
+        runBlocking {
+            assertNull(runStore.pendingMassRemoval())
+            assertEquals(emptyMap<String, String>(), runStore.mediaStoreVersions())
+            assertNull(runStore.lastAccessLevel())
+            assertEquals(0, runStore.lastEligibleCount())
+            assertEquals(0L, runStore.lastUpdateCompletedMs())
+
+            runStore.setPendingMassRemoval(null)
+            assertNull(runStore.pendingMassRemoval())
+            assertEquals(0, dataStore.data.first()[PreferencesKeys.pendingMassRemoval])
+
+            val pending =
+                io.github.aymanmh.semanticphotosearch.domain
+                    .PendingMassRemoval(12, 345L)
+            runStore.setPendingMassRemoval(pending)
+            assertEquals(pending, runStore.pendingMassRemoval())
+
+            val versions = mapOf("external_primary" to "17", "volume-1" to "3")
+            runStore.setMediaStoreVersions(versions)
+            assertEquals(versions, runStore.mediaStoreVersions())
+
+            runStore.setLastAccessLevel(PhotoAccess.PARTIAL)
+            assertEquals(PhotoAccess.PARTIAL, runStore.lastAccessLevel())
+            dataStore.edit { it[PreferencesKeys.lastAccessLevel] = "" }
+            assertNull(runStore.lastAccessLevel())
+
+            runStore.setLastEligibleCount(42)
+            assertEquals(42, runStore.lastEligibleCount())
+
+            runStore.setLastUpdateCompletedMs(987654L)
+            assertEquals(987654L, runStore.lastUpdateCompletedMs())
+
+            assertEquals(false, runStore.bulkIndexInProgress.first())
+            runStore.setBulkIndexInProgress(true)
+            assertEquals(true, runStore.bulkIndexInProgress.first())
+
+            assertEquals(false, runStore.userPaused.first())
+            runStore.setUserPaused(true)
+            assertEquals(true, runStore.userPaused.first())
+        }
+}

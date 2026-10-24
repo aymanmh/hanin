@@ -49,6 +49,8 @@ class ImageDecodeException(
 
 data class IndexedPhoto(
     val id: MediaId,
+    /** MediaStore volume; maps to photo_vector.volume. */
+    val volume: String,
     val embedding: Embedding,
     val backend: BackendKind,
     val generationModified: Long,
