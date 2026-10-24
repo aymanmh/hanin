@@ -6,9 +6,11 @@
 package io.github.aymanmh.semanticphotosearch.data.index
 
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
+import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.Engine
+import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import kotlinx.coroutines.CompletableDeferred
@@ -276,6 +278,261 @@ class IndexingCoordinatorTest {
             )
             assertEquals(listOf(BackendKind.CPU), h.engine.switched)
             assertTrue(Engine.INDEXER !in h.engine.released)
+        }
+
+    @Test
+    fun uCoord12AGpuRunSwitchesTheCpuUiPreloadToGpuBeforeTheFirstEmbed() =
+        runBlocking {
+            val h = harness()
+            h.engine.setUiUser(BackendKind.CPU)
+            val atRunStart = CompletableDeferred<Pair<EngineState, List<BackendKind>>>()
+            val embeddedBackend = CompletableDeferred<BackendKind>()
+            h.runner.runFactory = { call ->
+                flow {
+                    atRunStart.complete(h.engine.state.value to h.engine.switched.toList())
+                    var usedBackend = call.backend
+                    h.engine.use(Engine.INDEXER, call.backend) { embedder ->
+                        usedBackend = embedder.backend
+                        embeddedBackend.complete(embedder.backend)
+                    }
+                    emit(indexingProgress(usedBackend, done = 1, total = 1))
+                    emit(done(usedBackend))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            val (stateAtRun, switchedAtRun) = withTimeout(5_000) { atRunStart.await() }
+            assertEquals(listOf(BackendKind.GPU), switchedAtRun)
+            assertEquals(EngineState.Ready(BackendKind.GPU, setOf(Engine.UI)), stateAtRun)
+            assertEquals(BackendKind.GPU, withTimeout(5_000) { embeddedBackend.await() })
+            assertEquals(
+                BackendKind.GPU,
+                h.coordinator.progress.value
+                    ?.backend,
+            )
+            assertEquals(
+                BackendKind.GPU,
+                h.diagnostics.recorded
+                    .last()
+                    .backend,
+            )
+            // End of run: the existing SWITCHING_BACKEND rule moves the UI back to CPU.
+            assertEquals(listOf(BackendKind.GPU, BackendKind.CPU), h.engine.switched)
+        }
+
+    @Test
+    fun uCoord12BGpuRunSwitchesWhileTheCpuPreloadIsStillLoading() =
+        runBlocking {
+            val h = harness()
+            h.engine.setLoading(BackendKind.CPU)
+            val atRunStart = CompletableDeferred<Pair<EngineState, List<BackendKind>>>()
+            val embeddedBackend = CompletableDeferred<BackendKind>()
+            h.runner.runFactory = { call ->
+                flow {
+                    atRunStart.complete(h.engine.state.value to h.engine.switched.toList())
+                    var usedBackend = call.backend
+                    h.engine.use(Engine.INDEXER, call.backend) { embedder ->
+                        usedBackend = embedder.backend
+                        embeddedBackend.complete(embedder.backend)
+                    }
+                    emit(indexingProgress(usedBackend, done = 1, total = 1))
+                    emit(done(usedBackend))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            val (stateAtRun, switchedAtRun) = withTimeout(5_000) { atRunStart.await() }
+            assertEquals(listOf(BackendKind.GPU), switchedAtRun)
+            assertEquals(EngineState.Ready(BackendKind.GPU, emptySet()), stateAtRun)
+            assertEquals(BackendKind.GPU, withTimeout(5_000) { embeddedBackend.await() })
+            assertEquals(
+                BackendKind.GPU,
+                h.coordinator.progress.value
+                    ?.backend,
+            )
+            assertEquals(
+                BackendKind.GPU,
+                h.diagnostics.recorded
+                    .last()
+                    .backend,
+            )
+            assertEquals(listOf(BackendKind.GPU), h.engine.switched)
+            assertEquals(listOf(Engine.INDEXER), h.engine.released)
+        }
+
+    @Test
+    fun uCoord12CAForcedGpuUpdateAlsoSwitchesFromTheCpuPreload() =
+        runBlocking {
+            val h = harness()
+            h.settings.set(AppSettings(backendMode = BackendMode.GPU))
+            h.engine.setUiUser(BackendKind.CPU)
+            val atRunStart = CompletableDeferred<Pair<EngineState, List<BackendKind>>>()
+            val embeddedBackend = CompletableDeferred<BackendKind>()
+            h.runner.runFactory = { call ->
+                flow {
+                    atRunStart.complete(h.engine.state.value to h.engine.switched.toList())
+                    var usedBackend = call.backend
+                    h.engine.use(Engine.INDEXER, call.backend) { embedder ->
+                        usedBackend = embedder.backend
+                        embeddedBackend.complete(embedder.backend)
+                    }
+                    emit(indexingProgress(usedBackend, done = 1, total = 1))
+                    emit(done(usedBackend))
+                }
+            }
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            val (stateAtRun, switchedAtRun) = withTimeout(5_000) { atRunStart.await() }
+            h.coordinator.state.firstIdle()
+
+            assertEquals(listOf(BackendKind.GPU), switchedAtRun)
+            assertEquals(EngineState.Ready(BackendKind.GPU, setOf(Engine.UI)), stateAtRun)
+            assertEquals(BackendKind.GPU, withTimeout(5_000) { embeddedBackend.await() })
+            assertEquals(
+                BackendKind.GPU,
+                h.coordinator.progress.value
+                    ?.backend,
+            )
+            assertEquals(
+                BackendKind.GPU,
+                h.diagnostics.recorded
+                    .last()
+                    .backend,
+            )
+            assertEquals(listOf(BackendKind.GPU, BackendKind.CPU), h.engine.switched)
+        }
+
+    @Test
+    fun uCoord12DProgressReportsTheEmbedderBackendWhenItDiffersFromTheRequest() =
+        runBlocking {
+            val h = harness()
+            h.engine.setUiUser(BackendKind.CPU)
+            h.engine.servedBackendOverride = BackendKind.CPU
+            val atRunStart = CompletableDeferred<Pair<EngineState, List<BackendKind>>>()
+            val embeddedBackend = CompletableDeferred<BackendKind>()
+            h.runner.runFactory = { call ->
+                flow {
+                    atRunStart.complete(h.engine.state.value to h.engine.switched.toList())
+                    var usedBackend = call.backend
+                    h.engine.use(Engine.INDEXER, call.backend) { embedder ->
+                        usedBackend = embedder.backend
+                        embeddedBackend.complete(embedder.backend)
+                    }
+                    emit(indexingProgress(usedBackend, done = 1, total = 1))
+                    emit(done(usedBackend))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            val (stateAtRun, switchedAtRun) = withTimeout(5_000) { atRunStart.await() }
+            assertEquals(listOf(BackendKind.GPU), switchedAtRun)
+            assertEquals(EngineState.Ready(BackendKind.GPU, setOf(Engine.UI)), stateAtRun)
+            // Requested GPU, but the embedder that ran is CPU: report CPU everywhere.
+            assertEquals(BackendKind.CPU, withTimeout(5_000) { embeddedBackend.await() })
+            assertEquals(
+                BackendKind.CPU,
+                h.coordinator.progress.value
+                    ?.backend,
+            )
+            assertEquals(
+                BackendKind.CPU,
+                h.diagnostics.recorded
+                    .last()
+                    .backend,
+            )
+            assertEquals(BackendKind.CPU, h.coordinator.state.value.backend)
+        }
+
+    @Test
+    fun uCoord13AGpuAbortInDiffingWithUiLeavesCpuLoaded() =
+        runBlocking {
+            val h = harness()
+            h.engine.setUiUser(BackendKind.CPU)
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexProgress(IndexPhase.DIFFING, call.backend))
+                    emit(aborted(call.backend, AbortReason.NO_PERMISSION))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertEquals(EngineState.Ready(BackendKind.CPU, setOf(Engine.UI)), h.engine.state.value)
+            assertTrue(Engine.INDEXER !in h.engine.released)
+            assertEquals(listOf(BackendKind.GPU, BackendKind.CPU), h.engine.switched)
+        }
+
+    @Test
+    fun uCoord13BGpuAbortInDiffingWithoutUiUnloadsTheEngine() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexProgress(IndexPhase.DIFFING, call.backend))
+                    emit(aborted(call.backend, AbortReason.NO_PERMISSION))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertEquals(EngineState.Unloaded, h.engine.state.value)
+            assertEquals(listOf(Engine.INDEXER), h.engine.released)
+            assertEquals(listOf(BackendKind.GPU), h.engine.switched)
+        }
+
+    @Test
+    fun uCoord13CCancelledGpuRunWithUiLeavesCpuLoaded() =
+        runBlocking {
+            val h = harness()
+            h.engine.setUiUser(BackendKind.CPU)
+            val started = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+            withTimeout(5_000) { started.await() }
+            h.coordinator.withIndexingStopped { }
+
+            assertEquals(EngineState.Ready(BackendKind.CPU, setOf(Engine.UI)), h.engine.state.value)
+            assertTrue(Engine.INDEXER !in h.engine.released)
+            assertEquals(listOf(BackendKind.GPU, BackendKind.CPU), h.engine.switched)
+        }
+
+    @Test
+    fun uCoord13DCancelledGpuRunWithoutUiUnloadsTheEngine() =
+        runBlocking {
+            val h = harness()
+            val started = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    started.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+            withTimeout(5_000) { started.await() }
+            h.coordinator.withIndexingStopped { }
+
+            assertEquals(EngineState.Unloaded, h.engine.state.value)
+            assertEquals(listOf(Engine.INDEXER), h.engine.released)
+            assertEquals(listOf(BackendKind.GPU), h.engine.switched)
         }
 
     private class Harness(

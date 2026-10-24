@@ -383,6 +383,31 @@ class RunIndexingTest {
             assertEquals(update.clock.nowMs(), update.runStore.lastUpdate)
         }
 
+    @Test
+    fun progressReportsTheEmbedderBackendAfterTheFirstEmbed() =
+        runTest {
+            val env = environment(photos = listOf(photo(1)))
+
+            // The fake embedder is CPU; the run requests GPU and nothing is loaded yet.
+            val progresses = env.runIndexing.run(IndexTrigger.FIRST_INDEX, BackendKind.GPU).toList()
+
+            // Before the first embed the loaded backend is unknown, so the request stands in.
+            assertEquals(BackendKind.GPU, progresses.first().backend)
+            assertEquals(BackendKind.CPU, progresses.first { it.done > 0 }.backend)
+            assertEquals(BackendKind.CPU, progresses.last().backend)
+        }
+
+    @Test
+    fun progressUsesTheLoadedBackendBeforeTheFirstEmbed() =
+        runTest {
+            val env = environment(photos = listOf(photo(1)))
+            env.engine.use(Engine.UI, BackendKind.CPU) { }
+
+            val progresses = env.runIndexing.run(IndexTrigger.FIRST_INDEX, BackendKind.GPU).toList()
+
+            assertTrue(progresses.all { it.backend == BackendKind.CPU })
+        }
+
     private suspend fun TestScope.runWithOptionalPause(pauseAfter: Int?): List<IndexProgress> {
         val env =
             environment(

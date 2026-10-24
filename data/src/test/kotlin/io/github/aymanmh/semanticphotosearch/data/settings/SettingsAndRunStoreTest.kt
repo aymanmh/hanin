@@ -85,6 +85,7 @@ class SettingsAndRunStoreTest {
             assertEquals(emptyMap<String, String>(), runStore.mediaStoreVersions())
             assertNull(runStore.lastAccessLevel())
             assertEquals(0, runStore.lastEligibleCount())
+            assertEquals(0, runStore.lastExcludedCount())
             assertEquals(0L, runStore.lastUpdateCompletedMs())
 
             runStore.setPendingMassRemoval(null)
@@ -108,6 +109,9 @@ class SettingsAndRunStoreTest {
 
             runStore.setLastEligibleCount(42)
             assertEquals(42, runStore.lastEligibleCount())
+
+            runStore.setLastExcludedCount(7)
+            assertEquals(7, runStore.lastExcludedCount())
 
             runStore.setLastUpdateCompletedMs(987654L)
             assertEquals(987654L, runStore.lastUpdateCompletedMs())

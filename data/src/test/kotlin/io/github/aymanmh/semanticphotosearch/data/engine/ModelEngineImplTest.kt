@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -144,6 +145,30 @@ class ModelEngineImplTest {
                 withTimeout(5_000) { engine.state.first { it is EngineState.Unloaded } }
             }
             assertEquals(1, embedder.closeCalls)
+        }
+
+    @Test
+    fun uEng9AUserReAddedBeforeThePendingUnloadGetsTheLeaseKeepsTheEngineLoaded() =
+        runTest {
+            val factory = FakeEmbedderFactory()
+            val engine = ModelEngineImpl(factory, FakeSettingsRepository(), scope = this)
+            engine.use(Engine.UI, BackendKind.CPU) { }
+            val embedder = factory.created.single()
+
+            engine.release(Engine.UI)
+            // The unload is queued on the test scope; re-add the user before it acquires the lease.
+            engine.use(Engine.UI, BackendKind.CPU) { }
+            advanceUntilIdle()
+
+            assertEquals(0, embedder.closeCalls)
+            assertTrue(engine.state.value is EngineState.Ready)
+
+            // Without a re-added user the same path unloads.
+            engine.release(Engine.UI)
+            advanceUntilIdle()
+
+            assertEquals(1, embedder.closeCalls)
+            assertTrue(engine.state.value is EngineState.Unloaded)
         }
 
     @Test

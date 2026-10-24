@@ -51,7 +51,19 @@ class ModelEngineImpl
         private var loaded: Embedder? = null
 
         private val users = mutableSetOf<Engine>()
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /**
+         * Test seam for U-ENG 9: lets the release-triggered unload run on a controlled scope, so
+         * the re-added-user check can be observed before the exclusive lease is acquired.
+         */
+        internal constructor(
+            factory: EmbedderFactory,
+            settings: SettingsRepository,
+            scope: CoroutineScope,
+        ) : this(factory, settings) {
+            this.scope = scope
+        }
 
         override suspend fun <T> use(
             who: Engine,

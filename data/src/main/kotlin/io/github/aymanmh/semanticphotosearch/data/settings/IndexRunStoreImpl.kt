@@ -87,6 +87,14 @@ class IndexRunStoreImpl
             }
         }
 
+        override suspend fun lastExcludedCount(): Int = data.first()[PreferencesKeys.lastExcludedCount] ?: 0
+
+        override suspend fun setLastExcludedCount(count: Int) {
+            dataStore.edit { preferences ->
+                preferences[PreferencesKeys.lastExcludedCount] = count
+            }
+        }
+
         override suspend fun lastUpdateCompletedMs(): Long = data.first()[PreferencesKeys.lastUpdateCompletedMs] ?: 0
 
         override suspend fun setLastUpdateCompletedMs(ms: Long) {

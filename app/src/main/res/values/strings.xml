@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Semantic Photo Search</string>
-    <string name="home_placeholder">Search your photos by description.</string>
     <string name="settings_title">Settings</string>
     <string name="settings_open_content_description">Open settings</string>
     <string name="back_content_description">Back</string>
@@ -82,6 +81,8 @@
     <string name="devtools_index_catalog_count">Photos in library: %1$d</string>
     <string name="devtools_index_catalog_unavailable">Photos in library: unavailable</string>
     <string name="devtools_index_request_permission">Request photo access</string>
+    <string name="devtools_index_backend_mode">Backend mode: %1$s</string>
+    <string name="devtools_index_backend_auto">Auto</string>
     <string name="devtools_index_trigger">Trigger</string>
     <string name="devtools_index_trigger_first">FIRST_INDEX</string>
     <string name="devtools_index_trigger_app_open">APP_OPEN</string>
@@ -155,4 +156,102 @@
     <string name="indexing_done_text">%1$d photos are searchable now.</string>
     <string name="indexing_worker_title">Updating photo index</string>
     <string name="indexing_worker_text">Preparing to index new photos</string>
+
+    <string name="home_hint">Describe a photo…</string>
+    <string name="search_icon_content_description">Search</string>
+    <string name="search_clear_content_description">Clear search</string>
+    <string name="home_recent_title">Recent searches</string>
+    <string name="home_recent_empty">Your recent searches will appear here.</string>
+    <string name="home_recent_clear_all">Clear all</string>
+    <string name="home_recent_remove">Remove search</string>
+
+    <string name="search_results_file_name">File name</string>
+    <string name="search_results_less_relevant">Less relevant</string>
+    <string name="search_results_empty">No photos match this search.</string>
+    <string name="search_results_searching">Searching…</string>
+    <string name="search_indexed_notice">%1$d%% indexed</string>
+    <string name="search_filter_date">Date</string>
+    <string name="search_date_last_7_days">Last 7 days</string>
+    <string name="search_date_last_30_days">Last 30 days</string>
+    <string name="search_date_this_year">This year</string>
+    <string name="search_date_last_year">Last year</string>
+    <string name="search_date_custom">Custom range…</string>
+    <string name="search_date_custom_label">Custom range</string>
+    <string name="search_date_clear">Clear date</string>
+    <string name="search_filter_folders">Folders</string>
+    <string name="search_filter_folders_count">Folders (%1$d)</string>
+    <string name="search_folders_title">Folders</string>
+    <string name="search_folders_all">All folders</string>
+    <string name="search_folders_count">%1$d photos</string>
+    <string name="search_year_chip">Filter to %1$d?</string>
+    <string name="date_picker_apply">Apply</string>
+    <string name="date_picker_cancel">Cancel</string>
+    <string name="search_error_index_mismatch">The index was built with a different model.</string>
+    <string name="search_error_model_missing">The model is missing. Install it in the developer tools.</string>
+    <string name="search_error_generic">Search failed. Try again.</string>
+    <string name="search_rebuild_index">Rebuild index</string>
+    <string name="search_rebuild_coming">Coming in Settings</string>
+    <string name="search_selection_count">%1$d selected</string>
+    <string name="search_selection_close">Clear selection</string>
+    <string name="search_selection_share">Share</string>
+    <string name="search_selection_open_with">Open with</string>
+    <string name="search_selection_share_title">Share photos</string>
+    <string name="search_selection_open_title">Open with</string>
+    <string name="search_photo_menu">Photo options</string>
+    <string name="search_find_similar">Find similar</string>
+    <string name="search_find_similar_unavailable">Not indexed yet</string>
+    <string name="search_similar_source">Similar photo</string>
+    <string name="search_similar_clear">Stop finding similar photos</string>
+    <string name="search_photo_content_description">Photo</string>
+
+    <string name="banner_details_show">Details</string>
+    <string name="banner_details_hide">Hide details</string>
+    <string name="banner_checking">Checking the photo library…</string>
+    <string name="banner_switching">Switching to CPU…</string>
+    <string name="banner_indexing">Indexing %1$d of %2$d</string>
+    <string name="banner_estimating">Estimating time left…</string>
+    <string name="banner_eta_single">About %1$s left</string>
+    <string name="banner_eta_range">About %1$s–%2$s left</string>
+    <string name="banner_paused">Paused: %1$s</string>
+    <string name="banner_percent">%1$d%% indexed</string>
+    <string name="banner_counts">Indexed %1$d · Pending %2$d · Skipped %3$d · Excluded %4$d</string>
+    <string name="banner_backend">Backend: %1$s</string>
+    <string name="banner_speed">%1$.1f ms/photo</string>
+    <string name="banner_thermal">Thermal state: %1$s</string>
+    <string name="banner_pause">Pause</string>
+    <string name="banner_resume">Resume</string>
+    <string name="banner_using_cpu">Using CPU (slower)</string>
+    <string name="banner_samsung_hint">Updates look delayed. Set battery usage to Unrestricted and check the Sleeping-apps lists.</string>
+    <string name="banner_escalation_postponed">A large update is waiting for the next app open.</string>
+    <string name="banner_skipped_link">%1$d photos skipped</string>
+    <string name="banner_grant_permission">Grant permission</string>
+    <string name="banner_retry">Retry</string>
+    <string name="banner_install_model_hint">The model is missing. Install it in the developer tools.</string>
+    <string name="banner_rebuild_index">Rebuild index</string>
+    <string name="banner_abort_no_permission">Photo access is off.</string>
+    <string name="banner_abort_catalog_failed">Could not read the photo library.</string>
+    <string name="banner_abort_empty_gallery">No photos found on this device.</string>
+    <string name="banner_abort_model_missing">The model is missing.</string>
+    <string name="banner_abort_engine_failed">The model could not run.</string>
+    <string name="banner_abort_index_mismatch">The index was built with a different model.</string>
+
+    <string name="thermal_none">none</string>
+    <string name="thermal_light">light</string>
+    <string name="thermal_moderate">moderate</string>
+    <string name="thermal_severe">severe</string>
+    <string name="thermal_critical">critical</string>
+    <string name="thermal_emergency">emergency</string>
+    <string name="thermal_shutdown">shutdown</string>
+    <string name="thermal_unknown">unknown</string>
+    <string name="duration_less_than_minute">less than a minute</string>
+    <string name="duration_minutes">%1$d min</string>
+    <string name="duration_hours">%1$d h</string>
+    <string name="duration_hours_minutes">%1$d h %2$d min</string>
+
+    <string name="skipped_photos_title">Skipped photos</string>
+    <string name="skipped_photos_empty">No photos were skipped.</string>
+    <string name="skipped_photos_unavailable">The photo library is unavailable.</string>
+
+    <string name="viewer_title">Photo</string>
+    <string name="viewer_placeholder">The viewer arrives in the next step.</string>
 </resources>

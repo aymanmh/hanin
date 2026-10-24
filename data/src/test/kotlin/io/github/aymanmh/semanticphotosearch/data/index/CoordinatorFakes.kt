@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.data.index
 
+import io.github.aymanmh.semanticphotosearch.data.fake.FakeEmbedder
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
@@ -66,6 +67,7 @@ internal class FakeIndexRunStore : IndexRunStore {
     var versions: Map<String, String> = emptyMap()
     var access: PhotoAccess? = null
     var eligible: Int = 0
+    var excluded: Int = 0
     var lastUpdate: Long = 0
 
     override suspend fun pendingMassRemoval(): PendingMassRemoval? = pendingRemoval
@@ -90,6 +92,12 @@ internal class FakeIndexRunStore : IndexRunStore {
 
     override suspend fun setLastEligibleCount(count: Int) {
         eligible = count
+    }
+
+    override suspend fun lastExcludedCount(): Int = excluded
+
+    override suspend fun setLastExcludedCount(count: Int) {
+        excluded = count
     }
 
     override suspend fun lastUpdateCompletedMs(): Long = lastUpdate
@@ -135,6 +143,10 @@ internal class FakeCoordinatorSettings(
     override suspend fun update(transform: (AppSettings) -> AppSettings) {
         mutableSettings.update(transform)
     }
+
+    fun set(value: AppSettings) {
+        mutableSettings.value = value
+    }
 }
 
 internal class FakeCoordinatorEngine : ModelEngine {
@@ -147,11 +159,27 @@ internal class FakeCoordinatorEngine : ModelEngine {
         mutableState.value = EngineState.Ready(backend, setOf(Engine.UI))
     }
 
+    fun setLoading(backend: BackendKind) {
+        mutableState.value = EngineState.Loading(backend)
+    }
+
+    /** Lets U-COORD 12 serve a different backend than the loaded one. */
+    var servedBackendOverride: BackendKind? = null
+
     override suspend fun <T> use(
         who: Engine,
         preferred: BackendKind,
         block: suspend (Embedder) -> T,
-    ): T = error("not used in coordinator tests")
+    ): T {
+        val backend =
+            servedBackendOverride ?: when (val current = mutableState.value) {
+                is EngineState.Ready -> current.backend
+                is EngineState.Loading -> current.backend
+                is EngineState.Failed -> current.backend
+                EngineState.Unloaded -> preferred
+            }
+        return block(FakeEmbedder(backend, visionTokens = 70))
+    }
 
     override fun release(who: Engine) {
         released += who
@@ -160,7 +188,8 @@ internal class FakeCoordinatorEngine : ModelEngine {
 
     override suspend fun switchTo(backend: BackendKind) {
         switched += backend
-        mutableState.value = EngineState.Ready(backend, setOf(Engine.UI))
+        val users = (mutableState.value as? EngineState.Ready)?.users.orEmpty()
+        mutableState.value = EngineState.Ready(backend, users)
     }
 
     override suspend fun unload() {
@@ -182,10 +211,25 @@ internal class FakeServiceStarter : ServiceStarter {
 }
 
 internal class FakeIndexDiagnostics : IndexDiagnostics {
+    data class PauseRecord(
+        val reasons: Set<PauseReason>,
+        val done: Int,
+        val total: Int,
+    )
+
     val recorded: MutableList<IndexProgress> = mutableListOf()
+    val pauses: MutableList<PauseRecord> = mutableListOf()
 
     override suspend fun record(progress: IndexProgress) {
         recorded += progress
+    }
+
+    override suspend fun recordPause(
+        reasons: Set<PauseReason>,
+        done: Int,
+        total: Int,
+    ) {
+        pauses += PauseRecord(reasons, done, total)
     }
 
     override suspend fun recentLines(limit: Int): List<String> = emptyList()

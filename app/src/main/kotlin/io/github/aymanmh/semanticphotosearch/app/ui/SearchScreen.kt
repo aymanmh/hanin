@@ -1,0 +1,788 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import coil3.compose.AsyncImage
+import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
+import io.github.aymanmh.semanticphotosearch.app.search.DatePreset
+import io.github.aymanmh.semanticphotosearch.app.search.ResultItem
+import io.github.aymanmh.semanticphotosearch.app.search.SearchError
+import io.github.aymanmh.semanticphotosearch.app.search.SearchReducer
+import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
+import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun SearchScreen(
+    onOpenSettings: () -> Unit,
+    onOpenSkippedPhotos: () -> Unit,
+    onOpenViewer: (MediaId) -> Unit,
+) {
+    val viewModel: SearchViewModel = hiltViewModel()
+    val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.refresh() }
+    val rebuildMessage = stringResource(R.string.search_rebuild_coming)
+    var foldersOpen by remember { mutableStateOf(false) }
+    var customRangeOpen by remember { mutableStateOf(false) }
+    val onRebuildStub: () -> Unit = {
+        Toast.makeText(context, rebuildMessage, Toast.LENGTH_SHORT).show()
+    }
+
+    BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
+    BackHandler(enabled = !state.selectionMode && SearchReducer.backHandled(state)) { viewModel.goHome() }
+
+    Scaffold(
+        topBar = {
+            if (state.selectionMode) {
+                val selected = state.allItems.filter { it.id in state.selectedIds }
+                SelectionTopBar(
+                    count = selected.size,
+                    canOpenWith = selected.size == 1,
+                    onClose = viewModel::clearSelection,
+                    onShare = { sharePhotos(context, selected) },
+                    onOpenWith = { selected.firstOrNull()?.let { openWith(context, it) } },
+                )
+            } else {
+                HomeTopBar(onOpenSettings = onOpenSettings)
+            }
+        },
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            SearchField(state = state, viewModel = viewModel)
+            if (state.isHome) {
+                HomeContent(
+                    state = state,
+                    viewModel = viewModel,
+                    onGrantPermission = requestPhotoAccess,
+                    onRebuildIndex = onRebuildStub,
+                    onOpenSkipped = onOpenSkippedPhotos,
+                )
+            } else {
+                FilterChips(
+                    state = state,
+                    viewModel = viewModel,
+                    onOpenFolders = { foldersOpen = true },
+                    onOpenCustomRange = { customRangeOpen = true },
+                )
+                ResultsContent(
+                    state = state,
+                    viewModel = viewModel,
+                    onRebuildIndex = onRebuildStub,
+                    onOpenViewer = onOpenViewer,
+                )
+            }
+        }
+    }
+
+    if (foldersOpen) {
+        FoldersSheet(
+            state = state,
+            onDismiss = { foldersOpen = false },
+            onToggle = viewModel::toggleFolder,
+            onClear = viewModel::clearFolders,
+        )
+    }
+    if (customRangeOpen) {
+        CustomRangeDialog(
+            onDismiss = { customRangeOpen = false },
+            onApply = { from, to ->
+                customRangeOpen = false
+                viewModel.setCustomDateRange(from, to)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeTopBar(onOpenSettings: () -> Unit) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.app_name)) },
+        actions = {
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_settings),
+                    contentDescription = stringResource(R.string.settings_open_content_description),
+                )
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionTopBar(
+    count: Int,
+    canOpenWith: Boolean,
+    onClose: () -> Unit,
+    onShare: () -> Unit,
+    onOpenWith: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.search_selection_count, count)) },
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.search_selection_close),
+                )
+            }
+        },
+        actions = {
+            TextButton(onClick = onShare) {
+                Text(stringResource(R.string.search_selection_share))
+            }
+            TextButton(onClick = onOpenWith, enabled = canOpenWith) {
+                Text(stringResource(R.string.search_selection_open_with))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SearchField(
+    state: SearchUiState,
+    viewModel: SearchViewModel,
+) {
+    val focusManager = LocalFocusManager.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        state.similarSource?.let { source ->
+            InputChip(
+                selected = true,
+                onClick = { },
+                label = { Text(stringResource(R.string.search_similar_source)) },
+                avatar = {
+                    AsyncImage(
+                        model = photoUri(source.photo, source.id),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(24.dp).clip(CircleShape),
+                    )
+                },
+                trailingIcon = {
+                    IconButton(onClick = viewModel::goHome) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = stringResource(R.string.search_similar_clear),
+                        )
+                    }
+                },
+            )
+        }
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = viewModel::onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(stringResource(R.string.home_hint)) },
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_search),
+                    contentDescription = stringResource(R.string.search_icon_content_description),
+                )
+            },
+            trailingIcon = {
+                if (state.query.isNotEmpty()) {
+                    IconButton(onClick = viewModel::onClearQuery) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = stringResource(R.string.search_clear_content_description),
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions =
+                KeyboardActions(
+                    onSearch = {
+                        viewModel.onSearchSubmit()
+                        focusManager.clearFocus()
+                    },
+                ),
+        )
+    }
+}
+
+@Composable
+private fun HomeContent(
+    state: SearchUiState,
+    viewModel: SearchViewModel,
+    onGrantPermission: () -> Unit,
+    onRebuildIndex: () -> Unit,
+    onOpenSkipped: () -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    Column(modifier = Modifier.fillMaxSize()) {
+        IndexingBanner(
+            banner = state.banner,
+            onPause = viewModel::pauseIndexing,
+            onResume = viewModel::resumeIndexing,
+            onGrantPermission = onGrantPermission,
+            onRetry = viewModel::retryIndexing,
+            onRebuildIndex = onRebuildIndex,
+            onOpenSkipped = onOpenSkipped,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.home_recent_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (state.recentSearches.isNotEmpty()) {
+                TextButton(onClick = viewModel::onClearRecentSearches) {
+                    Text(stringResource(R.string.home_recent_clear_all))
+                }
+            }
+        }
+        if (state.recentSearches.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
+                Text(
+                    text = stringResource(R.string.home_recent_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(state.recentSearches, key = { it }) { query ->
+                    ListItem(
+                        headlineContent = { Text(query) },
+                        modifier =
+                            Modifier.clickable {
+                                focusManager.clearFocus()
+                                viewModel.onRecentSearch(query)
+                            },
+                        trailingContent = {
+                            IconButton(onClick = { viewModel.onDeleteRecentSearch(query) }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = stringResource(R.string.home_recent_remove),
+                                )
+                            }
+                        },
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChips(
+    state: SearchUiState,
+    viewModel: SearchViewModel,
+    onOpenFolders: () -> Unit,
+    onOpenCustomRange: () -> Unit,
+) {
+    var dateMenuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            FilterChip(
+                selected = state.filters.dateRange != null,
+                onClick = { dateMenuOpen = true },
+                label = { Text(dateChipLabel(state)) },
+            )
+            DropdownMenu(expanded = dateMenuOpen, onDismissRequest = { dateMenuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.search_date_last_7_days)) },
+                    onClick = {
+                        dateMenuOpen = false
+                        viewModel.setDatePreset(DatePreset.LAST_7_DAYS)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.search_date_last_30_days)) },
+                    onClick = {
+                        dateMenuOpen = false
+                        viewModel.setDatePreset(DatePreset.LAST_30_DAYS)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.search_date_this_year)) },
+                    onClick = {
+                        dateMenuOpen = false
+                        viewModel.setDatePreset(DatePreset.THIS_YEAR)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.search_date_last_year)) },
+                    onClick = {
+                        dateMenuOpen = false
+                        viewModel.setDatePreset(DatePreset.LAST_YEAR)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.search_date_custom)) },
+                    onClick = {
+                        dateMenuOpen = false
+                        onOpenCustomRange()
+                    },
+                )
+                if (state.filters.dateRange != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.search_date_clear)) },
+                        onClick = {
+                            dateMenuOpen = false
+                            viewModel.clearDateFilter()
+                        },
+                    )
+                }
+            }
+        }
+        FilterChip(
+            selected = state.filters.bucketIds.isNotEmpty(),
+            onClick = onOpenFolders,
+            label = {
+                Text(
+                    if (state.filters.bucketIds.isEmpty()) {
+                        stringResource(R.string.search_filter_folders)
+                    } else {
+                        stringResource(R.string.search_filter_folders_count, state.filters.bucketIds.size)
+                    },
+                )
+            },
+        )
+        state.yearSuggestion?.let { suggestion ->
+            AssistChip(
+                onClick = viewModel::applyYearSuggestion,
+                label = { Text(stringResource(R.string.search_year_chip, suggestion.year)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResultsContent(
+    state: SearchUiState,
+    viewModel: SearchViewModel,
+    onRebuildIndex: () -> Unit,
+    onOpenViewer: (MediaId) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        state.indexedFraction?.let { fraction ->
+            if (fraction < 1f) {
+                Text(
+                    text = stringResource(R.string.search_indexed_notice, (fraction * 100).toInt()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        val error = state.error
+        when {
+            error != null -> {
+                SearchErrorPanel(error = error, onRebuildIndex = onRebuildIndex)
+            }
+
+            state.searching && state.allItems.isEmpty() -> {
+                CenteredMessage(stringResource(R.string.search_results_searching))
+            }
+
+            state.searched && state.allItems.isEmpty() -> {
+                CenteredMessage(stringResource(R.string.search_results_empty))
+            }
+
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 112.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (state.nameMatches.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(stringResource(R.string.search_results_file_name))
+                        }
+                        items(state.nameMatches, key = { "name-${it.id.value}" }) { item ->
+                            PhotoCell(
+                                item = item,
+                                state = state,
+                                onClick = {
+                                    if (state.selectionMode) {
+                                        viewModel.toggleSelection(item.id)
+                                    } else {
+                                        viewModel.onResultOpened()
+                                        onOpenViewer(item.id)
+                                    }
+                                },
+                                onLongClick = { viewModel.toggleSelection(item.id) },
+                                onFindSimilar = { viewModel.onFindSimilar(item.id) },
+                            )
+                        }
+                    }
+                    if (state.semantic.isNotEmpty()) {
+                        state.semantic.forEachIndexed { index, item ->
+                            if (index == state.dividerIndex) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "divider") {
+                                    SectionHeader(stringResource(R.string.search_results_less_relevant))
+                                }
+                            }
+                            item(key = "semantic-${item.id.value}") {
+                                PhotoCell(
+                                    item = item,
+                                    state = state,
+                                    onClick = {
+                                        if (state.selectionMode) {
+                                            viewModel.toggleSelection(item.id)
+                                        } else {
+                                            viewModel.onResultOpened()
+                                            onOpenViewer(item.id)
+                                        }
+                                    },
+                                    onLongClick = { viewModel.toggleSelection(item.id) },
+                                    onFindSimilar = { viewModel.onFindSimilar(item.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhotoCell(
+    item: ResultItem,
+    state: SearchUiState,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onFindSimilar: () -> Unit,
+) {
+    var menuOpen by remember(item.id) { mutableStateOf(false) }
+    val selected = item.id in state.selectedIds
+    Box(
+        modifier =
+            Modifier
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(
+                    if (selected) {
+                        Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                    } else {
+                        Modifier
+                    },
+                ).alpha(if (item.dimmed) 0.55f else 1f)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
+    ) {
+        AsyncImage(
+            model = photoUri(item.photo, item.id),
+            contentDescription = stringResource(R.string.search_photo_content_description),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (!state.selectionMode) {
+            Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier =
+                        Modifier
+                            .size(32.dp)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), CircleShape),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.search_photo_menu),
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (item.id in state.indexedIds) {
+                                        R.string.search_find_similar
+                                    } else {
+                                        R.string.search_find_similar_unavailable
+                                    },
+                                ),
+                            )
+                        },
+                        enabled = item.id in state.indexedIds,
+                        onClick = {
+                            menuOpen = false
+                            onFindSimilar()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun CenteredMessage(text: String) {
+    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(text = text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SearchErrorPanel(
+    error: SearchError,
+    onRebuildIndex: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text =
+                stringResource(
+                    when (error) {
+                        is SearchError.IndexMismatch -> R.string.search_error_index_mismatch
+                        SearchError.ModelMissing -> R.string.search_error_model_missing
+                        SearchError.Failure -> R.string.search_error_generic
+                    },
+                ),
+        )
+        if (error is SearchError.IndexMismatch) {
+            TextButton(onClick = onRebuildIndex) {
+                Text(stringResource(R.string.search_rebuild_index))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FoldersSheet(
+    state: SearchUiState,
+    onDismiss: () -> Unit,
+    onToggle: (Long) -> Unit,
+    onClear: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.search_folders_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onClear, enabled = state.filters.bucketIds.isNotEmpty()) {
+                    Text(stringResource(R.string.search_folders_all))
+                }
+            }
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                items(state.folders, key = { it.bucketId }) { folder ->
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                folder.name.ifBlank { stringResource(R.string.search_folders_title) },
+                            )
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.search_folders_count, folder.photoCount))
+                        },
+                        trailingContent = {
+                            Checkbox(
+                                checked = folder.bucketId in state.filters.bucketIds,
+                                onCheckedChange = null,
+                            )
+                        },
+                        modifier = Modifier.clickable { onToggle(folder.bucketId) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomRangeDialog(
+    onDismiss: () -> Unit,
+    onApply: (fromMs: Long, toMs: Long) -> Unit,
+) {
+    val pickerState = rememberDateRangePickerState()
+    val start = pickerState.selectedStartDateMillis
+    val end = pickerState.selectedEndDateMillis
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (start != null && end != null) onApply(start, end)
+                },
+                enabled = start != null && end != null,
+            ) {
+                Text(stringResource(R.string.date_picker_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.date_picker_cancel))
+            }
+        },
+    ) {
+        DateRangePicker(
+            state = pickerState,
+            modifier = Modifier.weight(1f),
+            showModeToggle = false,
+        )
+    }
+}
+
+@Composable
+private fun dateChipLabel(state: SearchUiState): String =
+    when (state.datePreset) {
+        DatePreset.LAST_7_DAYS -> stringResource(R.string.search_date_last_7_days)
+        DatePreset.LAST_30_DAYS -> stringResource(R.string.search_date_last_30_days)
+        DatePreset.THIS_YEAR -> stringResource(R.string.search_date_this_year)
+        DatePreset.LAST_YEAR -> stringResource(R.string.search_date_last_year)
+        DatePreset.CUSTOM -> stringResource(R.string.search_date_custom_label)
+        null -> stringResource(R.string.search_filter_date)
+    }
+
+private fun sharePhotos(
+    context: Context,
+    items: List<ResultItem>,
+) {
+    if (items.isEmpty()) return
+    val uris = ArrayList<Uri>(items.size)
+    items.forEach { uris += photoUri(it.photo, it.id) }
+    val send =
+        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    runCatching {
+        context.startActivity(
+            Intent.createChooser(send, context.getString(R.string.search_selection_share_title)),
+        )
+    }
+}
+
+private fun openWith(
+    context: Context,
+    item: ResultItem,
+) {
+    val view =
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(
+                photoUri(item.photo, item.id),
+                item.photo?.mimeType?.takeIf { it.isNotBlank() } ?: "image/*",
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    runCatching {
+        context.startActivity(
+            Intent.createChooser(view, context.getString(R.string.search_selection_open_title)),
+        )
+    }
+}

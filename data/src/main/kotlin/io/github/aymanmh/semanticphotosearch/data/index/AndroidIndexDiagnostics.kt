@@ -10,18 +10,19 @@ import android.os.PowerManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
-import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Writes one per-minute line during a run (spec §7): median ms/photo, thermal status and
- * `getThermalHeadroom(10)`. No names, paths or photo content. The same lines go to Timber (the
- * app's rotating file log) and to a small dedicated file the dev tools can show and export.
+ * Writes one per-minute line during a run (spec §7): per-stage medians, ms/photo, thermal status
+ * and `getThermalHeadroom(10)`, plus a line per pause/resume transition. No names, paths or photo
+ * content. The same lines go to Timber (the app's rotating file log) and to a small dedicated file
+ * the dev tools can show and export. The first line after a process restart carries `restart=true`.
  */
 @Singleton
 class AndroidIndexDiagnostics
@@ -29,9 +30,12 @@ class AndroidIndexDiagnostics
     constructor(
         @ApplicationContext private val context: Context,
         private val clock: Clock,
+        private val stageStats: IndexStageStats,
     ) : IndexDiagnostics {
         private val lock = Any()
         private val lines = ArrayDeque<String>()
+        private val pauseLog = PauseTransitionLog()
+        private var firstLineWritten = false
 
         private val logFile: File
             get() = File(context.filesDir, "logs/indexing-diagnostics.log")
@@ -45,31 +49,33 @@ class AndroidIndexDiagnostics
                 } catch (_: RuntimeException) {
                     Float.NaN
                 }
-            val line =
-                buildString {
-                    append("t=").append(clock.nowMs())
-                    append(" phase=").append(progress.phase.name)
-                    append(" backend=").append(progress.backend?.name ?: "-")
-                    append(" done=").append(progress.done).append('/').append(progress.total)
-                    append(" skipped=").append(progress.skipped)
-                    append(" msPerPhoto=").append(
-                        progress.msPerPhoto?.let { String.format(Locale.US, "%.1f", it) } ?: "-",
-                    )
-                    append(" thermal=").append(thermalStatus)
-                    append(" headroom=").append(
-                        if (headroom.isNaN()) "-" else String.format(Locale.US, "%.2f", headroom),
-                    )
-                }
+            val stages = stageStats.snapshotAndReset()
+            writeLine { restart ->
+                IndexDiagnosticsFormat.minuteLine(
+                    progress = progress,
+                    stages = stages,
+                    thermalStatus = thermalStatus,
+                    thermalHeadroom = headroom,
+                    nowMs = clock.nowMs(),
+                    restart = restart,
+                )
+            }
+        }
 
-            withContext(Dispatchers.IO) {
-                Timber.i("index-diag %s", line)
-                synchronized(lock) {
-                    lines.addLast(line)
-                    while (lines.size > MAX_LINES) lines.removeFirst()
-                    val file = logFile
-                    file.parentFile?.mkdirs()
-                    file.appendText(line + "\n")
-                }
+        override suspend fun recordPause(
+            reasons: Set<PauseReason>,
+            done: Int,
+            total: Int,
+        ) {
+            if (!pauseLog.changed(reasons)) return
+            writeLine { restart ->
+                IndexDiagnosticsFormat.pauseLine(
+                    reasons = reasons,
+                    done = done,
+                    total = total,
+                    nowMs = clock.nowMs(),
+                    restart = restart,
+                )
             }
         }
 
@@ -101,6 +107,25 @@ class AndroidIndexDiagnostics
                     target
                 }
             }
+
+        private suspend fun writeLine(build: (restart: Boolean) -> String) {
+            val line =
+                synchronized(lock) {
+                    val restart = !firstLineWritten
+                    firstLineWritten = true
+                    build(restart)
+                }
+            withContext(Dispatchers.IO) {
+                Timber.i("index-diag %s", line)
+                synchronized(lock) {
+                    lines.addLast(line)
+                    while (lines.size > MAX_LINES) lines.removeFirst()
+                    val file = logFile
+                    file.parentFile?.mkdirs()
+                    file.appendText(line + "\n")
+                }
+            }
+        }
 
         private companion object {
             const val MAX_LINES = 200

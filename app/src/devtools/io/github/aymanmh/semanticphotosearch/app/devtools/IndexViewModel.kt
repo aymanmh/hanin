@@ -18,6 +18,7 @@ import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
 import io.github.aymanmh.semanticphotosearch.data.index.ServiceStarter
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
@@ -25,12 +26,14 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,6 +49,7 @@ data class IndexUiState(
     val active: Boolean = false,
     val phase: IndexPhase? = null,
     val backend: BackendKind? = null,
+    val backendMode: BackendMode = BackendMode.AUTO,
     val activeTrigger: IndexTrigger? = null,
     val trigger: IndexTrigger = IndexTrigger.FIRST_INDEX,
     val pauseReasons: Set<PauseReason> = emptySet(),
@@ -77,6 +81,7 @@ class IndexViewModel
         private val runner: IndexingRunner,
         private val serviceStarter: ServiceStarter,
         private val diagnostics: IndexDiagnostics,
+        private val settings: SettingsRepository,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(IndexUiState())
         val state: StateFlow<IndexUiState> = mutableState.asStateFlow()
@@ -131,6 +136,7 @@ class IndexViewModel
                 val pending = quietly { runner.pendingCount() }
                 val diagnosticsLines = quietly { diagnostics.recentLines(DIAGNOSTICS_LINES) }.orEmpty()
                 val batteryExempt = quietly { isBatteryOptimizationExempt(context) } ?: false
+                val backendMode = quietly { settings.settings.first().backendMode } ?: BackendMode.AUTO
                 mutableState.update {
                     it.copy(
                         access = access,
@@ -140,6 +146,7 @@ class IndexViewModel
                         pendingCount = pending,
                         diagnosticsLines = diagnosticsLines,
                         batteryExempt = batteryExempt,
+                        backendMode = backendMode,
                     )
                 }
             }
@@ -147,6 +154,18 @@ class IndexViewModel
 
         fun setTrigger(trigger: IndexTrigger) {
             mutableState.update { it.copy(trigger = trigger) }
+        }
+
+        /**
+         * Dev-tools-only shortcut for D-6c: writes the same `AppSettings.backendMode` that slice 9's
+         * Advanced screen will write. The coordinator already honours forced GPU/CPU for every run
+         * (`runtime-behaviour.md` §1, "Backend modes").
+         */
+        fun setBackendMode(mode: BackendMode) {
+            mutableState.update { it.copy(backendMode = mode) }
+            viewModelScope.launch {
+                quietly { settings.update { it.copy(backendMode = mode) } }
+            }
         }
 
         fun startService() {

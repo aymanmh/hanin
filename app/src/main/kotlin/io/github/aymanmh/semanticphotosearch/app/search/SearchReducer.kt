@@ -1,0 +1,310 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.search
+
+import io.github.aymanmh.semanticphotosearch.domain.DateRange
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
+import io.github.aymanmh.semanticphotosearch.domain.SearchResult
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+sealed interface SearchEvent {
+    data class QueryChanged(
+        val query: String,
+    ) : SearchEvent
+
+    data object QueryCleared : SearchEvent
+
+    data object BackToHome : SearchEvent
+
+    data class RecentSearchTapped(
+        val query: String,
+    ) : SearchEvent
+
+    data class FindSimilarStarted(
+        val source: SimilarSource,
+    ) : SearchEvent
+
+    data object SearchStarted : SearchEvent
+
+    data class SearchSucceeded(
+        val result: SearchResult,
+        val photos: Map<MediaId, Photo>,
+        val indexedIds: Set<MediaId>,
+    ) : SearchEvent
+
+    data class SearchFailed(
+        val error: SearchError,
+    ) : SearchEvent
+
+    data object SearchSubmitted : SearchEvent
+
+    data object ResultOpened : SearchEvent
+
+    data class DatePresetSelected(
+        val preset: DatePreset,
+        val nowMs: Long,
+    ) : SearchEvent
+
+    data class CustomDateSelected(
+        val fromMs: Long,
+        val toUtcMs: Long,
+    ) : SearchEvent
+
+    data object DateCleared : SearchEvent
+
+    data class FolderToggled(
+        val bucketId: Long,
+    ) : SearchEvent
+
+    data object FoldersCleared : SearchEvent
+
+    data object YearSuggestionApplied : SearchEvent
+
+    data class SelectionToggled(
+        val id: MediaId,
+    ) : SearchEvent
+
+    data object SelectionCleared : SearchEvent
+}
+
+sealed interface SearchEffect {
+    data class SaveHistory(
+        val query: String,
+    ) : SearchEffect
+}
+
+data class SearchReduction(
+    val state: SearchUiState,
+    val effects: List<SearchEffect> = emptyList(),
+)
+
+/**
+ * The pure search-screen rules (U-UI 1–5). Debouncing, the search call, history persistence and
+ * the indexing banner plumbing stay in [SearchViewModel].
+ */
+object SearchReducer {
+    fun reduce(
+        state: SearchUiState,
+        event: SearchEvent,
+    ): SearchReduction =
+        when (event) {
+            is SearchEvent.QueryChanged -> {
+                if (event.query.isBlank()) {
+                    SearchReduction(home(state))
+                } else {
+                    SearchReduction(state.copy(query = event.query, similarSource = null, error = null))
+                }
+            }
+
+            SearchEvent.QueryCleared, SearchEvent.BackToHome -> {
+                SearchReduction(home(state))
+            }
+
+            is SearchEvent.RecentSearchTapped -> {
+                SearchReduction(
+                    state.copy(
+                        query = event.query,
+                        similarSource = null,
+                        filters = SearchFilters(),
+                        datePreset = null,
+                        selectedIds = emptySet(),
+                        error = null,
+                    ),
+                )
+            }
+
+            is SearchEvent.FindSimilarStarted -> {
+                SearchReduction(
+                    state.copy(
+                        query = "",
+                        similarSource = event.source,
+                        filters = SearchFilters(),
+                        datePreset = null,
+                        selectedIds = emptySet(),
+                        error = null,
+                    ),
+                )
+            }
+
+            SearchEvent.SearchStarted -> {
+                SearchReduction(state.copy(searching = true, error = null))
+            }
+
+            is SearchEvent.SearchSucceeded -> {
+                SearchReduction(succeeded(state, event))
+            }
+
+            is SearchEvent.SearchFailed -> {
+                SearchReduction(state.copy(searching = false, error = event.error))
+            }
+
+            SearchEvent.SearchSubmitted, SearchEvent.ResultOpened -> {
+                SearchReduction(state, historyEffects(state))
+            }
+
+            is SearchEvent.DatePresetSelected -> {
+                if (event.preset == DatePreset.CUSTOM) {
+                    SearchReduction(state)
+                } else {
+                    SearchReduction(
+                        state.copy(
+                            filters = state.filters.copy(dateRange = event.preset.range(event.nowMs)),
+                            datePreset = event.preset,
+                        ),
+                    )
+                }
+            }
+
+            is SearchEvent.CustomDateSelected -> {
+                val from = event.fromMs
+                val toExclusive = event.toUtcMs.coerceAtLeast(from) + DAY_MS
+                SearchReduction(
+                    state.copy(
+                        filters = state.filters.copy(dateRange = DateRange(from, toExclusive)),
+                        datePreset = DatePreset.CUSTOM,
+                    ),
+                )
+            }
+
+            SearchEvent.DateCleared -> {
+                SearchReduction(state.copy(filters = state.filters.copy(dateRange = null), datePreset = null))
+            }
+
+            is SearchEvent.FolderToggled -> {
+                val selected = state.filters.bucketIds
+                val next = if (event.bucketId in selected) selected - event.bucketId else selected + event.bucketId
+                SearchReduction(state.copy(filters = state.filters.copy(bucketIds = next)))
+            }
+
+            SearchEvent.FoldersCleared -> {
+                SearchReduction(state.copy(filters = state.filters.copy(bucketIds = emptySet())))
+            }
+
+            SearchEvent.YearSuggestionApplied -> {
+                SearchReduction(applyYearSuggestion(state))
+            }
+
+            is SearchEvent.SelectionToggled -> {
+                val selected = state.selectedIds
+                SearchReduction(
+                    state.copy(selectedIds = if (event.id in selected) selected - event.id else selected + event.id),
+                )
+            }
+
+            SearchEvent.SelectionCleared -> {
+                SearchReduction(state.copy(selectedIds = emptySet()))
+            }
+        }
+
+    /**
+     * U-UI 3: back is consumed only when there is something to leave: a query, the similar-source
+     * chip or an active filter.
+     */
+    fun backHandled(state: SearchUiState): Boolean =
+        state.query.isNotBlank() || state.similarSource != null || state.filters != SearchFilters()
+
+    private fun home(state: SearchUiState): SearchUiState =
+        state.copy(
+            query = "",
+            similarSource = null,
+            nameMatches = emptyList(),
+            semantic = emptyList(),
+            dividerIndex = null,
+            searched = false,
+            searching = false,
+            error = null,
+            filters = SearchFilters(),
+            datePreset = null,
+            selectedIds = emptySet(),
+            indexedFraction = null,
+            yearSuggestion = null,
+        )
+
+    private fun succeeded(
+        state: SearchUiState,
+        event: SearchEvent.SearchSucceeded,
+    ): SearchUiState {
+        val result = event.result
+        val nameItems =
+            result.nameMatches.map { id ->
+                ResultItem(id = id, photo = event.photos[id], nameMatch = true, score = null, dimmed = false)
+            }
+        val semanticItems =
+            result.semantic.mapIndexed { index, scored ->
+                ResultItem(
+                    id = scored.id,
+                    photo = event.photos[scored.id],
+                    nameMatch = false,
+                    score = scored.score,
+                    dimmed = result.dividerIndex?.let { index >= it } == true,
+                )
+            }
+        return state.copy(
+            searching = false,
+            error = null,
+            searched = true,
+            nameMatches = nameItems,
+            semantic = semanticItems,
+            dividerIndex = result.dividerIndex,
+            indexedFraction = result.indexedFraction,
+            // U-UI 5 / B2: a year-only query ("2023") leaves nothing to search after the year is
+            // removed, so it gets no chip.
+            yearSuggestion = result.yearSuggestion?.takeIf { it.queryWithoutYear.isNotBlank() },
+            indexedIds = event.indexedIds,
+        )
+    }
+
+    private fun applyYearSuggestion(state: SearchUiState): SearchUiState {
+        val suggestion = state.yearSuggestion ?: return state
+        if (state.similarSource != null || suggestion.queryWithoutYear.isBlank()) return state
+        return state.copy(
+            query = suggestion.queryWithoutYear,
+            filters = state.filters.copy(dateRange = yearRange(suggestion.year)),
+            datePreset = DatePreset.CUSTOM,
+            yearSuggestion = null,
+        )
+    }
+
+    private fun historyEffects(state: SearchUiState): List<SearchEffect> {
+        if (state.similarSource != null) return emptyList()
+        val query = state.query.trim()
+        if (query.isEmpty()) return emptyList()
+        return listOf(SearchEffect.SaveHistory(query))
+    }
+}
+
+internal fun yearRange(year: Int): DateRange =
+    DateRange(
+        fromMs =
+            LocalDate
+                .of(year, 1, 1)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
+        toMsExclusive =
+            LocalDate
+                .of(year + 1, 1, 1)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
+    )
+
+private fun DatePreset.range(nowMs: Long): DateRange? =
+    when (this) {
+        DatePreset.LAST_7_DAYS -> DateRange(nowMs - 7 * DAY_MS, nowMs + DAY_MS)
+        DatePreset.LAST_30_DAYS -> DateRange(nowMs - 30 * DAY_MS, nowMs + DAY_MS)
+        DatePreset.THIS_YEAR -> yearRange(currentYearUtc(nowMs))
+        DatePreset.LAST_YEAR -> yearRange(currentYearUtc(nowMs) - 1)
+        DatePreset.CUSTOM -> null
+    }
+
+private fun currentYearUtc(nowMs: Long): Int = Instant.ofEpochMilli(nowMs).atZone(ZoneOffset.UTC).year
+
+private const val DAY_MS = 24L * 60L * 60L * 1_000L

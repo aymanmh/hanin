@@ -25,6 +25,7 @@ import io.github.aymanmh.semanticphotosearch.data.engine.ModelEngineImpl
 import io.github.aymanmh.semanticphotosearch.data.index.AndroidIndexDiagnostics
 import io.github.aymanmh.semanticphotosearch.data.index.FailureLogImpl
 import io.github.aymanmh.semanticphotosearch.data.index.IndexDiagnostics
+import io.github.aymanmh.semanticphotosearch.data.index.IndexStageStats
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
 import io.github.aymanmh.semanticphotosearch.data.index.PauseConditionsImpl
@@ -32,6 +33,7 @@ import io.github.aymanmh.semanticphotosearch.data.index.RunIndexingRunner
 import io.github.aymanmh.semanticphotosearch.data.index.SearchHistoryImpl
 import io.github.aymanmh.semanticphotosearch.data.index.VectorIndexImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
+import io.github.aymanmh.semanticphotosearch.data.search.ScoringConfigProviderImpl
 import io.github.aymanmh.semanticphotosearch.data.search.SearchCache
 import io.github.aymanmh.semanticphotosearch.data.settings.IndexRunStoreImpl
 import io.github.aymanmh.semanticphotosearch.data.settings.SettingsRepositoryImpl
@@ -46,8 +48,10 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.ScoringConfigProvider
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import io.github.aymanmh.semanticphotosearch.domain.StageTimings
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.VectorSearch
 import io.github.aymanmh.semanticphotosearch.embedding.litert.LiteRtEmbedderFactory
@@ -111,6 +115,14 @@ abstract class StorageModule {
     @Binds
     @Singleton
     abstract fun bindIndexDiagnostics(impl: AndroidIndexDiagnostics): IndexDiagnostics
+
+    @Binds
+    @Singleton
+    abstract fun bindStageTimings(impl: IndexStageStats): StageTimings
+
+    @Binds
+    @Singleton
+    abstract fun bindScoringConfigProvider(impl: ScoringConfigProviderImpl): ScoringConfigProvider
 
     @Binds
     @Singleton

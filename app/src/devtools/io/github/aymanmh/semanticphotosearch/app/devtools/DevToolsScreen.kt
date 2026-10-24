@@ -53,6 +53,7 @@ import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermis
 import io.github.aymanmh.semanticphotosearch.data.model.ModelInstallResult
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
@@ -173,6 +174,7 @@ fun DevToolsScreen(onBack: () -> Unit) {
                 state = indexState,
                 onRequestPermissions = requestPhotoAccess,
                 onSetTrigger = indexViewModel::setTrigger,
+                onSetBackendMode = indexViewModel::setBackendMode,
                 onStartService = indexViewModel::startService,
                 onPause = indexViewModel::pause,
                 onResume = indexViewModel::resume,
@@ -393,6 +395,7 @@ private fun IndexPanel(
     state: IndexUiState,
     onRequestPermissions: () -> Unit,
     onSetTrigger: (IndexTrigger) -> Unit,
+    onSetBackendMode: (BackendMode) -> Unit,
     onStartService: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -428,6 +431,31 @@ private fun IndexPanel(
             ),
         ),
     )
+
+    Text(
+        stringResource(
+            R.string.devtools_index_backend_mode,
+            backendModeLabel(state.backendMode),
+        ),
+        style = MaterialTheme.typography.titleSmall,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = state.backendMode == BackendMode.AUTO,
+            onClick = { onSetBackendMode(BackendMode.AUTO) },
+            label = { Text(stringResource(R.string.devtools_index_backend_auto)) },
+        )
+        FilterChip(
+            selected = state.backendMode == BackendMode.GPU,
+            onClick = { onSetBackendMode(BackendMode.GPU) },
+            label = { Text(stringResource(R.string.devtools_gpu)) },
+        )
+        FilterChip(
+            selected = state.backendMode == BackendMode.CPU,
+            onClick = { onSetBackendMode(BackendMode.CPU) },
+            label = { Text(stringResource(R.string.devtools_cpu)) },
+        )
+    }
 
     Text(stringResource(R.string.devtools_index_trigger), style = MaterialTheme.typography.titleSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -707,6 +735,14 @@ private fun backendLabel(backend: BackendKind): String =
     when (backend) {
         BackendKind.GPU -> stringResource(R.string.devtools_gpu)
         BackendKind.CPU -> stringResource(R.string.devtools_cpu)
+    }
+
+@Composable
+private fun backendModeLabel(mode: BackendMode): String =
+    when (mode) {
+        BackendMode.AUTO -> stringResource(R.string.devtools_index_backend_auto)
+        BackendMode.GPU -> stringResource(R.string.devtools_gpu)
+        BackendMode.CPU -> stringResource(R.string.devtools_cpu)
     }
 
 @Module

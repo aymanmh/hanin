@@ -25,18 +25,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,9 +70,10 @@ class IndexingCoordinator
         private val runStore: IndexRunStore,
         private val settings: SettingsRepository,
         private val engine: ModelEngine,
-        pauses: PauseConditions,
+        private val pauses: PauseConditions,
         private val serviceStarter: ServiceStarter,
         private val diagnostics: IndexDiagnostics,
+        private val stageStats: IndexStageStats = IndexStageStats(),
         private val clock: Clock,
     ) : IndexingControl {
         internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -259,7 +263,12 @@ class IndexingCoordinator
         ): Job {
             val job =
                 scope.launch(start = CoroutineStart.LAZY) {
-                    execute(trigger, backend, fromService)
+                    val pauseJob = launch { observePauses() }
+                    try {
+                        execute(trigger, backend, fromService)
+                    } finally {
+                        pauseJob.cancel()
+                    }
                 }
             synchronized(activeLock) {
                 activeRun = ActiveRun(job = job, trigger = trigger, backend = backend)
@@ -282,14 +291,22 @@ class IndexingCoordinator
             backend: BackendKind,
             fromService: Boolean,
         ) {
+            var currentBackend = backend
+            var backendHandled = false
             try {
-                var currentBackend = backend
                 while (true) {
+                    // A run attempt starts a fresh minute for the stage medians.
+                    stageStats.snapshotAndReset()
+                    if (currentBackend == BackendKind.GPU) {
+                        prepareGpuRun()
+                    }
                     var done: IndexProgress? = null
                     runner
                         .run(trigger, currentBackend)
                         .collect { progress ->
-                            mutableState.update { it.copy(phase = progress.phase, backend = currentBackend) }
+                            mutableState.update {
+                                it.copy(phase = progress.phase, backend = progress.backend ?: currentBackend)
+                            }
                             if (progress.phase == IndexPhase.DONE || progress.phase == IndexPhase.ABORTED) {
                                 done = progress
                             } else {
@@ -318,6 +335,7 @@ class IndexingCoordinator
                         mutableState.update { it.copy(phase = IndexPhase.SWITCHING_BACKEND) }
                         mutableProgress.value = finished.copy(phase = IndexPhase.SWITCHING_BACKEND)
                         switchBackend()
+                        backendHandled = true
                     }
                     if (fromService) runStore.setBulkIndexInProgress(false)
                     mutableProgress.value = finished
@@ -327,12 +345,37 @@ class IndexingCoordinator
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } finally {
+                // Every GPU attempt ends with the DONE rule too: CPU for the UI, otherwise no
+                // INDEXER user. A cancelled or aborted run must not leave the GPU loaded. The
+                // AUTO ENGINE_FAILED path continues into its CPU retry and skips this by backend.
+                if (currentBackend == BackendKind.GPU && !backendHandled) {
+                    withContext(NonCancellable) { switchBackend() }
+                }
                 synchronized(activeLock) { activeRun = null }
                 mutableState.update { it.copy(active = false) }
             }
         }
 
         private suspend fun isAutoMode(): Boolean = settings.settings.first().backendMode == BackendMode.AUTO
+
+        /**
+         * A GPU run must not embed on a CPU engine that the UI preloaded. Switch before the run
+         * starts; `ModelEngine.use` deliberately prefers an already loaded backend. If the CPU
+         * preload is still in flight, `switchTo` waits for its shared lease first. A failed switch
+         * is left for the run attempt to surface as ABORTED(ENGINE_FAILED) (AUTO then retries CPU).
+         */
+        private suspend fun prepareGpuRun() {
+            val current = engine.state.value
+            if (current is EngineState.Ready && current.backend == BackendKind.GPU) return
+            if (current is EngineState.Loading && current.backend == BackendKind.GPU) return
+            try {
+                engine.switchTo(BackendKind.GPU)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The run attempt reports ENGINE_FAILED; AUTO switches to the CPU retry.
+            }
+        }
 
         private suspend fun switchBackend() {
             val uiUsesEngine = (engine.state.value as? EngineState.Ready)?.users?.contains(Engine.UI) == true
@@ -359,6 +402,34 @@ class IndexingCoordinator
                 throw cancelled
             } catch (_: Exception) {
                 // Diagnostics must never break an index run.
+            }
+        }
+
+        /**
+         * Writes one diagnostics line per pause-set change while a run is active (patch 5.2). The
+         * counts come from the latest progress emission; the set itself comes from `PauseConditions`,
+         * so a second reason appearing while paused is logged even when progress does not change.
+         */
+        private suspend fun observePauses() {
+            try {
+                pauses.active.collect { reasons ->
+                    val latest = mutableProgress.value
+                    try {
+                        diagnostics.recordPause(
+                            reasons = reasons,
+                            done = latest?.done ?: 0,
+                            total = latest?.total ?: 0,
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Diagnostics must never break an index run.
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failing pause source is the run's problem, not the diagnostics'.
             }
         }
 

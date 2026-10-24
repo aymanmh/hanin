@@ -16,6 +16,19 @@ import io.github.aymanmh.semanticphotosearch.BuildConfig
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingAppStartup
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
 import io.github.aymanmh.semanticphotosearch.app.logging.FileLogTree
+import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.Engine
+import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
+import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -29,6 +42,17 @@ class PhotoSearchApp :
 
     @Inject
     lateinit var indexingStartup: IndexingAppStartup
+
+    @Inject
+    lateinit var engine: ModelEngine
+
+    @Inject
+    lateinit var modelFiles: ModelFiles
+
+    @Inject
+    lateinit var settings: SettingsRepository
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -46,8 +70,37 @@ class PhotoSearchApp :
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     indexingStartup.onAppStart()
+                    registerUiEngineUser()
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    engine.release(Engine.UI)
                 }
             },
         )
+    }
+
+    /**
+     * Registers the UI as an engine user while the app is in the foreground (`spec.md` §5.2): the
+     * engine loads on app open and is released in [onStop] above. The preload is skipped when the
+     * model file is not READY, and the preferred backend follows the Advanced backend mode
+     * (GPU → GPU, CPU/AUTO → CPU). A failed load is not fatal here; search and indexing report it.
+     */
+    private fun registerUiEngineUser() {
+        scope.launch {
+            try {
+                if (modelFiles.status() != ModelStatus.READY) return@launch
+                val preferred =
+                    when (settings.settings.first().backendMode) {
+                        BackendMode.GPU -> BackendKind.GPU
+                        BackendMode.CPU, BackendMode.AUTO -> BackendKind.CPU
+                    }
+                engine.use(Engine.UI, preferred) { }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Timber.w(t, "Could not preload the model engine")
+            }
+        }
     }
 }

@@ -28,7 +28,90 @@ class SearchPhotos
         suspend operator fun invoke(
             input: SearchInput,
             filters: SearchFilters,
-        ): SearchResult = TODO("slice 6")
+        ): SearchResult {
+            val metadata =
+                vectorIndex.metadata()
+                    ?: return emptyResult(indexedFraction = 0f)
+            val config = scoring.forIndex(metadata.indexKey)
+            val indexedFraction = indexedFraction()
+
+            return when (input) {
+                is SearchInput.Text -> {
+                    engine.use(Engine.UI, preferredBackend()) { embedder ->
+                        if (embedder.descriptor.indexKey != metadata.indexKey) {
+                            throw IndexMismatchException(
+                                engineKey = embedder.descriptor.indexKey,
+                                indexKey = metadata.indexKey,
+                            )
+                        }
+                        val query = input.query
+                        val embedding = embedder.embedText(query)
+                        val nameMatches =
+                            vectorSearch.nameMatches(
+                                queryWords = FileNameMatcher.tokenizeQuery(query),
+                                filters = filters,
+                                cap = config.nameMatchCap,
+                            )
+                        val semantic =
+                            vectorSearch.topK(
+                                query = embedding,
+                                filters = filters,
+                                k = config.topK,
+                                exclude = nameMatches.toSet(),
+                            )
+                        SearchResult(
+                            nameMatches = nameMatches,
+                            semantic = semantic,
+                            dividerIndex = Divider.index(semantic.map { it.score }.toFloatArray(), config),
+                            yearSuggestion = YearDetector.detect(query),
+                            indexedFraction = indexedFraction,
+                        )
+                    }
+                }
+
+                is SearchInput.Similar -> {
+                    val source =
+                        vectorIndex.get(input.source)
+                            ?: return emptyResult(indexedFraction)
+                    val semantic =
+                        vectorSearch.topK(
+                            query = source.embedding,
+                            filters = filters,
+                            k = config.topK,
+                            exclude = setOf(input.source),
+                        )
+                    SearchResult(
+                        nameMatches = emptyList(),
+                        semantic = semantic,
+                        dividerIndex = Divider.index(semantic.map { it.score }.toFloatArray(), config),
+                        yearSuggestion = null,
+                        indexedFraction = indexedFraction,
+                    )
+                }
+            }
+        }
+
+        private suspend fun preferredBackend(): BackendKind =
+            if (settings.settings.first().backendMode == BackendMode.GPU) {
+                BackendKind.GPU
+            } else {
+                BackendKind.CPU
+            }
+
+        private suspend fun indexedFraction(): Float {
+            val eligible = runStore.lastEligibleCount()
+            if (eligible == 0) return 1f
+            return (vectorIndex.count().toFloat() / eligible).coerceAtMost(1f)
+        }
+
+        private fun emptyResult(indexedFraction: Float): SearchResult =
+            SearchResult(
+                nameMatches = emptyList(),
+                semantic = emptyList(),
+                dividerIndex = null,
+                yearSuggestion = null,
+                indexedFraction = indexedFraction,
+            )
     }
 
 class IndexMismatchException(
@@ -49,6 +132,7 @@ class RunIndexing
         private val runStore: IndexRunStore,
         private val pauses: PauseConditions,
         private val clock: Clock,
+        private val stageTimings: StageTimings = StageTimings.NONE,
     ) {
         /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
         suspend fun pendingCount(): Int {
@@ -74,24 +158,28 @@ class RunIndexing
             flow {
                 val initialSkipped = failureLog.skipped()
                 var skippedCount = initialSkipped.size
+                // Before the first embed the loaded engine is the only known backend; otherwise
+                // the requested one stands in until `use` hands out the embedder.
+                var actualBackend: BackendKind =
+                    (engine.state.value as? EngineState.Ready)?.backend ?: backend
                 emit(
                     progress(
                         phase = IndexPhase.DIFFING,
                         done = 0,
                         total = 0,
                         skipped = skippedCount,
-                        backend = backend,
+                        backend = actualBackend,
                     ),
                 )
 
                 if (modelFiles.status() == ModelStatus.MISSING) {
-                    emit(aborted(AbortReason.MODEL_MISSING, backend, skippedCount))
+                    emit(aborted(AbortReason.MODEL_MISSING, actualBackend, skippedCount))
                     return@flow
                 }
 
                 val access = catalog.accessLevel()
                 if (access == PhotoAccess.NONE) {
-                    emit(aborted(AbortReason.NO_PERMISSION, backend, skippedCount))
+                    emit(aborted(AbortReason.NO_PERMISSION, actualBackend, skippedCount))
                     return@flow
                 }
 
@@ -101,12 +189,12 @@ class RunIndexing
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        emit(aborted(AbortReason.CATALOG_FAILED, backend, skippedCount))
+                        emit(aborted(AbortReason.CATALOG_FAILED, actualBackend, skippedCount))
                         return@flow
                     }
 
                 if (photos.isEmpty() && access == PhotoAccess.FULL) {
-                    emit(aborted(AbortReason.EMPTY_GALLERY, backend, skippedCount))
+                    emit(aborted(AbortReason.EMPTY_GALLERY, actualBackend, skippedCount))
                     return@flow
                 }
 
@@ -120,7 +208,7 @@ class RunIndexing
                 if (storedMetadata == null) {
                     vectorIndex.resetFor(expected)
                 } else if (storedMetadata.indexKey != expected.indexKey) {
-                    emit(aborted(AbortReason.INDEX_MISMATCH, backend, skippedCount))
+                    emit(aborted(AbortReason.INDEX_MISMATCH, actualBackend, skippedCount))
                     return@flow
                 }
 
@@ -141,6 +229,9 @@ class RunIndexing
                 runStore.setLastEligibleCount(
                     photos.count { it.bucketId !in appSettings.excludedBucketIds },
                 )
+                runStore.setLastExcludedCount(
+                    photos.count { it.bucketId in appSettings.excludedBucketIds },
+                )
                 runStore.setLastAccessLevel(access)
 
                 val photosById = photos.associateBy { it.id }
@@ -155,7 +246,7 @@ class RunIndexing
                             done = 0,
                             total = 0,
                             skipped = skippedCount,
-                            backend = backend,
+                            backend = actualBackend,
                             eta = Eta.Single(0),
                         ),
                     )
@@ -168,7 +259,7 @@ class RunIndexing
                         done = 0,
                         total = total,
                         skipped = skippedCount,
-                        backend = backend,
+                        backend = actualBackend,
                     ),
                 )
 
@@ -181,6 +272,8 @@ class RunIndexing
 
                 try {
                     engine.use(Engine.INDEXER, backend) { embedder ->
+                        // Report the backend that actually embeds, not the requested one.
+                        actualBackend = embedder.backend
                         for (id in idsToProcess) {
                             currentCoroutineContext().ensureActive()
 
@@ -196,7 +289,7 @@ class RunIndexing
                                         done = done,
                                         total = total,
                                         skipped = skippedCount,
-                                        backend = backend,
+                                        backend = actualBackend,
                                         msPerPhoto = rollingMedian(durations),
                                         eta = eta(total - done, samples, activeMs),
                                         pause = mostImportant(activePauses),
@@ -210,7 +303,7 @@ class RunIndexing
                                         done = done,
                                         total = total,
                                         skipped = skippedCount,
-                                        backend = backend,
+                                        backend = actualBackend,
                                         msPerPhoto = rollingMedian(durations),
                                         eta = eta(total - done, samples, activeMs),
                                     ),
@@ -224,6 +317,7 @@ class RunIndexing
                             val photo = photosById[id] ?: continue
                             var indexedPhoto: IndexedPhoto? = null
 
+                            val readStartMs = clock.nowMs()
                             val encoded =
                                 try {
                                     catalog.readImage(id)
@@ -240,8 +334,12 @@ class RunIndexing
                                     skippedCount = recordFailure(photo, FailureReason.UNKNOWN)
                                     null
                                 }
+                            if (encoded != null) {
+                                stageTimings.record(IndexStage.READ, clock.nowMs() - readStartMs)
+                            }
 
                             if (encoded != null) {
+                                val embedStartMs = clock.nowMs()
                                 try {
                                     indexedPhoto =
                                         IndexedPhoto(
@@ -254,6 +352,7 @@ class RunIndexing
                                             bucketId = photo.bucketId,
                                             displayName = photo.displayName,
                                         )
+                                    stageTimings.record(IndexStage.EMBED, clock.nowMs() - embedStartMs)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (loadFailure: EmbedderLoadException) {
@@ -274,7 +373,7 @@ class RunIndexing
 
                             if (indexedPhoto != null) batch += indexedPhoto
                             if (batch.size >= batchSize) {
-                                vectorIndex.upsert(batch)
+                                upsertTimed(batch)
                                 skippedCount = failureLog.skipped().size
                                 batch = mutableListOf()
                             }
@@ -285,7 +384,7 @@ class RunIndexing
                                     done = done,
                                     total = total,
                                     skipped = skippedCount,
-                                    backend = backend,
+                                    backend = actualBackend,
                                     msPerPhoto = rollingMedian(durations),
                                     eta = eta(total - done, samples, activeMs),
                                 ),
@@ -293,7 +392,7 @@ class RunIndexing
                         }
 
                         if (batch.isNotEmpty()) {
-                            vectorIndex.upsert(batch)
+                            upsertTimed(batch)
                             skippedCount = failureLog.skipped().size
                             batch = mutableListOf()
                         }
@@ -301,10 +400,10 @@ class RunIndexing
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: EmbedderLoadException) {
-                    emit(aborted(AbortReason.ENGINE_FAILED, backend, skippedCount))
+                    emit(aborted(AbortReason.ENGINE_FAILED, actualBackend, skippedCount))
                     return@flow
                 } catch (_: PhotoAccessLostException) {
-                    emit(aborted(AbortReason.NO_PERMISSION, backend, skippedCount))
+                    emit(aborted(AbortReason.NO_PERMISSION, actualBackend, skippedCount))
                     return@flow
                 } finally {
                     engine.release(Engine.INDEXER)
@@ -317,12 +416,22 @@ class RunIndexing
                         done = done,
                         total = total,
                         skipped = skippedCount,
-                        backend = backend,
+                        backend = actualBackend,
                         msPerPhoto = rollingMedian(durations),
                         eta = Eta.Single(0),
                     ),
                 )
             }
+
+        private suspend fun upsertTimed(batch: List<IndexedPhoto>) {
+            val startMs = clock.nowMs()
+            vectorIndex.upsert(batch)
+            stageTimings.record(
+                stage = IndexStage.UPSERT,
+                durationMs = clock.nowMs() - startMs,
+                photosInBatch = batch.size,
+            )
+        }
 
         private suspend fun rebuiltVolumes(): Set<String> {
             val storedVersions = runStore.mediaStoreVersions()

@@ -1,0 +1,330 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.search.IndexingBannerState
+import io.github.aymanmh.semanticphotosearch.domain.AbortReason
+import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.Eta
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+
+/**
+ * The Home indexing banner (`spec.md` §4.3). It only displays what the coordinator state and the
+ * stored counts already say: the CPU-fallback flag and the Samsung hint are copied from the
+ * coordinator, never recomputed here.
+ */
+@Composable
+fun IndexingBanner(
+    banner: IndexingBannerState,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onGrantPermission: () -> Unit,
+    onRetry: () -> Unit,
+    onRebuildIndex: () -> Unit,
+    onOpenSkipped: () -> Unit,
+) {
+    if (!banner.visible) return
+    var expanded by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = summary(banner),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(
+                        stringResource(
+                            if (expanded) R.string.banner_details_hide else R.string.banner_details_show,
+                        ),
+                    )
+                }
+            }
+            if (expanded) {
+                ExpandedBanner(
+                    banner = banner,
+                    onPause = onPause,
+                    onResume = onResume,
+                    onGrantPermission = onGrantPermission,
+                    onRetry = onRetry,
+                    onRebuildIndex = onRebuildIndex,
+                    onOpenSkipped = onOpenSkipped,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedBanner(
+    banner: IndexingBannerState,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onGrantPermission: () -> Unit,
+    onRetry: () -> Unit,
+    onRebuildIndex: () -> Unit,
+    onOpenSkipped: () -> Unit,
+) {
+    Text(
+        stringResource(
+            R.string.banner_counts,
+            banner.indexed,
+            banner.pending,
+            banner.skipped,
+            banner.excluded,
+        ),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    banner.backend?.let {
+        Text(
+            stringResource(R.string.banner_backend, backendText(it)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    banner.msPerPhoto?.let {
+        Text(
+            stringResource(R.string.banner_speed, it),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    Text(
+        stringResource(R.string.banner_thermal, thermalText(banner.thermalStatus)),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Text(
+        stringResource(R.string.banner_percent, banner.percent),
+        style = MaterialTheme.typography.bodySmall,
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (banner.active || banner.userPaused) {
+            Button(
+                onClick = if (banner.userPaused) onResume else onPause,
+            ) {
+                Text(
+                    stringResource(
+                        if (banner.userPaused) R.string.banner_resume else R.string.banner_pause,
+                    ),
+                )
+            }
+        }
+        if (banner.skipped > 0) {
+            TextButton(onClick = onOpenSkipped) {
+                Text(stringResource(R.string.banner_skipped_link, banner.skipped))
+            }
+        }
+    }
+
+    if (banner.usingCpuFallback) {
+        Text(
+            stringResource(R.string.banner_using_cpu),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (banner.samsungDelayHint) {
+        Text(
+            stringResource(R.string.banner_samsung_hint),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (banner.escalationPostponed) {
+        Text(
+            stringResource(R.string.banner_escalation_postponed),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+
+    banner.abort?.let { abort ->
+        AbortAction(
+            abort = abort,
+            onGrantPermission = onGrantPermission,
+            onRetry = onRetry,
+            onRebuildIndex = onRebuildIndex,
+        )
+    }
+}
+
+@Composable
+private fun AbortAction(
+    abort: AbortReason,
+    onGrantPermission: () -> Unit,
+    onRetry: () -> Unit,
+    onRebuildIndex: () -> Unit,
+) {
+    when (abort) {
+        AbortReason.NO_PERMISSION -> {
+            Button(onClick = onGrantPermission) {
+                Text(stringResource(R.string.banner_grant_permission))
+            }
+        }
+
+        AbortReason.CATALOG_FAILED, AbortReason.ENGINE_FAILED -> {
+            Button(onClick = onRetry) {
+                Text(stringResource(R.string.banner_retry))
+            }
+        }
+
+        AbortReason.INDEX_MISMATCH -> {
+            Button(onClick = onRebuildIndex) {
+                Text(stringResource(R.string.banner_rebuild_index))
+            }
+        }
+
+        AbortReason.MODEL_MISSING -> {
+            Text(
+                stringResource(R.string.banner_install_model_hint),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        AbortReason.EMPTY_GALLERY -> {}
+    }
+}
+
+@Composable
+private fun summary(banner: IndexingBannerState): String {
+    banner.abort?.let { return abortText(it) }
+    banner.pauseReason?.let { return stringResource(R.string.banner_paused, pauseText(it)) }
+    if (banner.active) {
+        return when (banner.phase) {
+            IndexPhase.DIFFING -> {
+                stringResource(R.string.banner_checking)
+            }
+
+            IndexPhase.SWITCHING_BACKEND -> {
+                stringResource(R.string.banner_switching)
+            }
+
+            else -> {
+                val progress = stringResource(R.string.banner_indexing, banner.done, banner.total)
+                val eta = etaText(banner.eta) ?: stringResource(R.string.banner_estimating)
+                "$progress · $eta"
+            }
+        }
+    }
+    return stringResource(R.string.banner_percent, banner.percent)
+}
+
+@Composable
+private fun abortText(abort: AbortReason): String =
+    stringResource(
+        when (abort) {
+            AbortReason.NO_PERMISSION -> R.string.banner_abort_no_permission
+            AbortReason.CATALOG_FAILED -> R.string.banner_abort_catalog_failed
+            AbortReason.EMPTY_GALLERY -> R.string.banner_abort_empty_gallery
+            AbortReason.MODEL_MISSING -> R.string.banner_abort_model_missing
+            AbortReason.ENGINE_FAILED -> R.string.banner_abort_engine_failed
+            AbortReason.INDEX_MISMATCH -> R.string.banner_abort_index_mismatch
+        },
+    )
+
+@Composable
+private fun etaText(eta: Eta): String? =
+    when (eta) {
+        Eta.Unknown -> {
+            null
+        }
+
+        is Eta.Range -> {
+            stringResource(
+                R.string.banner_eta_range,
+                durationText(eta.minMs),
+                durationText(eta.maxMs),
+            )
+        }
+
+        is Eta.Single -> {
+            stringResource(R.string.banner_eta_single, durationText(eta.ms))
+        }
+    }
+
+@Composable
+fun durationText(ms: Long): String {
+    if (ms < MINUTE_MS) return stringResource(R.string.duration_less_than_minute)
+    val totalMinutes = ms / MINUTE_MS
+    if (totalMinutes < 60) {
+        return stringResource(R.string.duration_minutes, totalMinutes.toInt())
+    }
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return if (minutes == 0L) {
+        stringResource(R.string.duration_hours, hours.toInt())
+    } else {
+        stringResource(R.string.duration_hours_minutes, hours.toInt(), minutes.toInt())
+    }
+}
+
+@Composable
+fun backendText(backend: BackendKind): String =
+    stringResource(
+        when (backend) {
+            BackendKind.GPU -> R.string.devtools_gpu
+            BackendKind.CPU -> R.string.devtools_cpu
+        },
+    )
+
+@Composable
+fun pauseText(reason: PauseReason): String =
+    stringResource(
+        when (reason) {
+            PauseReason.THERMAL -> R.string.devtools_index_pause_thermal
+            PauseReason.LOW_BATTERY -> R.string.devtools_index_pause_low_battery
+            PauseReason.BATTERY_SAVER -> R.string.devtools_index_pause_battery_saver
+            PauseReason.USER -> R.string.devtools_index_pause_user
+        },
+    )
+
+@Composable
+fun thermalText(status: Int): String =
+    stringResource(
+        when (status) {
+            0 -> R.string.thermal_none
+            1 -> R.string.thermal_light
+            2 -> R.string.thermal_moderate
+            3 -> R.string.thermal_severe
+            4 -> R.string.thermal_critical
+            5 -> R.string.thermal_emergency
+            6 -> R.string.thermal_shutdown
+            else -> R.string.thermal_unknown
+        },
+    )
+
+private const val MINUTE_MS = 60_000L

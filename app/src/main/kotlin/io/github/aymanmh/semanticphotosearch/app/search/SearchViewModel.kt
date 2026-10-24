@@ -1,0 +1,443 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.search
+
+import android.content.Context
+import android.os.PowerManager
+import androidx.lifecycle.ViewModel
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinatorState
+import io.github.aymanmh.semanticphotosearch.domain.FailureLog
+import io.github.aymanmh.semanticphotosearch.domain.IndexMismatchException
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
+import io.github.aymanmh.semanticphotosearch.domain.SearchInput
+import io.github.aymanmh.semanticphotosearch.domain.SearchPhotos
+import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
+import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class SearchViewModel
+    @Inject
+    constructor(
+        private val searchPhotos: SearchPhotos,
+        private val catalog: PhotoCatalog,
+        private val vectorIndex: VectorIndex,
+        private val runStore: IndexRunStore,
+        private val failureLog: FailureLog,
+        private val searchHistory: SearchHistory,
+        private val modelFiles: ModelFiles,
+        private val coordinator: IndexingCoordinator,
+        @ApplicationContext context: Context,
+    ) : ViewModel() {
+        private val powerManager = context.getSystemService(PowerManager::class.java)
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+        private val mutableState = MutableStateFlow(SearchUiState())
+        val state: StateFlow<SearchUiState> = mutableState.asStateFlow()
+
+        private var searchJob: Job? = null
+        private var debounceJob: Job? = null
+
+        @Volatile
+        private var photosCache: Map<MediaId, Photo>? = null
+
+        init {
+            observeHistory()
+            observeIndexing()
+            observeVectorChanges()
+            scope.launch {
+                ensurePhotos()
+                refreshCounts()
+            }
+        }
+
+        fun onQueryChange(value: String) {
+            reduce(SearchEvent.QueryChanged(value))
+            debounceJob?.cancel()
+            if (mutableState.value.query.isBlank()) {
+                searchJob?.cancel()
+                return
+            }
+            debounceJob =
+                scope.launch {
+                    delay(DEBOUNCE_MS)
+                    runSearch(SearchInput.Text(value))
+                }
+        }
+
+        fun onSearchSubmit() {
+            val current = mutableState.value
+            if (current.similarSource != null) return
+            val text = current.query.trim()
+            if (text.isEmpty()) return
+            debounceJob?.cancel()
+            reduce(SearchEvent.SearchSubmitted)
+            runSearch(SearchInput.Text(text))
+        }
+
+        fun onClearQuery() {
+            cancelPendingSearches()
+            reduce(SearchEvent.QueryCleared)
+        }
+
+        fun goHome() {
+            cancelPendingSearches()
+            reduce(SearchEvent.BackToHome)
+        }
+
+        fun onRecentSearch(query: String) {
+            debounceJob?.cancel()
+            reduce(SearchEvent.RecentSearchTapped(query))
+            runSearch(SearchInput.Text(query))
+        }
+
+        fun onFindSimilar(id: MediaId) {
+            val photo =
+                mutableState.value.allItems
+                    .firstOrNull { it.id == id }
+                    ?.photo
+            debounceJob?.cancel()
+            reduce(SearchEvent.FindSimilarStarted(SimilarSource(id = id, photo = photo)))
+            runSearch(SearchInput.Similar(id))
+        }
+
+        fun onResultOpened() {
+            reduce(SearchEvent.ResultOpened)
+        }
+
+        fun onDeleteRecentSearch(query: String) {
+            scope.launch { searchHistory.remove(query) }
+        }
+
+        fun onClearRecentSearches() {
+            scope.launch { searchHistory.clear() }
+        }
+
+        fun setDatePreset(preset: DatePreset) {
+            if (preset == DatePreset.CUSTOM) return
+            reduce(SearchEvent.DatePresetSelected(preset, System.currentTimeMillis()))
+            refreshSearch()
+        }
+
+        fun setCustomDateRange(
+            fromUtcMs: Long,
+            toUtcMs: Long,
+        ) {
+            reduce(SearchEvent.CustomDateSelected(fromUtcMs, toUtcMs))
+            refreshSearch()
+        }
+
+        fun clearDateFilter() {
+            reduce(SearchEvent.DateCleared)
+            refreshSearch()
+        }
+
+        fun toggleFolder(bucketId: Long) {
+            reduce(SearchEvent.FolderToggled(bucketId))
+            refreshSearch()
+        }
+
+        fun clearFolders() {
+            reduce(SearchEvent.FoldersCleared)
+            refreshSearch()
+        }
+
+        fun applyYearSuggestion() {
+            if (mutableState.value.yearSuggestion == null) return
+            val reduced = reduce(SearchEvent.YearSuggestionApplied)
+            if (reduced.yearSuggestion != null) return
+            if (reduced.similarSource != null || reduced.query.isBlank()) return
+            debounceJob?.cancel()
+            runSearch(SearchInput.Text(reduced.query))
+        }
+
+        fun toggleSelection(id: MediaId) {
+            reduce(SearchEvent.SelectionToggled(id))
+        }
+
+        fun clearSelection() {
+            reduce(SearchEvent.SelectionCleared)
+        }
+
+        fun pauseIndexing() = coordinator.pause()
+
+        fun resumeIndexing() = coordinator.resume()
+
+        fun retryIndexing() {
+            coordinator.request(IndexTrigger.APP_OPEN)
+        }
+
+        fun refresh() {
+            scope.launch {
+                ensurePhotos(force = true)
+                refreshCounts()
+            }
+        }
+
+        override fun onCleared() {
+            scope.cancel()
+        }
+
+        private fun cancelPendingSearches() {
+            debounceJob?.cancel()
+            searchJob?.cancel()
+        }
+
+        private fun reduce(event: SearchEvent): SearchUiState {
+            var reduced = mutableState.value
+            var effects: List<SearchEffect> = emptyList()
+            mutableState.update { current ->
+                val reduction = SearchReducer.reduce(current, event)
+                reduced = reduction.state
+                effects = reduction.effects
+                reduction.state
+            }
+            for (effect in effects) {
+                when (effect) {
+                    is SearchEffect.SaveHistory -> scope.launch { searchHistory.add(effect.query) }
+                }
+            }
+            return reduced
+        }
+
+        private fun observeHistory() {
+            scope.launch {
+                searchHistory.recent.collect { recent ->
+                    mutableState.update { it.copy(recentSearches = recent) }
+                }
+            }
+        }
+
+        private fun observeIndexing() {
+            scope.launch {
+                coordinator.state.collect { applyCoordinatorState(it) }
+            }
+            scope.launch {
+                coordinator.progress.collect { applyProgress(it) }
+            }
+            scope.launch {
+                coordinator.pauseReasons.collect { reasons ->
+                    mutableState.update {
+                        it.copy(banner = it.banner.copy(pauseReason = mostImportantPause(reasons)))
+                    }
+                }
+            }
+            scope.launch {
+                coordinator.userPaused.collect { paused ->
+                    mutableState.update { it.copy(banner = it.banner.copy(userPaused = paused)) }
+                }
+            }
+        }
+
+        private fun observeVectorChanges() {
+            scope.launch {
+                vectorIndex.changes.debounce(COUNT_REFRESH_MS).collect { refreshCounts() }
+            }
+        }
+
+        private fun applyCoordinatorState(state: IndexingCoordinatorState) {
+            var runEnded = false
+            mutableState.update {
+                runEnded = it.banner.active && !state.active
+                val banner =
+                    it.banner.copy(
+                        active = state.active,
+                        phase = state.phase,
+                        backend = state.backend,
+                        usingCpuFallback = state.usingCpuFallback,
+                        samsungDelayHint = state.samsungDelayHint,
+                        escalationPostponed = state.escalationPostponed,
+                        thermalStatus = thermalStatus(),
+                    )
+                it.copy(
+                    banner =
+                        banner.copy(
+                            pending =
+                                banner.pendingFor(
+                                    progress = coordinator.progress.value,
+                                    active = banner.active,
+                                ),
+                        ),
+                )
+            }
+            if (runEnded) scope.launch { refreshCounts() }
+        }
+
+        private fun applyProgress(progress: IndexProgress?) {
+            if (progress == null) return
+            var countsChanged = false
+            mutableState.update {
+                val previousPhase = it.banner.phase
+                countsChanged =
+                    previousPhase != progress.phase &&
+                    progress.phase in COUNT_REFRESH_PHASES
+                val banner =
+                    it.banner.copy(
+                        active = coordinator.state.value.active,
+                        phase = progress.phase,
+                        backend = progress.backend ?: it.banner.backend,
+                        done = progress.done,
+                        total = progress.total,
+                        eta = progress.eta,
+                        msPerPhoto = progress.msPerPhoto,
+                        abort = progress.abort,
+                        thermalStatus = thermalStatus(),
+                    )
+                it.copy(
+                    banner =
+                        banner.copy(
+                            pending = banner.pendingFor(progress = progress, active = banner.active),
+                        ),
+                )
+            }
+            // DIFFING wrote the eligible/excluded counts; INDEXING/DONE/ABORTED refresh the banner.
+            if (countsChanged) scope.launch { refreshCounts() }
+        }
+
+        private fun refreshSearch() {
+            val current = mutableState.value
+            val input =
+                when {
+                    current.similarSource != null -> SearchInput.Similar(current.similarSource.id)
+                    current.query.isNotBlank() -> SearchInput.Text(current.query)
+                    else -> null
+                }
+            if (input != null) runSearch(input)
+        }
+
+        private fun runSearch(input: SearchInput) {
+            searchJob?.cancel()
+            searchJob =
+                scope.launch(Dispatchers.Default) {
+                    reduce(SearchEvent.SearchStarted)
+                    if (modelFiles.status() == ModelStatus.MISSING) {
+                        reduce(SearchEvent.SearchFailed(SearchError.ModelMissing))
+                        return@launch
+                    }
+                    try {
+                        val filters = mutableState.value.filters
+                        val result = searchPhotos(input, filters)
+                        val cached = ensurePhotos()
+                        val resultIds = (result.nameMatches + result.semantic.map { it.id }).toSet()
+                        val photos = if (resultIds.any { it !in cached }) ensurePhotos(force = true) else cached
+                        val indexedIds = quietly { vectorIndex.indexedGenerations().keys }.orEmpty()
+                        currentCoroutineContext().ensureActive()
+                        reduce(SearchEvent.SearchSucceeded(result, photos, indexedIds))
+                        refreshCounts()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (mismatch: IndexMismatchException) {
+                        reduce(
+                            SearchEvent.SearchFailed(
+                                SearchError.IndexMismatch(mismatch.engineKey, mismatch.indexKey),
+                            ),
+                        )
+                    } catch (_: Exception) {
+                        reduce(SearchEvent.SearchFailed(SearchError.Failure))
+                    }
+                }
+        }
+
+        private suspend fun ensurePhotos(force: Boolean = false): Map<MediaId, Photo> {
+            val cached = photosCache
+            if (cached != null && !force) return cached
+            val loaded = quietly { catalog.allPhotos() } ?: return cached ?: emptyMap()
+            val byId = loaded.associateBy { it.id }
+            photosCache = byId
+            mutableState.update { it.copy(folders = foldersOf(loaded)) }
+            return byId
+        }
+
+        private suspend fun refreshCounts() {
+            val indexed = quietly { vectorIndex.count() } ?: 0
+            val eligible = quietly { runStore.lastEligibleCount() } ?: 0
+            val skipped = quietly { failureLog.skipped().size } ?: 0
+            val excluded = quietly { runStore.lastExcludedCount() } ?: 0
+            val fraction =
+                if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceAtMost(1f)
+            mutableState.update {
+                val counts =
+                    BannerCountsRule.derive(
+                        active = it.banner.active,
+                        progress = coordinator.progress.value,
+                        indexed = indexed,
+                        eligible = eligible,
+                        skipped = skipped,
+                        excluded = excluded,
+                    )
+                it.copy(
+                    banner =
+                        it.banner.copy(
+                            indexed = counts.indexed,
+                            pending = counts.pending,
+                            skipped = counts.skipped,
+                            excluded = counts.excluded,
+                            eligible = eligible,
+                            indexedFraction = fraction,
+                        ),
+                )
+            }
+        }
+
+        private fun thermalStatus(): Int =
+            try {
+                powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+            } catch (_: RuntimeException) {
+                PowerManager.THERMAL_STATUS_NONE
+            }
+
+        private suspend fun <T> quietly(block: suspend () -> T): T? =
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+
+        private companion object {
+            const val DEBOUNCE_MS = 200L
+            const val COUNT_REFRESH_MS = 2_000L
+            val COUNT_REFRESH_PHASES =
+                setOf(IndexPhase.INDEXING, IndexPhase.DONE, IndexPhase.ABORTED)
+        }
+    }
+
+private fun IndexingBannerState.pendingFor(
+    progress: IndexProgress?,
+    active: Boolean,
+): Int = BannerCountsRule.pending(active, progress, indexed, eligible, skipped)

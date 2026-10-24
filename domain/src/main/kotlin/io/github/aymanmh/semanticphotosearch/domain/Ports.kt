@@ -59,6 +59,11 @@ interface IndexRunStore {
 
     suspend fun setLastEligibleCount(count: Int)
 
+    /** Catalog photos in excluded folders; written during DIFFING after a successful catalog read. */
+    suspend fun lastExcludedCount(): Int
+
+    suspend fun setLastExcludedCount(count: Int)
+
     /** 0 = never. */
     suspend fun lastUpdateCompletedMs(): Long
 

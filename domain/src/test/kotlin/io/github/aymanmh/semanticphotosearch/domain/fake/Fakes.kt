@@ -16,6 +16,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.FailureReason
+import io.github.aymanmh.semanticphotosearch.domain.FileNameMatcher
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
@@ -30,9 +31,12 @@ import io.github.aymanmh.semanticphotosearch.domain.PendingMassRemoval
 import io.github.aymanmh.semanticphotosearch.domain.Photo
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
+import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.SkippedPhoto
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
+import io.github.aymanmh.semanticphotosearch.domain.VectorSearch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -139,6 +143,71 @@ class FakeVectorIndex : VectorIndex {
     override val changes: Flow<Unit> = changesFlow
 }
 
+class FakeVectorSearch : VectorSearch {
+    data class TopKCall(
+        val k: Int,
+        val exclude: Set<MediaId>,
+        val filters: SearchFilters,
+    )
+
+    data class NameMatchCall(
+        val words: List<String>,
+        val filters: SearchFilters,
+        val cap: Int,
+    )
+
+    val photos: MutableList<Photo> = mutableListOf()
+    private val scores: MutableMap<MediaId, Float> = mutableMapOf()
+    val topKCalls: MutableList<TopKCall> = mutableListOf()
+    val nameMatchCalls: MutableList<NameMatchCall> = mutableListOf()
+
+    fun seed(
+        photo: Photo,
+        score: Float,
+    ) {
+        photos += photo
+        scores[photo.id] = score
+    }
+
+    override suspend fun topK(
+        query: Embedding,
+        filters: SearchFilters,
+        k: Int,
+        exclude: Set<MediaId>,
+    ): List<ScoredPhoto> {
+        topKCalls += TopKCall(k = k, exclude = exclude, filters = filters)
+        return photos
+            .filter { matchesFilters(it, filters) && it.id !in exclude }
+            .map { ScoredPhoto(it.id, scores[it.id] ?: 0f) }
+            .sortedByDescending { it.score }
+            .take(k)
+    }
+
+    override suspend fun nameMatches(
+        queryWords: List<String>,
+        filters: SearchFilters,
+        cap: Int,
+    ): List<MediaId> {
+        nameMatchCalls += NameMatchCall(words = queryWords, filters = filters, cap = cap)
+        return photos
+            .filter { photo ->
+                matchesFilters(photo, filters) &&
+                    FileNameMatcher.matches(queryWords, FileNameMatcher.tokenize(photo.displayName))
+            }.sortedByDescending { it.dateTakenMs }
+            .take(cap)
+            .map { it.id }
+    }
+
+    private fun matchesFilters(
+        photo: Photo,
+        filters: SearchFilters,
+    ): Boolean {
+        if (filters.bucketIds.isNotEmpty() && photo.bucketId !in filters.bucketIds) return false
+        val range = filters.dateRange ?: return true
+        return photo.dateTakenMs >= range.fromMs && photo.dateTakenMs < range.toMsExclusive
+    }
+}
+
 class FakeFailureLog : FailureLog {
     data class Entry(
         var attempts: Int,
@@ -204,13 +273,17 @@ class FakeEmbedder(
     var advancedPerEmbedMs: Long = 0,
 ) : Embedder {
     val images: MutableList<EncodedImage> = mutableListOf()
+    val texts: MutableList<String> = mutableListOf()
     var embedCalls: Int = 0
     var embedFailure: ((EncodedImage) -> Throwable?)? = null
     var afterEmbed: (suspend (EncodedImage) -> Unit)? = null
 
     override suspend fun load() = Unit
 
-    override suspend fun embedText(query: String): Embedding = Embedding.of(floatArrayOf(1f, 0f))
+    override suspend fun embedText(query: String): Embedding {
+        texts += query
+        return Embedding.of(floatArrayOf(1f, 0f))
+    }
 
     override suspend fun embedImage(image: EncodedImage): Embedding {
         embedCalls++
@@ -289,6 +362,7 @@ class FakeIndexRunStore : IndexRunStore {
     var versions: Map<String, String> = emptyMap()
     var access: PhotoAccess? = null
     var eligible: Int = 0
+    var excluded: Int = 0
     var lastUpdate: Long = 0
 
     var writeCount: Int = 0
@@ -327,6 +401,13 @@ class FakeIndexRunStore : IndexRunStore {
     override suspend fun setLastEligibleCount(count: Int) {
         writeCount++
         eligible = count
+    }
+
+    override suspend fun lastExcludedCount(): Int = excluded
+
+    override suspend fun setLastExcludedCount(count: Int) {
+        writeCount++
+        excluded = count
     }
 
     override suspend fun lastUpdateCompletedMs(): Long = lastUpdate

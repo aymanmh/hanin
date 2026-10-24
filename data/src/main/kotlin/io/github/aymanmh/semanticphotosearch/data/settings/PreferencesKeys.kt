@@ -28,5 +28,6 @@ internal object PreferencesKeys {
     val pendingMassRemovalAtMs = longPreferencesKey("pending_mass_removal_at_ms")
     val lastAccessLevel = stringPreferencesKey("last_access_level")
     val lastEligibleCount = intPreferencesKey("last_eligible_count")
+    val lastExcludedCount = intPreferencesKey("last_excluded_count")
     val lastUpdateCompletedMs = longPreferencesKey("last_update_completed_ms")
 }

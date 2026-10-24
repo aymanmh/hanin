@@ -7,6 +7,8 @@ package io.github.aymanmh.semanticphotosearch.data.search
 
 import io.github.aymanmh.semanticphotosearch.data.db.Float16Codec
 import io.github.aymanmh.semanticphotosearch.data.db.PhotoVectorDao
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
@@ -19,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +39,7 @@ class SearchCache
         private val vectorDao: PhotoVectorDao,
         vectorIndex: VectorIndex,
         runStore: IndexRunStore,
+        coordinator: IndexingCoordinator,
         private val clock: Clock,
     ) : VectorSearch {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -56,7 +60,9 @@ class SearchCache
                 }
             }
             scope.launch {
-                runStore.bulkIndexInProgress.collect { bulk.set(it) }
+                combine(runStore.bulkIndexInProgress, coordinator.state) { bulkFlag, run ->
+                    bulkFlag || (run.active && run.backend == BackendKind.GPU)
+                }.collect { inBulk -> bulk.set(inBulk) }
             }
         }
 
