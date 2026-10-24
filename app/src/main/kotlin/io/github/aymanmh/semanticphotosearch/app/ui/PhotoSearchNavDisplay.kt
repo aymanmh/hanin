@@ -41,6 +41,7 @@ fun PhotoSearchNavDisplay(developerOptions: DeveloperOptions) {
                         onOpenSettings = { backStack.add(Settings) },
                         onOpenSkippedPhotos = { backStack.add(SkippedPhotos) },
                         onOpenViewer = { mediaId -> backStack.add(Viewer(mediaId.value)) },
+                        showScores = developerOptions.isAvailable,
                     )
                 }
                 entry<Settings> {

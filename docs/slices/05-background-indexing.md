@@ -25,7 +25,7 @@ Indexing that survives the screen being off, the process being killed and the ph
   - user pause, persisted through `IndexRunStore.userPaused`.
 
   They are combined into `active: Flow<Set<PauseReason>>`.
-- At the end of a GPU run: `ModelEngine.switchTo(CPU)` if the UI is a user, else release.
+- At the end of a GPU run: `ModelEngine.switchTo(CPU)` if the UI is a user, else release. (Later extended: patch 6.2 switches the engine to GPU before a GPU run starts, and patch 6.3 applies this end rule at ABORTED and cancellation too; see `code-contracts.md` §1.4.)
 - `UpdateWorker` (Hilt `WorkerFactory`; WorkManager's default initializer removed as in §6.2):
   - periodic, every 6 h; constraints charging + idle when `updatesOnlyWhileCharging`;
   - `setForeground` (type `specialUse`) when the plan has > 50 photos;

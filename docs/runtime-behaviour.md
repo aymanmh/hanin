@@ -5,6 +5,8 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > **Rev. 2 (2026-10-22, after slice 1):** `pendingCount()` before update runs (§1); INDEX_MISMATCH abort and metadata initialisation (§2); MediaStore versions stored only at DONE (§4.3); large-drop check skipped under PARTIAL access, and a different count replaces the pending value (§4.4).
 >
 > **Rev. 2.1 (2026-10-24, patch 5.1):** `bulk_index_in_progress` is cleared only at DONE or ABORTED, never by cancellation (§2); wake lock acquired at service start (§3); failure notifications belong to slice 8 (§6.3); manifest backup attributes confirmed in the merged manifest (§6.2).
+>
+> **Rev. 2.2 (2026-10-24, slice 6 and patches 6.1–6.3):** a GPU run switches the engine to GPU before it starts, and the end-of-run engine rule applies at DONE, ABORTED and cancellation (§1, §2); progress reports the backend that actually ran (§2); DIFFING stores the excluded count (§2); a forced backend mode also sets the UI preload backend (§1).
 
 ---
 
@@ -28,7 +30,9 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 - `UpdateWorker` returns `Result.success()` immediately if a run is active.
 - While `IndexingControl.withIndexingStopped` is running (`ChangeModel`), every trigger is dropped.
 
-**Backend modes.** `GPU` and `CPU` in Advanced force that backend for every run. In AUTO, if GPU fails to load (`EmbedderLoadException`, surfaced as ABORTED(ENGINE_FAILED)), the coordinator re-runs on CPU, logs it, and shows "Using CPU (slower)" in the banner.
+**Backend modes.** `GPU` and `CPU` in Advanced force that backend for every run. In AUTO, if GPU fails to load (`EmbedderLoadException`, surfaced as ABORTED(ENGINE_FAILED)), the coordinator re-runs on CPU, logs it, and shows "Using CPU (slower)" in the banner. A forced mode also sets the backend of the UI engine preload (`GPU` → GPU, otherwise CPU). Until slice 9 adds Advanced, the dev-tools Index panel sets the mode through the same `SettingsRepository` path.
+
+**Engine at run start.** The UI may already hold a CPU engine when a GPU run starts (the app-start preload, `spec.md` §5.2), and `ModelEngine.use` serves whatever is loaded. So the coordinator switches the engine to GPU before each GPU attempt (`code-contracts.md` §1.4). UI queries then use the GPU for the rest of the run.
 
 ---
 
@@ -46,12 +50,12 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
             └──► DONE  (plan is empty)
 ```
 
-- **DIFFING.** Check the model file and access level, read the catalog (§4), check the index metadata, compute `IndexDiff.plan`, apply removals (with the guards in §4.4), then go to INDEXING. A null index metadata row is initialised from the current descriptor; a different key aborts the run (INDEX_MISMATCH). Order of work: re-index edited photos first, then new photos, both newest first. Exact order of checks: `code-contracts.md` §1.9 `RunIndexing`.
-- **INDEXING.** Batches of 16. Per photo: read + preprocess → embed → collect. Per batch: one `upsert` transaction (the checkpoint), failures recorded, progress emitted. Cancellation and pause conditions are checked **between photos**. The ETA clock counts active time only.
+- **DIFFING.** Check the model file and access level, read the catalog (§4), check the index metadata, compute `IndexDiff.plan`, apply removals (with the guards in §4.4), then go to INDEXING. A null index metadata row is initialised from the current descriptor; a different key aborts the run (INDEX_MISMATCH). Order of work: re-index edited photos first, then new photos, both newest first. Exact order of checks: `code-contracts.md` §1.9 `RunIndexing`. DIFFING also stores the eligible count, the excluded count (catalog photos in excluded folders) and the access level, which the banner reads.
+- **INDEXING.** Batches of 16. Per photo: read + preprocess → embed → collect. Per batch: one `upsert` transaction (the checkpoint), failures recorded, progress emitted. Cancellation and pause conditions are checked **between photos**. The ETA clock counts active time only. Progress carries the backend that actually embeds (`code-contracts.md` §1.9).
 - **PAUSED.** The run keeps its plan in memory and resumes from the next unprocessed photo. Conditions in §3.
-- **SWITCHING_BACKEND.** Emitted by `IndexingCoordinator`, not by `RunIndexing`, after a GPU run reaches DONE. If the UI is a user of the engine, `ModelEngine.switchTo(CPU)`; otherwise `release(INDEXER)`. The coordinator then emits the final DONE. `RunIndexing` itself ends at DONE.
+- **SWITCHING_BACKEND.** Emitted by `IndexingCoordinator`, not by `RunIndexing`, after a GPU run reaches DONE. The coordinator then applies the engine end rule: if the UI is a user of the engine, `ModelEngine.switchTo(CPU)`; otherwise `release(INDEXER)`. The coordinator then emits the final DONE. `RunIndexing` itself ends at DONE.
 - **DONE.** Store the MediaStore volume versions (§4.3), clear `bulk_index_in_progress`, post the completion notification (first index only), stop the service. Update runs also store `last_update_completed_ms`.
-- **ABORTED.** Nothing is deleted. `bulk_index_in_progress` is cleared, except for an AUTO-mode `ABORTED(ENGINE_FAILED)` on GPU, which is followed by the CPU retry and leaves the flag set until that retry ends. The banner shows the reason with an action (grant permission, re-download model, retry, rebuild index).
+- **ABORTED.** Nothing is deleted. `bulk_index_in_progress` is cleared, except for an AUTO-mode `ABORTED(ENGINE_FAILED)` on GPU, which is followed by the CPU retry and leaves the flag set until that retry ends. The banner shows the reason with an action (grant permission, re-download model, retry, rebuild index). For a GPU attempt the coordinator applies the same engine end rule as at DONE (without emitting SWITCHING_BACKEND), so no GPU memory is held after an abort; an AUTO `ABORTED(ENGINE_FAILED)` goes straight to the CPU retry instead.
   - Consequence: a first index that aborts part-way (for example `NO_PERMISSION`) is not resumed as a bulk run on the next app open. The next `APP_OPEN` run sees the remaining photos; above 500 it escalates to the GPU service (§1), so the index still completes. This is intended.
 
 **Persisted state** (DataStore, through `IndexRunStore`, from `code-contracts.md` §4):
@@ -59,6 +63,8 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
 - `user_paused`: survives process death. A restarted service with `user_paused = true` goes straight to PAUSED(USER).
 
 **Process death.** `IndexingService` returns `START_STICKY`. On restart (null intent) it behaves like the app-open check above.
+
+**Cancellation and the engine.** A cancelled GPU run (service teardown, `cancelActive()`, `withIndexingStopped`) also applies the engine end rule, under `NonCancellable`. When the UI is a user this can mean loading CPU (up to ~7 s) before the cancellation completes; `withIndexingStopped` waits for it.
 
 ---
 

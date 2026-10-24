@@ -203,6 +203,7 @@
     <string name="search_similar_source">Similar photo</string>
     <string name="search_similar_clear">Stop finding similar photos</string>
     <string name="search_photo_content_description">Photo</string>
+    <string name="search_debug_score">%1$.3f</string>
 
     <string name="banner_details_show">Details</string>
     <string name="banner_details_hide">Hide details</string>

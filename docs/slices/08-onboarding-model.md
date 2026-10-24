@@ -31,7 +31,7 @@ A fresh install gets from zero to indexing without adb: permission, model downlo
 - Failure notifications on `indexing_done` for model missing and photo permission lost (`runtime-behaviour.md` §6.3).
 - Android 14+ partial access: persistent banner on Home and Results "Only N photos are searchable" with **Select more** (re-request) and **Grant full access** (app settings). Access is re-checked on every resume; a change triggers an `APP_OPEN` run.
 - Re-ask for the battery exemption in context: when the Samsung delay flag (slice 5) is set and the exemption is missing.
-- Model-missing state anywhere: a clear screen/banner with Download and Import.
+- Model-missing state anywhere: a clear screen/banner with Download and Import. This replaces the slice-6 message that points to the developer tools (release builds have none) and the banner's `MODEL_MISSING` action.
 
 **Dev tools:** keep the external-files model install from slice 2 (useful for testing); add "reset onboarding".
 

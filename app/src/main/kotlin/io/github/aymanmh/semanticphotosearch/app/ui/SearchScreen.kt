@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +98,7 @@ fun SearchScreen(
     onOpenSettings: () -> Unit,
     onOpenSkippedPhotos: () -> Unit,
     onOpenViewer: (MediaId) -> Unit,
+    showScores: Boolean,
 ) {
     val viewModel: SearchViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
@@ -149,6 +152,7 @@ fun SearchScreen(
                     viewModel = viewModel,
                     onRebuildIndex = onRebuildStub,
                     onOpenViewer = onOpenViewer,
+                    showScores = showScores,
                 )
             }
         }
@@ -451,7 +455,25 @@ private fun ResultsContent(
     viewModel: SearchViewModel,
     onRebuildIndex: () -> Unit,
     onOpenViewer: (MediaId) -> Unit,
+    showScores: Boolean,
 ) {
+    val gridState = rememberLazyGridState()
+    val scrollKey =
+        listOf<Any?>(
+            state.query,
+            state.similarSource?.id,
+            state.filters,
+            state.nameMatches,
+            state.semantic,
+        )
+    var lastScrollKey by remember { mutableStateOf<List<Any?>?>(null) }
+    // A new query, filter or result set starts at the top. The first composition is skipped so
+    // returning from the viewer keeps the restored grid position.
+    LaunchedEffect(scrollKey) {
+        val previous = lastScrollKey
+        lastScrollKey = scrollKey
+        if (previous != null) gridState.scrollToItem(0)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         state.indexedFraction?.let { fraction ->
             if (fraction < 1f) {
@@ -480,6 +502,7 @@ private fun ResultsContent(
 
             else -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 112.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
@@ -494,6 +517,7 @@ private fun ResultsContent(
                             PhotoCell(
                                 item = item,
                                 state = state,
+                                showScore = showScores,
                                 onClick = {
                                     if (state.selectionMode) {
                                         viewModel.toggleSelection(item.id)
@@ -518,6 +542,7 @@ private fun ResultsContent(
                                 PhotoCell(
                                     item = item,
                                     state = state,
+                                    showScore = showScores,
                                     onClick = {
                                         if (state.selectionMode) {
                                             viewModel.toggleSelection(item.id)
@@ -543,6 +568,7 @@ private fun ResultsContent(
 private fun PhotoCell(
     item: ResultItem,
     state: SearchUiState,
+    showScore: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onFindSimilar: () -> Unit,
@@ -573,6 +599,23 @@ private fun PhotoCell(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+        if (showScore) {
+            item.score?.let { score ->
+                Text(
+                    text = stringResource(R.string.search_debug_score, score),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                                RoundedCornerShape(4.dp),
+                            ).padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+        }
         if (!state.selectionMode) {
             Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                 IconButton(

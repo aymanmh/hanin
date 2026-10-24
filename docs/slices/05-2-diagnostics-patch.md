@@ -43,7 +43,7 @@ U-DIAG 1–4 (pure parts). `./gradlew check` and the existing U-RUN, U-COORD, U-
 ## Done when
 - [ ] `./gradlew check` passes.
 - [ ] **D-6b (human):** 10-minute GPU first-index run, screen off, log exported. The three stage medians are present each minute.
-- [ ] **D-6c (human):** 10-minute CPU run (Advanced → Backend CPU), numbers recorded.
+- [ ] **D-6c (human):** 10-minute CPU run (backend CPU via the dev-tools selector added in patch 6.1; Advanced comes in slice 9), numbers recorded.
 - [ ] The report lists, for D-6b, the median of each stage at thermal 0 and thermal 1, and says which stage the ~250 ms/photo difference to E-1 comes from (or that it is the embed call itself).
 
 ## Decision rules after D-6b (for the human, not the agent)

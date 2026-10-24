@@ -40,7 +40,7 @@ litertlm = "0.18.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue.
 # --- Tests (JVM only) ---
 junit = "4.13.2"
 turbine = "1.2.1"
-sqliteBundled = "2.7.1"        # TEST ONLY: Room DAO tests on the JVM (approved 2026-10-22)
+sqliteBundled = "2.7.1"        # TEST ONLY: Room DAO tests on the JVM, sqlite-bundled-jvm (approved 2026-10-22)
 
 [libraries]
 # Compose (versions from the BOM)
@@ -92,7 +92,7 @@ litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", ve
 # Tests
 junit = { module = "junit:junit", version.ref = "junit" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
-androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqliteBundled" }   # testImplementation only
+androidx-sqlite-bundled-jvm = { module = "androidx.sqlite:sqlite-bundled-jvm", version.ref = "sqliteBundled" }   # testImplementation only
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

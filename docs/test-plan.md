@@ -1,273 +1,171 @@
-# Test plan
+# Toolchain versions
 
-Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
+Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
 
-- **Unit (U-)**: JVM tests in `src/test`, run by `./gradlew check`. Written by the coding agent.
-- **Eval (E-)**: quality measurement on the phone through the dev tools, read by the human.
-- **Device (D-)**: manual checks on the Galaxy S22 by the human.
+## Toolchain
 
-> **Rev. 2 (2026-10-22, after slice 1):** new cases U-EMB 4–5, U-NAME 7–8, U-YEAR 6–7, U-DIFF 8, U-ETA 5–6, U-ENG 7–8, U-DESC, U-GUARD 8–10, U-RUN 7–8, U-SEARCH 8–10, U-CHANGE 3–4. U-GUARD, U-RUN, U-SEARCH and U-CHANGE moved to `:domain` (the use cases live there).
->
-> **Rev. 2.2 (2026-10-24, after slice 3):** U-DAO 8 and U-SET 4 added; U-GUARD 2 changed (`EMPTY_GALLERY`).
->
-> **Rev. 2.1 (2026-10-22):** U-ETA 1 and 6 rewritten (pause behaviour now lives only in U-RUN 9), U-ETA 7 added; U-YEAR 6–8 assert `queryWithoutYear`; U-RUN 10 (failure classification) added; U-PRE 2 (decode errors wrapped) added.
->
-> **Rev. 2.3 (2026-10-24, after slice 4):** U-RUN 11 (mid-run permission loss) and U-RUN 12 (first progress emission carries the current skipped count) added.
->
-> **Rev. 2.4 (2026-10-24, patch 5.1):** U-COORD 8–11 added (bulk flag rules); D-5b, D-7b added; D-6 now lists its pass thresholds.
->
-> **Rev. 2.5 (2026-10-24, after the slice 5 device checks):** D-6, D-7, D-7b, D-8 recorded as passed. The D-6 pass clause is reworded: the real run is a ~10-minute sawtooth, not one step (see below and `spec.md` Appendix A.6). E-1 results recorded and the gate reworded to compare against the same device and backend. New: U-DIAG 1–4 and D-6b (patch 5.2, `slices/05-2-diagnostics-patch.md`), D-6c (sustained CPU run).
+| Item | Version | Notes |
+|---|---|---|
+| Gradle wrapper | **9.8.2** | Current release (2026-10-19). AGP 9.4 needs at least 9.6.0 |
+| Android Gradle Plugin | **9.4.0** | Latest stable (Sep 2026). 9.5 is still a preview |
+| JDK | **21** to run Gradle/Studio, bytecode target **17** | AGP 9.4 needs JDK 17+. Use Android Studio's bundled JBR |
+| Kotlin | **2.4.21** | Latest stable, and **required by LiteRT-LM** (the spike used it). Do not downgrade |
+| KSP | **2.3.12** | KSP2. 2.3.10+ fixes Kotlin 2.4 module names and AGP 9 built-in Kotlin R-class resolution |
+| Hilt | **2.60.1** | Hilt Gradle plugin requires AGP 9 (since 2.59.1) |
+| SDK | minSdk **33**, compileSdk **37**, targetSdk **36** | targetSdk matches the test phones (Android 16). compileSdk 37 only lets the newest AndroidX compile; it changes no runtime behaviour |
+| Build tools / NDK | 36.0.0 (AGP default) / **30.0.16248370** | No NDK build of our own; LiteRT-LM ships prebuilt `.so`. The NDK is only used to strip them; `ndkVersion` is pinned in `:app` to the installed version |
 
-Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
+## Libraries
 
----
+| Library | Version |
+|---|---|
+| Compose BOM | 2026.09.00 (Material3 1.4.0 stable) |
+| Activity | 1.13.0 |
+| Core | 1.19.1 |
+| Lifecycle (incl. `lifecycle-viewmodel-navigation3`) | 2.11.0 |
+| Navigation 3 | 1.2.0 |
+| AndroidX Hilt (`hilt-lifecycle-viewmodel-compose`, `hilt-work`) | 1.4.0 |
+| Room | 2.8.5 |
+| DataStore | 1.3.0 |
+| WorkManager | 2.12.0 |
+| Coroutines | 1.11.0 |
+| kotlinx-serialization (Navigation 3 keys) | 1.11.0 |
+| OkHttp | 5.5.1 |
+| Coil 3 | 3.6.2 |
+| Telephoto | 0.19.0 |
+| Timber | 5.0.1 |
+| LiteRT-LM | **0.18.1** (2026-10-20; fixes an EmbeddingGemma 2 ABI issue) |
+| Spotless plugin / ktlint | 8.10.4 / 1.8.0 |
+| JUnit 4 / Turbine | 4.13.2 / 1.2.1 |
+| SQLite bundled driver (**test only**, Room DAO tests) | `sqlite-bundled-jvm` 2.7.1 |
 
-## Unit tests
+## Rules for the build files
 
-### `:domain` (slice 1)
+1. **AGP 9 built-in Kotlin.** Do not apply `org.jetbrains.kotlin.android`. `kotlinOptions {}` becomes `kotlin { compilerOptions {} }`; `jvmTarget` follows `compileOptions`. Declaring the Kotlin plugins (`kotlin.compose`, `kotlin.serialization`, `kotlin.jvm`) at 2.4.21 in the root `build.gradle.kts` with `apply false` puts KGP 2.4.21 on the classpath, which AGP then uses.
+2. **No kapt.** `kotlin-kapt` is incompatible with built-in Kotlin. Hilt, Room and AndroidX Hilt all run on KSP.
+3. **`:domain`** is a plain `org.jetbrains.kotlin.jvm` module. It depends only on `kotlinx-coroutines-core` and, if used, `javax.inject` annotations through `hilt-core`. No Android dependencies.
+4. **Room** uses the `androidx.room` Gradle plugin with schema export into `data/schemas/` (checked into git) so migrations can be tested later. Platform SQLite, no bundled driver at runtime. The JVM DAO test driver is the **JVM variant** (`androidx.sqlite:sqlite-bundled-jvm`), test-only; the Android AAR's JNI library cannot load on the host.
+5. **LiteRT-LM GPU** needs these inside `<application>` in the manifest:
+   `<uses-native-library android:name="libvndksupport.so" android:required="false"/>`
+   `<uses-native-library android:name="libOpenCL.so" android:required="false"/>`
+   Never use `latest.release` as the version (the official docs show it); pin the version.
+6. **No `exifinterface`.** `ImageDecoder` applies EXIF orientation itself on API 28+, and minSdk is 33.
+7. **Compose** artifacts take versions from the BOM only; never pin them individually.
+8. **targetSdk 36.** Android 17 behaviour changes are not opted into. Raising it later is a deliberate step: re-check foreground-service and media-permission behaviour first.
 
-**U-EMB: `Embedding`**
-1. `of()` normalises to unit length (tolerance 1e-5).
-2. `of()` on an all-zero vector throws.
-3. `dot` of identical vectors ≈ 1; of orthogonal vectors ≈ 0.
-4. `of()` with a NaN or an infinite value throws.
-5. `dot` of vectors with different dims throws.
+## To confirm at project setup
 
-**U-DIV: `Divider.index`** (FLOOR 0.64, GAP 0.09 unless stated)
-1. Empty scores → `null`.
-2. One score → `null` (the top result is never below).
-3. Best 0.82, then 0.75, 0.74, 0.70 → divider 0.73 → index 3.
-4. Best 0.70, then 0.68, 0.65, 0.63, 0.55 → divider 0.64 (floor) → index 3.
-5. Best 0.69, then 0.68, 0.66, 0.62 → divider 0.64 → index 3.
-6. Best 0.60 (below the floor), then 0.58 → index 1 (top exempt, the rest below).
-7. Cliff 0.728 → 0.66 → divider 0.64 → `null` (documented accepted gap).
-8. All scores above the divider → `null`.
-9. A score exactly equal to the divider counts as **above**.
+1. **LiteRT-LM 0.18.1 vs the spike.** The spike ran on an older LiteRT-LM release. Before building on 0.18.1, re-run the benchmark app's quick check on it on the S22 (load, a few image and text embeddings, the cosine against the spike's vectors). This catches API or output changes early.
+2. **First sync.** Run `./gradlew help` and a clean build once. Kotlin 2.4.21 is fixed by LiteRT-LM, so if anything disagrees, change the other piece (KSP patch, Hilt patch), never Kotlin.
 
-**U-NAME: `FileNameMatcher`**
-1. `tokenize("IMG_20230712_123456.jpg")` = {img, 20230712, 123456}.
-2. `tokenize("Screenshot 2023-07-12 at 10.15.png")` = {screenshot, 2023, 07, 12, at, 10, 15}.
-3. `tokenize("Holiday.Beach.HEIC")` = {holiday, beach}.
-4. Query "2023" matches name 2, not name 1.
-5. Query "beach holiday" matches name 3 (order irrelevant); "beach sunset" does not (every word must match).
-6. Case-insensitive; empty query matches nothing.
-7. `tokenizeQuery("IMG_1234.jpg")` = [img, 1234] and matches the name `IMG_1234.JPG`; `tokenizeQuery("Holiday.Beach.HEIC")` = [holiday, beach].
-8. `tokenizeQuery("beach jpg")` keeps `jpg` (no leading `.`): [beach, jpg].
+## Version catalog
 
-**U-YEAR: `YearDetector`**
-1. "beach 2023" → 2023, query without year "beach".
-2. "2023 beach" → 2023, "beach".
-3. "20230712" → none. "in2023" → none. "1899" and "2100" → none. "1900" and "2099" → found.
-4. "2019 vs 2023" → the first year only (2019).
-5. Whitespace is normalised in `queryWithoutYear`.
-6. "2023_trip" → 2023, query without year "trip" (underscore is a separator).
-7. "summer 2019-07" → 2019, "summer 07".
-8. "beach-2023-party" → 2023, "beach party"; "2023" alone → 2023, "".
+```toml
+# gradle/libs.versions.toml
+# Versions checked 2026-10-22 against Maven Central, developer.android.com and GitHub releases.
+# Latest stable only (no alpha/beta/RC). Update manually; see toolchain-versions.md.
 
-**U-DIFF: `IndexDiff.plan`**
-1. New photos go to `toIndex`, newest `dateTakenMs` first.
-2. Indexed photos missing from the catalog go to `toRemove`.
-3. Higher catalog generation → `toReindex`; equal or lower → nothing.
-4. Photos in excluded folders: never in `toIndex`; already indexed ones go to `toRemove`.
-5. Skipped photos with the same generation are not in `toIndex`.
-6. Skipped photos with a changed generation are back in `toIndex`.
-7. A photo is never in two lists.
-8. With the photo's volume in `rebuiltVolumes`, a *lower* catalog generation → `toReindex`; on a volume not in `rebuiltVolumes`, a lower generation → nothing.
+[versions]
+# --- Build ---
+agp = "9.4.0"                 # needs Gradle >= 9.6.0, JDK 17+, max API 37
+kotlin = "2.4.21"             # REQUIRED by LiteRT-LM (spike used it); do not downgrade. Puts KGP 2.4.21 on the classpath; AGP 9 built-in Kotlin uses it
+ksp = "2.3.12"                # KSP2; >= 2.3.10 supports Kotlin 2.4 and AGP 9 built-in Kotlin
+hilt = "2.60.1"               # Hilt Gradle plugin requires AGP >= 9.0 (since 2.59.1)
+spotless = "8.10.4"
+ktlint = "1.8.0"
 
-**U-ETA: `EtaEstimator`**
-1. Fewer than 20 photos measured → `Unknown`, both before and after 10 min of active time.
-2. Before 10 min elapsed → `Range` with max = 2 × min (± rounding).
-3. After 10 min → `Single`, based only on samples from the last 5 min (older fast samples ignored).
-4. Remaining 0 → `Single(0)`.
-5. After 10 min with no sample in the last 5 min → `Single` from the two most recent samples, never `Unknown`.
-6. After 10 min, zero progress across the chosen samples (Δphotos == 0) → `Single` from the overall rate.
-7. ≥ 20 photos but latest `atMs` == 0 → `Unknown` (no rate). (Pause handling is not observable here; it is U-RUN 9.)
+# --- SDK levels (not catalog-resolved; read in build files via libs.versions) ---
+minSdk = "33"
+compileSdk = "37"
+ndk = "30.0.16248370"        # installed on the host; set as ndkVersion in :app so AGP does not download its default
+targetSdk = "36"           # matches the test phones (Android 16); compileSdk stays 37 for the newest AndroidX
 
-### `:embedding-litert` and `:data` engine parts (slice 2)
+# --- AndroidX ---
+composeBom = "2026.09.00"
+activity = "1.13.0"
+core = "1.19.1"
+lifecycle = "2.11.0"
+navigation3 = "1.2.0"
+hiltAndroidx = "1.4.0"
+room = "2.8.5"
+datastore = "1.3.0"
+work = "2.12.0"
 
-**U-ENG: `ModelEngine`** (with `FakeEmbedder` and a fake factory)
-1. First `use` loads the preferred backend; state goes `Unloaded → Loading → Ready`.
-2. Two concurrent `use` calls both run (the engine is thread-safe); neither waits for the other.
-3. `switchTo` waits for in-flight calls, then closes the old embedder and loads the new one.
-4. While GPU is loaded and the indexer is a user, a UI `use` with preferred CPU runs on GPU.
-5. `release(UI)` with the indexer still a user does not unload; releasing both unloads.
-6. Load failure → `Failed` state, the exception propagates, the half-built embedder is closed.
-7. `unload()` waits for in-flight calls, closes the embedder, keeps the set of users; the next `use` loads again.
-8. Each load uses the `visionTokens` current at load time (change the fake settings between two loads; the factory sees both values).
+# --- Other runtime ---
+coroutines = "1.11.0"
+serialization = "1.11.0"
+okhttp = "5.5.1"
+coil = "3.6.2"
+telephoto = "0.19.0"
+timber = "5.0.1"
+litertlm = "0.18.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
 
-**U-DESC: descriptor consistency** (`:embedding-litert`, no engine built)
-1. `descriptorFor(t)` equals the descriptor of `create(GPU, t)` and of `create(CPU, t)` for t = 70 and 140.
+# --- Tests (JVM only) ---
+junit = "4.13.2"
+turbine = "1.2.1"
+sqliteBundled = "2.7.1"        # TEST ONLY: Room DAO tests on the JVM, sqlite-bundled-jvm (approved 2026-10-22)
 
-**U-PRE: preprocessor sizing** (pure helper, no decoding)
-1. Target size for 4000×3000 → 1024×768; for 3000×4000 → 768×1024; for 800×600 → unchanged (no upscaling).
-2. The error-mapping helper turns a decoder exception (an `IOException` subtype) into `ImageDecodeException`, and leaves an open/read `IOException` unchanged.
+[libraries]
+# Compose (versions from the BOM)
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
+compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
 
-### `:data` storage (slice 3)
+# AndroidX
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-navigation3 = { module = "androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "lifecycle" }
+androidx-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "lifecycle" }
+androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
+androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 
-**U-F16: float16 codec**
-1. Round trip of 768 random floats in [-1, 1]: max error < 1e-3.
-2. Encoded size is 1536 bytes, little-endian.
+# Hilt
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
+hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "hilt" }
+hilt-core = { module = "com.google.dagger:hilt-core", version.ref = "hilt" }   # for pure-Kotlin modules if needed
+androidx-hilt-lifecycle-viewmodel-compose = { module = "androidx.hilt:hilt-lifecycle-viewmodel-compose", version.ref = "hiltAndroidx" }
+androidx-hilt-work = { module = "androidx.hilt:hilt-work", version.ref = "hiltAndroidx" }
+androidx-hilt-compiler = { module = "androidx.hilt:hilt-compiler", version.ref = "hiltAndroidx" }
 
-**U-DAO: Room** (in-memory, `BundledSQLiteDriver` JVM artifact, test-only)
-1. `upsert` then read back (including `get`): all columns equal.
-2. `upsert` of an existing ID replaces it.
-3. `delete` removes only the given IDs.
-4. `resetFor` empties `photo_vector` and `index_failure` and replaces the metadata row, in one transaction (verify by failing mid-way with a fake and checking nothing changed).
-5. `indexedGenerations` and `indexedVolumes` return every row.
-6. Failure log: three `recordFailure` calls → appears in `skipped()`; two do not; `clear` removes; a successful upsert clears the failure row.
-7. History: max 20 kept, newest first, re-adding moves to top, no duplicates, `add` is a no-op when history is off.
-8. `VectorIndex.changes` emits after `upsert`, `delete` and `resetFor` (Turbine on the Room invalidation flow).
+# Kotlin
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
 
-**U-SET: settings and run store**
-1. Defaults equal `AppSettings()` from the contracts.
-2. Each field round-trips through DataStore.
-3. Every `IndexRunStore` value round-trips; `pendingMassRemoval` null ↔ count 0; `lastAccessLevel` null ↔ "".
-4. `ModelDownloadPrefs.mobileDataAllowed` defaults to false and round-trips through DataStore. (Implemented in slice 8.)
+# Other
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+telephoto-zoomable-image-coil3 = { module = "me.saket.telephoto:zoomable-image-coil3", version.ref = "telephoto" }
+timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
+litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 
-**U-CACHE: search cache** (pure part)
-1. Top-K over 1000 random unit vectors equals a naive sort.
-2. Date and folder filters exclude rows before ranking (a filtered-out row never appears, even if it scores highest).
-3. A rebuild requested twice within 20 s during bulk mode runs once.
-4. `exclude` ids never appear in `topK`; `nameMatches` applies filters and returns newest first, at most `cap`.
+# Tests
+junit = { module = "junit:junit", version.ref = "junit" }
+turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+androidx-sqlite-bundled-jvm = { module = "androidx.sqlite:sqlite-bundled-jvm", version.ref = "sqliteBundled" }   # testImplementation only
 
-### `:domain` indexing (slices 4 and 5)
-
-**U-GUARD: wipe guards** (`RunIndexing` with fakes)
-1. Catalog throws → run ends `ABORTED(CATALOG_FAILED)`, no deletes.
-2. Empty catalog with `FULL` access → `ABORTED(EMPTY_GALLERY)`, no deletes.
-3. Empty catalog with `PARTIAL` access → all removals applied.
-4. Rows on a volume not in `mountedVolumes()` are never removed.
-5. Removing > 30% and > 500 → deferred, the pending value stored; a second run ≥ 10 min later with a similar count (±10%) applies it; a second run < 10 min later with a similar count keeps it pending; a second run with a count outside ±10% replaces the pending value and applies nothing.
-6. With `PARTIAL` access, a mass removal is applied immediately.
-7. MediaStore version changed for a volume → generations compared with `!=` for that volume (`rebuiltVolumes`).
-8. Null index metadata → initialised from `descriptorFor(settings.visionTokens)` before indexing.
-9. Stored index key ≠ expected key → `ABORTED(INDEX_MISMATCH)`, no writes.
-10. MediaStore versions are stored only at DONE (a run cancelled mid-way leaves them unchanged).
-
-**U-RUN: `RunIndexing`** (fakes)
-1. Upserts happen in batches of 16; killing the run mid-batch loses at most that batch.
-2. Order: reindex list first, then new photos.
-3. Decode failure three times → skipped; never embedded again until its generation changes.
-4. Cancellation is honoured between photos, never mid-embed.
-5. Pause condition true → phase `PAUSED`, no embeds; condition clears → continues with the next photo.
-6. `IndexProgress.eta` follows `EtaEstimator`.
-7. Model `MISSING` → `ABORTED(MODEL_MISSING)` without reading the catalog; access `NONE` → `ABORTED(NO_PERMISSION)`.
-8. `EmbedderLoadException` → `ABORTED(ENGINE_FAILED)`; already upserted batches stay.
-9. Active time: while paused, the ETA clock does not advance (`FakeClock` moves, the samples do not); after resuming, the ETA equals that of the same run without the pause.
-10. Failure classification as in `code-contracts.md` §1.9: `readImage` throwing `ImageDecodeException` → DECODE, `IOException` → IO, other → UNKNOWN; `embedImage` throwing → EMBED; `CancellationException` from either step is never recorded and ends the run.
-11. Mid-run permission loss: `readImage` starts throwing `IOException` and `accessLevel()` becomes `NONE` → `ABORTED(NO_PERMISSION)`, and no failure attempts are recorded for the photos after the loss.
-12. The first progress emission already carries the current `FailureLog.skipped().size` (not 0), before any batch finishes.
-
-**U-COORD: `IndexingCoordinator`** (`:data`, slice 5)
-1. A second trigger while a run is active is dropped.
-2. `FIRST_INDEX` while a CPU update is running stops the update at the next batch and then starts.
-3. An update plan > 500 photos (`pendingCount()`) requests the service instead of running on CPU.
-4. `bulk_index_in_progress` true on app open with no active run → service restart requested.
-5. `user_paused` survives a simulated restart.
-6. `withIndexingStopped` stops the active run, drops triggers while its block runs, and allows runs again afterwards.
-7. AUTO: `ABORTED(ENGINE_FAILED)` on GPU → the run is repeated on CPU and the "Using CPU" flag is set.
-8. Cancellation mid-run (scope/service teardown, `cancelActive()`) leaves `bulk_index_in_progress` true.
-9. `ABORTED` and `DONE` clear `bulk_index_in_progress`.
-10. AUTO: the GPU `ABORTED(ENGINE_FAILED)` does not clear `bulk_index_in_progress` before the CPU retry starts; the flag is cleared only when the retry reaches DONE or ABORTED.
-11. A preempted `APP_OPEN`, `PERIODIC` or `RETRY_SKIPPED` update run never sets or clears `bulk_index_in_progress`.
-
-**U-PAUSE: pause rules** (slice 5)
-1. Thermal ≥ CRITICAL pauses; resumes only at ≤ MODERATE (SEVERE keeps it paused).
-2. Battery < 15% and not charging pauses; charging or ≥ 20% resumes.
-3. Battery Saver on pauses; off resumes.
-4. Two conditions at once: resumes only when both clear; displayed reason follows the priority USER > LOW_BATTERY > BATTERY_SAVER > THERMAL.
-
-**U-DIAG: per-stage timing and pause logging** (patch 5.2, pure parts)
-1. The stage accumulator (read + preprocess, embed, upsert) reports the median ms/photo per stage over the last minute from recorded durations; with no samples it reports "-" for every stage.
-2. Upsert time is attributed per photo (batch time ÷ photos in the batch) and appears in the minute it was recorded.
-3. A pause or resume transition produces exactly one log line with the `PauseReason` and the done/total counts, and no line when the set of reasons did not change.
-4. Log lines contain no media IDs, names or paths (only counts, stage times, thermal values and reasons).
-
-### Search (`:domain`, slice 6)
-
-**U-SEARCH: `SearchPhotos`**
-1. Name matches first, max 20, newest first; a photo in both lists appears only once (in name matches).
-2. Filters apply to name matches as well as semantic results.
-3. `dividerIndex` is computed on semantic scores only and never covers name matches.
-4. `Similar` input uses the stored vector, makes no embedder call, and excludes the source photo from results.
-5. Engine key ≠ index key → `IndexMismatchException`.
-6. Year suggestion is returned but not applied.
-7. `indexedFraction` = indexed / eligible (`lastEligibleCount`).
-8. Null index metadata → empty result, `indexedFraction` 0.
-9. No search-history write in any case.
-10. `lastEligibleCount` 0 → `indexedFraction` 1.
-
-### Download (slice 8)
-
-**U-DL: download decisions** (logic extracted to a pure function of part size, response code and headers)
-1. No `.part` → request without `Range`.
-2. `.part` exists → `Range: bytes=<size>-`; `206` → append; `200` → truncate and restart.
-3. `416` or a total size ≠ `SIZE_BYTES` → delete and restart once, then fail.
-4. Free space < size + 200 MB → fail before writing.
-5. Hash mismatch → delete `.part`, one automatic retry, then fail.
-
-**U-MODEL: model state**
-1. File present with the right size → `READY`; missing or wrong size → `MISSING`; the index is never touched.
-
-### Settings (`:domain`, slice 9)
-
-**U-CHANGE: `ChangeModel`**
-1. Order: verify model → `resetFor` → `REINDEX` trigger. If verification fails, nothing is reset and `ModelVerificationException` is thrown.
-2. Changing tokens updates `visionTokens` only through this path.
-3. `resetFor` runs inside `withIndexingStopped`; no upsert with the old token budget happens after it.
-4. `engine.unload()` is called before `REINDEX` is requested.
-
-**U-WORK: periodic worker constraints** (slice 9, pure helper)
-1. `updatesOnlyWhileCharging = true` → constraints charging + idle; `false` → no charging/idle requirement.
-2. A change of the setting yields a re-enqueue with `ExistingPeriodicWorkPolicy.UPDATE`; an unchanged setting does not.
-
----
-
-## Eval (dev tools, benchmark build)
-
-**E-1: quality gate** (slice 2). The 200-photo set and its queries (40 in this run, 38 in the spike), through the real preprocessor (1024 px JPEG), on GPU and on CPU. Reports recall@10, MRR, median ms/photo. Pass: recall@10 and MRR within ~1 point of the spike's figures **for the same device and backend**, ms/photo not clearly worse than the spike's (~0.4 s GPU cold).
-
-Spike baselines on the S22 (38 queries): GPU 0.947 / 0.873, CPU 0.954 / 0.892 (recall@10 / MRR). (The S24+ figures, GPU 0.941 / 0.905 and CPU 0.961 / 0.910, are not the baseline for the S22.)
-
-**Passed on LiteRT-LM 0.18.1 (2026-10-24):**
-
-| Backend | Queries | Recall@10 | MRR | Median ms/photo | p95 ms/photo |
-|---|---|---|---|---|---|
-| S22 GPU | 40 | 0.969 | 0.8875 | 404 | 467 |
-| S22 CPU | 40 | 0.952 | 0.903 | 1096 | 1196 |
-
-Note: the query sets differ (40 vs 38), so the comparison is close but not exact. CPU is ~4.7x faster than in the spike (see `spec.md` §3.3).
-
-**E-2: calibration** (before the first release, not a slice). Public eval set with labelled relevant results; sweep FLOOR and GAP; check generic, text-in-scene, file-name and query+year queries; CPU-query vs GPU-index ranking; 70 vs 140 tokens.
-
-Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmark/files/eval/` for the benchmark build; without `.benchmark` for debug): `images/` with the photos, and `queries.json`:
-```json
-[{ "id": 1, "query": "dog on a beach", "relevant": ["20220914_185200", "..."] }]
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }                       # :domain only
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
+room = { id = "androidx.room", version.ref = "room" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
+# Do NOT add org.jetbrains.kotlin.android or kotlin-kapt: AGP 9 has built-in Kotlin and kapt is incompatible.
 ```
-`relevant` holds image file names without extension.
-
----
-
-## Device checks (human, Galaxy S22)
-
-| ID | Slice | Check | Pass |
-|---|---|---|---|
-| D-0 | 0 | Debug, benchmark and release APKs install; benchmark installs next to debug | App opens on each |
-| D-1 | 2 | Model installed via dev tools; hash verified | "Model OK" in dev tools |
-| D-2 | 2 | E-1 quality gate | As in E-1 (**passed 2026-10-24**) |
-| D-3 | 3 | Dev tools: write 10k fake vectors, rebuild cache, time a search | Cache rebuild < 2 s, search < 100 ms |
-| D-4 | 4 | Dev tools: index the real gallery (a few hundred photos) in the app; edit one photo in the gallery app and re-run | Only the edited photo is re-embedded |
-| D-5 | 4 | Revoke photo permission, run index | Aborted, index row count unchanged |
-| D-5b | 5.1 | Revoke photo permission part-way through a first index, re-grant, reopen the app | `APP_OPEN` finds the remaining photos; above 500 it escalates to the GPU service and the index completes; no vectors lost |
-| D-6 | 5 | **Bulk-index acceptance**: grant `POST_NOTIFICATIONS` manually first; battery setting Unrestricted; first index from the dev tools, screen off, 30+ min, real service; export the per-minute log | **No gap of more than 2 min between log lines** (a start-up line or one restart line may be longer, up to ~95 s); **throughput never stalls** (the done count keeps rising in every minute window, no multi-minute stall); **thermal status stays below CRITICAL**, or the run pauses and resumes at MODERATE; the notification stays up with the count rising. Per-photo time is **expected to wander** between about 650 and 1300 ms in a sawtooth (spike expectation of "one step near minute 6, then flat" no longer applies); this is recorded, not failed. Optional: repeat 10 min without the battery exemption. **Passed 2026-10-24** (47 min, 6091-photo gallery, see `spec.md` A.6) |
-| D-6b | 5.2 | **Stage-timing run**: after patch 5.2, a 10-minute GPU first-index run from the dev tools, screen off; export the log | Per-minute lines show read+preprocess, embed and upsert medians; embed is within ~15% of E-1's 404 ms at the same thermal state, or the difference is explained by the other stages. Result decides open item §11.6 (preprocessing size) |
-| D-6c | 5.2 | **Sustained CPU run**: 10 minutes of CPU indexing (Advanced backend CPU) from the dev tools, screen off | Records median and p95 ms/photo over the 10 minutes; decides the 500-photo escalation threshold (§11.7). No pass/fail, only numbers |
-| D-7 | 5 | Kill the app process (`adb shell am kill`) mid-index | Resumes; at most one batch redone. **Passed 2026-10-24** (restart line `0/3051` = 6091 − 190 × 16, back within 16 s) |
-| D-7b | 5.1 | Cancel an active run without DONE/ABORTED (teardown; e.g. stop the service or force-stop the app), then reopen the app | The app-open check restarts the service; `bulk_index_in_progress` was not cleared by the cancellation. **Passed 2026-10-24** |
-| D-8 | 5 | Battery Saver on/off; user pause/resume; unplug below 15% (or simulate with `adb shell dumpsys battery`) | Pauses and resumes as specified. **Passed 2026-10-24** (user pause, Battery Saver, 10% pause, 25% resume, service stays foreground while paused). Pauses are not visible in the diagnostics log until patch 5.2 |
-| D-9 | 6 | Search the real gallery: specific, typical, generic queries; a file-name query; "query 2023"; find similar; filters | Results and divider look right. Queries during a bulk index wait ~0.65–1.3 s behind the current image on the GPU |
-| D-10 | 7 | Viewer on 50+ results; delete a photo in the gallery app while it is in results | Placeholder, swipe skips it |
-| D-11 | 8 | Fresh install, no adb: onboarding → download on Wi-Fi → indexing starts | Works; airplane mode only breaks the download |
-| D-12 | 8 | Android 14+ partial access: select 10 photos, then select more, then narrow | Index follows the selection |
-| D-13 | 9 | Change tokens 70 → 140 → 70 | Index wiped and rebuilt each time; search works meanwhile |
-| D-14 | 9 | **Release build check**: R8 build loads the model, embeds a photo and a query, every screen opens | No crash, no missing-class errors |

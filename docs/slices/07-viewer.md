@@ -16,7 +16,7 @@ Open a result full-screen, swipe through the result list, zoom, share, open with
 - Top bar:
   - Share (`ACTION_SEND`);
   - Open with (`ACTION_VIEW`, chooser);
-  - Find similar (back to Results with the photo as the query chip), disabled when `VectorIndex.get(id) == null`;
+  - Find similar (back to the search screen, which then shows results, with the photo as the query chip; Home and Results are one destination since slice 6), disabled when `VectorIndex.get(id) == null`;
   - Info.
 - Info bottom sheet:
   - date taken, size, dimensions;

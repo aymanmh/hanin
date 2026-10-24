@@ -7,6 +7,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.1 (2026-10-22, slice-1 follow-up review):** ETA rule order made explicit (§1.8); `queryWithoutYear` strips the separators around the year (§1.8); `indexedFraction` written as float division (§1.9); new `ImageDecodeException` and an exact failure classification for `RunIndexing` (§1.5, §1.9).
 >
 > **Rev. 2.2 (2026-10-24, after slice 3):** `ModelDownloadPrefs` port (§1.5a, §4); `AbortReason.EMPTY_GALLERY`, so an empty gallery with full access is no longer reported as `CATALOG_FAILED` (§1.9).
+>
+> **Rev. 2.3 (2026-10-24, slice 6 and patches 6.1–6.3):** `RunIndexing` gains the `StageTimings` constructor parameter from patch 5.2 (§1.9); `IndexRunStore.lastExcludedCount` (§1.5a, §4); a GPU run switches the engine to GPU before its first embed, and the end-of-run engine rule applies at DONE, ABORTED and cancellation (§1.4, §1.9); the UI preload (§1.4); `IndexProgress.backend` is the backend that actually ran (§1.9); only calibrated index keys are known to `ScoringConfigProvider` (§1.7).
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -165,9 +167,16 @@ interface ModelEngine {
 }
 ```
 
-Rules: one engine at a time. `computeEmbedding()` is thread-safe, so embed calls are **not** serialised by us; `use` only holds a shared lease that stops the engine being closed or switched mid-call. `switchTo`, `unload` and unloading on release take the lease exclusively and wait for in-flight calls. A UI query issued during the bulk index queues at the accelerator behind at most the current image (~0.4 s cold, ~0.8 s throttled). `release(UI)` happens when the app goes to the background; the engine unloads only if `INDEXER` is not a user.
+Rules: one engine at a time. `computeEmbedding()` is thread-safe, so embed calls are **not** serialised by us; `use` only holds a shared lease that stops the engine being closed or switched mid-call. `switchTo`, `unload` and unloading on release take the lease exclusively and wait for in-flight calls. A UI query issued during the bulk index queues at the accelerator behind at most the current image (~0.65 s cold, up to ~1.3 s when slowed; `spec.md` §5.2). `release(UI)` happens when the app goes to the background; the engine unloads only if `INDEXER` is not a user.
 
 Every load creates the embedder with `factory.create(backend, settings.visionTokens)`, reading `visionTokens` at load time. The engine never caches the token budget across loads.
+
+**Engine and indexing runs** (implemented by `IndexingCoordinator`, patches 6.2–6.3):
+- `use` serves whatever is loaded, so a run cannot rely on `preferred` to get the GPU. Before each GPU attempt the coordinator calls `switchTo(GPU)`, unless the state is already `Ready(GPU)` or `Loading(GPU)`. `switchTo` waits for an in-flight CPU load or query. A load failure is left for the run to surface as ABORTED(ENGINE_FAILED).
+- **End rule.** When a GPU attempt ends (DONE, ABORTED or cancelled), the coordinator calls `switchTo(CPU)` if the UI is a user, otherwise `release(INDEXER)`. It runs under `NonCancellable`, so a cancelled run still performs it. Exception: an AUTO ABORTED(ENGINE_FAILED), which is followed directly by the CPU retry.
+- Unloading on release re-checks the user set after acquiring the exclusive lease and skips the close if a user was re-added meanwhile (U-ENG 9).
+
+**UI preload** (`:app`, the `ProcessLifecycleOwner` observer): on start, if `ModelFiles.status() == READY`, it calls `use(UI, preferred) {}` in the app scope, with `preferred` = GPU when `backendMode == GPU`, otherwise CPU. On stop it calls `release(UI)`.
 
 ### 1.5 Repositories
 
@@ -296,6 +305,8 @@ interface IndexRunStore {
     suspend fun setLastAccessLevel(access: PhotoAccess)
     suspend fun lastEligibleCount(): Int                            // 0 before the first diff
     suspend fun setLastEligibleCount(count: Int)
+    suspend fun lastExcludedCount(): Int                            // catalog photos in excluded folders at the last diff; 0 before
+    suspend fun setLastExcludedCount(count: Int)
     suspend fun lastUpdateCompletedMs(): Long                       // 0 = never
     suspend fun setLastUpdateCompletedMs(ms: Long)
     val bulkIndexInProgress: Flow<Boolean>
@@ -374,7 +385,10 @@ data class ScoringConfig(
     companion object { val DEFAULT = ScoringConfig(floor = 0.64f, gap = 0.09f) }
 }
 
-/** Thresholds per index key; a missing key falls back to DEFAULT with a logged warning. */
+/**
+ * Thresholds per index key. Only calibrated keys are known: currently the 70-token key, with DEFAULT.
+ * Any other key (including 140 tokens, until E-2) returns DEFAULT and logs a warning with the index key only.
+ */
 interface ScoringConfigProvider { fun forIndex(indexKey: String): ScoringConfig }
 ```
 
@@ -506,6 +520,7 @@ class RunIndexing @Inject constructor(
     private val runStore: IndexRunStore,
     private val pauses: PauseConditions,
     private val clock: Clock,
+    private val stageTimings: StageTimings = StageTimings.NONE,   // patch 5.2
 ) {
     /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
     suspend fun pendingCount(): Int
@@ -520,7 +535,7 @@ data class IndexProgress(
     val done: Int,
     val total: Int,
     val skipped: Int,
-    val backend: BackendKind?,
+    val backend: BackendKind?,       // the backend that actually embeds (see below), not the requested one
     val msPerPhoto: Float?,          // rolling median
     val eta: Eta,
     val pause: PauseReason?,
@@ -533,7 +548,11 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
 `pauses` is the pause input: `run` reads `pauses.active` between photos. It is a constructor dependency (`PauseConditions`), not a `run` parameter and not a raw `Flow<Set<PauseReason>>`.
 
-`run` ends at DONE. For a GPU run, `IndexingCoordinator` emits `SWITCHING_BACKEND` after the flow completes, then calls `switchTo(CPU)` when the UI is a user of the engine (otherwise `release(INDEXER)`), and emits the final DONE. `RunIndexing` never emits `SWITCHING_BACKEND`.
+`stageTimings` records the per-photo duration of each stage (read + preprocess, embed, and upsert divided by the photos in the batch), measured with the injected `Clock`; it feeds the per-minute diagnostics line (patch 5.2). `StageTimings.NONE` records nothing. `StageTimings` and its stage enum (`IndexStage`) live in `:domain`; their exact member signatures are as built in patch 5.2 and are to be copied here on the next contracts pass.
+
+`run` ends at DONE. For a GPU run, `IndexingCoordinator` switches the engine to GPU before the flow starts (§1.4), emits `SWITCHING_BACKEND` after the flow completes, applies the end rule of §1.4, and emits the final DONE. On ABORTED or cancellation it applies the same end rule without emitting `SWITCHING_BACKEND`. `RunIndexing` never emits `SWITCHING_BACKEND`.
+
+**Backend in progress.** `IndexProgress.backend` is the backend that does the work: before the first embed, the backend of the loaded engine if it is `Ready`, otherwise the requested one; from the first `use` onwards, `embedder.backend`. Every later emission (PAUSED, ABORTED, DONE) carries it. The coordinator state and the diagnostics line take the backend from the progress.
 
 `run` behaviour, in order:
 1. `modelFiles.status() == MISSING` → ABORTED(MODEL_MISSING).
@@ -547,7 +566,7 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
    - pending, n outside ±10% → replace with `(n, now)`, skip.
 
    Below the threshold: clear any pending value and apply.
-6. `setLastEligibleCount(eligible)`, `setLastAccessLevel(access)`.
+6. `setLastEligibleCount(eligible)`, `setLastExcludedCount(catalog photos in excluded folders)`, `setLastAccessLevel(access)`.
 7. **INDEXING:** `toReindex` first, then `toIndex`, via `engine.use(INDEXER, backend)`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
 
    | Step | Exception | Result |
@@ -708,6 +727,7 @@ File: `settings.preferences_pb`.
 | `pending_mass_removal_at_ms` | Long | 0 | `IndexRunStore.pendingMassRemoval.firstSeenMs` |
 | `last_access_level` | String | "" | `IndexRunStore.lastAccessLevel` (`""` = null) |
 | `last_eligible_count` | Int | 0 | `IndexRunStore.lastEligibleCount` |
+| `last_excluded_count` | Int | 0 | `IndexRunStore.lastExcludedCount` (banner "excluded" count) |
 | `last_update_completed_ms` | Long | 0 | `IndexRunStore.lastUpdateCompletedMs` (Samsung delay hint) |
 | `mobile_data_allowed_for_download` | Boolean | false | `ModelDownloadPrefs.mobileDataAllowed`: user approved the model download on mobile data |
 

@@ -57,12 +57,25 @@ The app's main use: type a description, see the right photos, refine with filter
 - Tapping a result opens a placeholder Viewer route (slice 7 implements it).
 - Search history is saved by the ViewModel through `SearchHistory.add` on submit or when a result is opened, not on every keystroke. `SearchPhotos` never writes it.
 
+> **Built as (slice 6, patches 6.1–6.3):**
+> - Home and Results are one destination; back clears the search (`SearchReducer.backHandled`). Screen rules live in a pure `SearchReducer` (U-UI 1–5); banner counts in `BannerCounts` (U-UI 6).
+> - Open with is single-selection only; Share takes any number.
+> - Year-only queries show no chip.
+> - `ScoringConfigProviderImpl` knows only the 70-token key.
+> - Banner `excluded` reads `IndexRunStore.lastExcludedCount` (written in DIFFING); `pending` follows `spec.md` §4.3.
+> - The app-start observer preloads the UI engine: skipped when the model is missing, GPU when the backend mode forces GPU, otherwise CPU.
+> - `IndexingCoordinator` switches the engine to GPU before each GPU attempt and applies the end rule at DONE, ABORTED and cancellation; progress reports the actual backend.
+> - `RunIndexing` takes the patch 5.2 `StageTimings` parameter.
+> - Dev tools: a backend selector (AUTO/GPU/CPU) in the Index panel, writing `backendMode` through `SettingsRepository`.
+> - The model-missing message still points to the dev tools; slice 8 replaces it.
+
 ## Not in this slice
 - Viewer content, onboarding, Settings screens, partial-access banner (slice 8).
 
 ## Tests
-U-SEARCH (1–10), in `:domain`.
+U-SEARCH (1–10), in `:domain`. U-UI (1–6), in `:app`. From the patches: U-ENG 9, U-SET 3 (extended), U-RUN 13, U-COORD 12–13.
 
 ## Done when
 - [ ] `./gradlew check` passes.
 - [ ] D-9 (human): on the indexed S22 gallery, specific, typical and generic queries, a file-name query (including one typed with `.jpg`), a "query 2023" query, find similar and both filters behave as the spec says; search-as-you-type feels immediate on CPU.
+- [ ] D-9b (human): a first index with the app open runs on GPU and search works during it; an aborted run leaves no GPU memory held.

@@ -7,6 +7,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 2.1 (2026-10-24, after patch 5.1):** the bulk-index flag is cleared only at DONE or ABORTED, never by cancellation (§6.5, §10 rule 14); the 0.18.1 quick check passed (§11, §12, Appendix A.5).
 >
 > **Rev. 2.5 (2026-10-24, after the slice 5 device checks):** D-6, D-7, D-7b, D-8 verified. Measured figures replace estimates: the first index on the S22 runs at about 650 ms/photo at the start and about 0.9 s on average, so ~2.5 h per 10k photos (§4.2, §6.5); a UI query on the GPU waits ~0.65–1.3 s behind an image (§5.2); the 0.18.1 CPU is ~4.7x faster than in the spike, so the "CPU ~13x slower" rationale is superseded (§3.3). Appendix A.1 gains the S22 quality baselines, A.5 is filled in, A.6 records the D-6 run. Open: where the extra ~250 ms/photo goes (patch 5.2, `slices/05-2-diagnostics-patch.md`) and sustained CPU speed (§11).
+>
+> **Rev. 2.6 (2026-10-24, slice 6 and patches 6.1–6.3):** Home and Results are one screen (§4.3); Open with is single-photo and a year-only query shows no year chip (§4.4); banner counts defined (§4.3); the UI engine preload, the switch to GPU at the start of a GPU run and the engine cleanup at every run end (§5.2); only the 70-token index key is calibrated (§5.4). D-6c runs through a dev-tools backend selector until slice 9 (§11).
 
 ## Document set
 
@@ -20,6 +22,7 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 | `AGENTS.md` | Rules for the coding agent (goes in the repository root) |
 | `slices/00…09-*.md` | One build slice each, in order: skeleton, domain core, (1a) release signing, embedder, storage, indexing core, background indexing, search UI, viewer, onboarding and model download, settings and release |
 | `slices/05-2-diagnostics-patch.md` | Patch 5.2: per-stage timing and pause logging, between slices 5 and 6 |
+| Patches 6.1–6.3 | Slice 6 follow-ups (search screen rules, banner counts, engine at run start and end). No separate file; recorded in `slices/06-search-ui.md` |
 
 The companion documents are more detailed than this one. If one disagrees with `spec.md` in its own area, the companion wins and the disagreement is a bug to report.
 
@@ -108,11 +111,12 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 5. Start indexing. **No live benchmark.** The ETA is a range until the rate has stabilised, then a single rolling estimate (§6.6). On the S22 the first display is roughly "about 2–4 h" for 10k photos (a 650 ms start, up to 2x slower), not "1.1 h"; the measured outcome was ~2.5 h (Appendix A.6).
 
 ### 4.3 Home
+- Home and Results are **one screen**. With no query, no find-similar source and no filter it shows the Home state (hint, recent searches, banner); otherwise it shows results. System back from results clears the search (query, filters, find-similar source) and returns to the Home state; a second back leaves the app.
 - Search bar with search-as-you-type.
 - Hint text ("Describe a photo…") plus recent text searches (newest first, max 20). Delete one, or clear all. "Find similar" searches are not stored. History on by default, toggle in Settings.
 - **No photo grid on Home.** (The original plan had a "recent grid"; dropped for the search-centric shell. The system gallery already does that.)
 - Collapsible indexing banner: progress, ETA or pause reason. Expanded, it shows the status details (there is no separate Status screen):
-  - indexed / pending / skipped / excluded counts
+  - indexed / pending / skipped / excluded counts. *Excluded* is the number of photos in excluded folders at the last diff. *Pending* is total − done while a run is active, otherwise eligible − indexed − skipped, never below 0
   - backend and speed
   - current thermal state (a warm phone starts slower)
   - pause/resume
@@ -123,10 +127,10 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Filters as chips under the search bar:
   - Date: presets (last 7 days, last 30 days, this year, last year) plus a custom range.
   - Folders: multi-select bottom sheet with counts.
-- **Year chip**: if the query contains a standalone 4-digit year (1900–2099), suggest "Filter to 2023?". Tapping removes the year from the query and applies the date filter. Years only, no month names.
+- **Year chip**: if the query contains a standalone 4-digit year (1900–2099), suggest "Filter to 2023?". Tapping removes the year from the query and applies the date filter. Years only, no month names. A query that is only a year ("2023") gets no chip, since nothing would be left to search for; name matches and semantic results serve it.
 - **File-name matches** above the semantic results, with a small "file name" label. Max 20, newest first. Rules in §5.5.
 - **Weak-match divider**: a "Less relevant" line, with dimmed items below it. Rule in §5.4. One tier only; never hides anything. The top semantic result and file-name matches are always above it. No "no strong matches" message (accepted trade-off).
-- Long-press enters multi-select: Share, Open with.
+- Long-press enters multi-select: Share (any number of photos), Open with (one photo only; `ACTION_VIEW` takes a single item).
 - "Find similar" in each photo's menu reuses this screen, with the source photo as a thumbnail chip in the search bar; filters apply. Disabled for photos not yet indexed.
 - **Filter persistence**: filters stay while the user edits or retypes the query. They reset on: back to Home, clearing with ×, tapping a recent search, or starting "find similar".
 
@@ -172,7 +176,8 @@ No convention plugins at 4 modules. Presentation is MVVM: one immutable `UiState
 - **One engine loaded at a time**, owned by a single class (`ModelEngine`) that tracks who uses it (UI, indexer).
 - Embed calls may run concurrently. Loading, switching and closing are exclusive and wait for calls in flight.
 - During the bulk index the **GPU engine also serves search queries**; a query waits behind at most the current image. Measured per-image time in the service is ~0.65 s at the start and ~1.0–1.3 s during the slow phases (Appendix A.6), so a query waits **~0.65 s cold, up to ~1.3 s when slowed** (the spike-based "0.4 s / 0.8 s" was too optimistic). At the end: switch to CPU if the UI is in use, else unload. Unloading GPU frees ~700 MB of graphics memory.
-- The CPU engine loads on app open and is released when the app goes to the background, unless indexing is running.
+- The UI engine is preloaded when the app comes to the foreground: CPU, or GPU when Advanced forces GPU; skipped when the model is missing. It is released when the app goes to the background and unloads unless indexing is running.
+- A GPU indexing run switches the engine to GPU before its first image, even when the UI preload already holds CPU (without the switch the run would embed on CPU; fixed in patch 6.2). When a GPU run ends for any reason (done, aborted or cancelled), the engine goes back to CPU if the UI is in use, else unloads (patch 6.3). The banner and the diagnostics show the backend that actually embeds.
 - Each load reads the current token budget. A token-budget change unloads the engine, so the next load uses the new budget.
 - Service and workers run in the app's own process, so one engine is shared.
 
@@ -199,6 +204,7 @@ Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much
   - Specific, best 0.82 → line near 0.73 (catches the cliff). Typical, best 0.70 → 0.64. Generic, best 0.69 → 0.64, so 0.66–0.69 stay above.
   - Known gap: in the 0.728 → 0.66 cliff case the 0.66 result stays undimmed. Accepted.
 - **Per-model config, not constants**, keyed by the index key (model, runtime, quantization, tokens, dims).
+- **Calibrated keys:** only the 70-token index key has its own config (the starting values above). Any other key, including 140 tokens, uses the same defaults with a logged warning until E-2 calibrates it.
 - Mixed GPU/CPU vectors move scores by ±0.01–0.02; no threshold should sit on a knife edge.
 
 ### 5.5 Search pipeline
@@ -333,7 +339,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 4. ~~0.18.1 quick check~~ Resolved: passed on the S22 (E-1, 2026-10-24); numbers in Appendix A.5.
 5. ~~Device acceptance test D-6, D-7, D-7b, D-8~~ Resolved 2026-10-24 (slice 5 closed); the D-6 pass clause was reworded (`test-plan.md`), observed numbers in Appendix A.6.
 6. **Per-photo overhead in the service.** E-1 embeds at 404 ms median, the D-6 run started at ~650 ms with thermal 0. Likely cause: decoding real 12 MP+ photos (the eval images are small and pre-scaled); less likely: upsert, cache rebuild, service path. Patch 5.2 splits the timing. If read + preprocess dominates, try a smaller long side (768 or 512 px) and re-run E-1 to price the quality cost.
-7. **Sustained CPU speed** (10-minute CPU run on 0.18.1). Decides whether the 500-photo escalation threshold (§6.8) and the CPU-only story in §3.3 change.
+7. **Sustained CPU speed** (10-minute CPU run on 0.18.1). Decides whether the 500-photo escalation threshold (§6.8) and the CPU-only story in §3.3 change. Measured by D-6c, which uses the dev-tools backend selector (patch 6.1) until Advanced exists in slice 9.
 8. The ~10-minute sawtooth of the GPU throughput (Appendix A.6) is observed, not explained. Only revisit if patch 5.2 shows it comes from our own stages.
 
 ---
@@ -454,3 +460,9 @@ Source: the per-minute diagnostics log. 6091 photos to index; the run covered ~4
 | D-6 pass clause | "Steps down once near minute 6, then flat" | No gap > 2 min, throughput never stalls, thermal below CRITICAL or pause/resume | The real run is a sawtooth, not one step (rev. 2.5) |
 | 500-photo escalation | Raise to ~2000 given faster CPU | Keep 500 | Sustained CPU speed unmeasured (rev. 2.5) |
 | Preprocessing size | Reduce to 768/512 px | Keep 1024 px for now | E-1 shows no quality cost; revisit only if patch 5.2 shows decode dominates |
+| Home vs Results | Two destinations | One screen; back clears the search | Same reset rules with less navigation state (slice 6) |
+| Open with in multi-select | Any number | One photo | `ACTION_VIEW` takes a single item (slice 6) |
+| Year-only query | Chip applies the year and empties the query | No chip | Nothing would be left to search for (patch 6.1) |
+| Banner counts | Derived from eligible, indexed and skipped | Excluded count stored at diff; pending from progress while running, clamped at 0 | Excluded cannot be derived; pending could go negative (patch 6.1) |
+| Scoring keys | 70 and 140 tokens both known | Only 70 known; others use defaults with a warning | 140 is uncalibrated until E-2 (patch 6.1) |
+| Engine at GPU run start | Rely on `use(INDEXER, GPU)` | Coordinator `switchTo(GPU)` first; end rule at every run end | `use` serves whatever is loaded, so the CPU preload made GPU runs embed on CPU, and aborts left GPU loaded (patches 6.2–6.3) |

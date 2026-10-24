@@ -29,8 +29,8 @@ Every user-facing setting works, About is complete with log export, and a signed
 - Retry skipped photos (`FailureLog.clearAll` + `RETRY_SKIPPED`).
 - **Advanced**, behind a warning screen:
   - updates only while charging;
-  - backend Auto/GPU/CPU;
-  - Quality 70/140, with the warning text from `spec.md` §4.7. Changing it calls `ChangeModel(newTokens)`.
+  - backend Auto/GPU/CPU, written through `SettingsRepository` (the same path as the dev-tools selector from patch 6.1; the mode also sets the UI preload backend);
+  - Quality 70/140, with the warning text from `spec.md` §4.7. Changing it calls `ChangeModel(newTokens)`. The 140-token index uses the default scoring thresholds until E-2 calibrates it.
 - When "updates only while charging" changes, re-enqueue the periodic `UpdateWorker` with `ExistingPeriodicWorkPolicy.UPDATE` (slice 5 enqueues with `KEEP`). Extract the constraint decision into a pure helper and add a unit test for it (U-WORK).
 - Replace the slice-6 "Rebuild index" stub with `ChangeModel(current visionTokens)`.
 
