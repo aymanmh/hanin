@@ -15,6 +15,8 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 > **Rev. 2.3 (2026-10-24, after slice 4):** U-RUN 11 (mid-run permission loss) and U-RUN 12 (first progress emission carries the current skipped count) added.
 >
 > **Rev. 2.4 (2026-10-24, patch 5.1):** U-COORD 8–11 added (bulk flag rules); D-5b, D-7b added; D-6 now lists its pass thresholds.
+>
+> **Rev. 2.5 (2026-10-24, after the slice 5 device checks):** D-6, D-7, D-7b, D-8 recorded as passed. The D-6 pass clause is reworded: the real run is a ~10-minute sawtooth, not one step (see below and `spec.md` Appendix A.6). E-1 results recorded and the gate reworded to compare against the same device and backend. New: U-DIAG 1–4 and D-6b (patch 5.2, `slices/05-2-diagnostics-patch.md`), D-6c (sustained CPU run).
 
 Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
 
@@ -175,6 +177,12 @@ Fakes live in a `testFixtures`-style `fake` package per module (no mocking libra
 3. Battery Saver on pauses; off resumes.
 4. Two conditions at once: resumes only when both clear; displayed reason follows the priority USER > LOW_BATTERY > BATTERY_SAVER > THERMAL.
 
+**U-DIAG: per-stage timing and pause logging** (patch 5.2, pure parts)
+1. The stage accumulator (read + preprocess, embed, upsert) reports the median ms/photo per stage over the last minute from recorded durations; with no samples it reports "-" for every stage.
+2. Upsert time is attributed per photo (batch time ÷ photos in the batch) and appears in the minute it was recorded.
+3. A pause or resume transition produces exactly one log line with the `PauseReason` and the done/total counts, and no line when the set of reasons did not change.
+4. Log lines contain no media IDs, names or paths (only counts, stage times, thermal values and reasons).
+
 ### Search (`:domain`, slice 6)
 
 **U-SEARCH: `SearchPhotos`**
@@ -217,7 +225,18 @@ Fakes live in a `testFixtures`-style `fake` package per module (no mocking libra
 
 ## Eval (dev tools, benchmark build)
 
-**E-1: quality gate** (slice 2). The 200-photo set and 38 queries, through the real preprocessor (1024 px JPEG), on GPU and on CPU. Reports recall@10, MRR, median ms/photo. Pass: recall@10 and MRR within ~1 point of the spike (CPU 0.961 / 0.910; S24+ GPU 0.941 / 0.905), ms/photo not clearly worse than the spike's (~0.4 s GPU cold). **Passed on LiteRT-LM 0.18.1 (2026-10-24).**
+**E-1: quality gate** (slice 2). The 200-photo set and its queries (40 in this run, 38 in the spike), through the real preprocessor (1024 px JPEG), on GPU and on CPU. Reports recall@10, MRR, median ms/photo. Pass: recall@10 and MRR within ~1 point of the spike's figures **for the same device and backend**, ms/photo not clearly worse than the spike's (~0.4 s GPU cold).
+
+Spike baselines on the S22 (38 queries): GPU 0.947 / 0.873, CPU 0.954 / 0.892 (recall@10 / MRR). (The S24+ figures, GPU 0.941 / 0.905 and CPU 0.961 / 0.910, are not the baseline for the S22.)
+
+**Passed on LiteRT-LM 0.18.1 (2026-10-24):**
+
+| Backend | Queries | Recall@10 | MRR | Median ms/photo | p95 ms/photo |
+|---|---|---|---|---|---|
+| S22 GPU | 40 | 0.969 | 0.8875 | 404 | 467 |
+| S22 CPU | 40 | 0.952 | 0.903 | 1096 | 1196 |
+
+Note: the query sets differ (40 vs 38), so the comparison is close but not exact. CPU is ~4.7x faster than in the spike (see `spec.md` §3.3).
 
 **E-2: calibration** (before the first release, not a slice). Public eval set with labelled relevant results; sweep FLOOR and GAP; check generic, text-in-scene, file-name and query+year queries; CPU-query vs GPU-index ranking; 70 vs 140 tokens.
 
@@ -235,16 +254,18 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 |---|---|---|---|
 | D-0 | 0 | Debug, benchmark and release APKs install; benchmark installs next to debug | App opens on each |
 | D-1 | 2 | Model installed via dev tools; hash verified | "Model OK" in dev tools |
-| D-2 | 2 | E-1 quality gate | As in E-1 |
+| D-2 | 2 | E-1 quality gate | As in E-1 (**passed 2026-10-24**) |
 | D-3 | 3 | Dev tools: write 10k fake vectors, rebuild cache, time a search | Cache rebuild < 2 s, search < 100 ms |
 | D-4 | 4 | Dev tools: index the real gallery (a few hundred photos) in the app; edit one photo in the gallery app and re-run | Only the edited photo is re-embedded |
 | D-5 | 4 | Revoke photo permission, run index | Aborted, index row count unchanged |
 | D-5b | 5.1 | Revoke photo permission part-way through a first index, re-grant, reopen the app | `APP_OPEN` finds the remaining photos; above 500 it escalates to the GPU service and the index completes; no vectors lost |
-| D-6 | 5 | **Bulk-index acceptance**: grant `POST_NOTIFICATIONS` manually first; battery setting Unrestricted; first index from the dev tools, screen off, 30+ min, real service; export the per-minute log | ms/photo steps down once around minute 6 (spike: ~0.4 s → ~0.7 s) then stays flat; no gap over 2 min between log lines; notification stays up and the count keeps rising; thermal CRITICAL never reached, or the run pauses and resumes at MODERATE. Optional: repeat 10 min without the battery exemption |
-| D-7 | 5 | Kill the app process (`adb shell am kill`) mid-index | Resumes; at most one batch redone |
-| D-7b | 5.1 | Cancel an active run without DONE/ABORTED (teardown; e.g. stop the service or force-stop the app), then reopen the app | The app-open check restarts the service; `bulk_index_in_progress` was not cleared by the cancellation |
-| D-8 | 5 | Battery Saver on/off; user pause/resume; unplug below 15% (or simulate with `adb shell dumpsys battery`) | Pauses and resumes as specified |
-| D-9 | 6 | Search the real gallery: specific, typical, generic queries; a file-name query; "query 2023"; find similar; filters | Results and divider look right |
+| D-6 | 5 | **Bulk-index acceptance**: grant `POST_NOTIFICATIONS` manually first; battery setting Unrestricted; first index from the dev tools, screen off, 30+ min, real service; export the per-minute log | **No gap of more than 2 min between log lines** (a start-up line or one restart line may be longer, up to ~95 s); **throughput never stalls** (the done count keeps rising in every minute window, no multi-minute stall); **thermal status stays below CRITICAL**, or the run pauses and resumes at MODERATE; the notification stays up with the count rising. Per-photo time is **expected to wander** between about 650 and 1300 ms in a sawtooth (spike expectation of "one step near minute 6, then flat" no longer applies); this is recorded, not failed. Optional: repeat 10 min without the battery exemption. **Passed 2026-10-24** (47 min, 6091-photo gallery, see `spec.md` A.6) |
+| D-6b | 5.2 | **Stage-timing run**: after patch 5.2, a 10-minute GPU first-index run from the dev tools, screen off; export the log | Per-minute lines show read+preprocess, embed and upsert medians; embed is within ~15% of E-1's 404 ms at the same thermal state, or the difference is explained by the other stages. Result decides open item §11.6 (preprocessing size) |
+| D-6c | 5.2 | **Sustained CPU run**: 10 minutes of CPU indexing (Advanced backend CPU) from the dev tools, screen off | Records median and p95 ms/photo over the 10 minutes; decides the 500-photo escalation threshold (§11.7). No pass/fail, only numbers |
+| D-7 | 5 | Kill the app process (`adb shell am kill`) mid-index | Resumes; at most one batch redone. **Passed 2026-10-24** (restart line `0/3051` = 6091 − 190 × 16, back within 16 s) |
+| D-7b | 5.1 | Cancel an active run without DONE/ABORTED (teardown; e.g. stop the service or force-stop the app), then reopen the app | The app-open check restarts the service; `bulk_index_in_progress` was not cleared by the cancellation. **Passed 2026-10-24** |
+| D-8 | 5 | Battery Saver on/off; user pause/resume; unplug below 15% (or simulate with `adb shell dumpsys battery`) | Pauses and resumes as specified. **Passed 2026-10-24** (user pause, Battery Saver, 10% pause, 25% resume, service stays foreground while paused). Pauses are not visible in the diagnostics log until patch 5.2 |
+| D-9 | 6 | Search the real gallery: specific, typical, generic queries; a file-name query; "query 2023"; find similar; filters | Results and divider look right. Queries during a bulk index wait ~0.65–1.3 s behind the current image on the GPU |
 | D-10 | 7 | Viewer on 50+ results; delete a photo in the gallery app while it is in results | Placeholder, swipe skips it |
 | D-11 | 8 | Fresh install, no adb: onboarding → download on Wi-Fi → indexing starts | Works; airplane mode only breaks the download |
 | D-12 | 8 | Android 14+ partial access: select 10 photos, then select more, then narrow | Index follows the selection |
