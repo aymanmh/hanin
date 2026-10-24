@@ -1,0 +1,323 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.data.index
+
+import io.github.aymanmh.semanticphotosearch.domain.AbortReason
+import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.Engine
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IndexingCoordinatorTest {
+    @Test
+    fun aSecondTriggerWhileARunIsActiveIsDropped() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call -> suspended(call.backend) }
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            delay(150)
+
+            assertEquals(1, h.runner.calls.size)
+            h.coordinator.withIndexingStopped { }
+        }
+
+    @Test
+    fun firstIndexPreemptsACpuUpdateAtTheNextPhoto() =
+        runBlocking {
+            val h = harness()
+            h.runner.pending = 5
+            val updateStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val updateCancelled =
+                java.util.concurrent.atomic
+                    .AtomicBoolean(false)
+            h.runner.runFactory = { call ->
+                if (call.trigger == IndexTrigger.APP_OPEN) {
+                    flow {
+                        emit(indexingProgress(BackendKind.CPU))
+                        updateStarted.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            updateCancelled.set(true)
+                        }
+                    }
+                } else {
+                    flowOf(done(call.backend))
+                }
+            }
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            h.coordinator.state.firstActive()
+            updateStarted.await()
+            assertFalse(h.runStore.bulkIndexInProgress.first())
+            assertEquals(
+                BackendKind.CPU,
+                h.runner.calls
+                    .single()
+                    .backend,
+            )
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertTrue(updateCancelled.get())
+            assertEquals(
+                listOf(
+                    RunCall(IndexTrigger.APP_OPEN, BackendKind.CPU),
+                    RunCall(IndexTrigger.FIRST_INDEX, BackendKind.GPU),
+                ),
+                h.runner.calls,
+            )
+        }
+
+    @Test
+    fun anUpdatePlanOverFiveHundredRequestsTheServiceInsteadOfRunningOnCpu() =
+        runBlocking {
+            val h = harness()
+            h.runner.pending = 501
+
+            h.coordinator.request(IndexTrigger.PERIODIC)
+
+            assertEquals(IndexTrigger.PERIODIC, h.serviceStarter.awaitStart())
+            assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @Test
+    fun aFirstIndexRequestStartsTheService() =
+        runBlocking {
+            val h = harness()
+
+            h.coordinator.request(IndexTrigger.FIRST_INDEX)
+
+            assertEquals(IndexTrigger.FIRST_INDEX, h.serviceStarter.awaitStart())
+            assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @Test
+    fun aPeriodicEscalationWithoutTheBatteryExemptionIsPostponed() =
+        runBlocking {
+            val h = harness()
+            h.runner.pending = 501
+            h.serviceStarter.canStart = false
+
+            h.coordinator.request(IndexTrigger.PERIODIC)
+
+            withTimeout(5_000) {
+                h.coordinator.state.first { it.escalationPostponed }
+            }
+            assertTrue(
+                h.serviceStarter.starts.value
+                    .isEmpty(),
+            )
+            assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @Test
+    fun aPendingBulkRunOnAppOpenRequestsTheService() =
+        runBlocking {
+            val h = harness()
+            h.runStore.setBulk(true)
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+
+            assertEquals(IndexTrigger.APP_OPEN, h.serviceStarter.awaitStart())
+            assertTrue(h.runner.calls.isEmpty())
+            assertEquals(0, h.runner.pendingCalls)
+        }
+
+    @Test
+    fun scopeCancellationMidRunLeavesTheBulkFlagTrue() =
+        runBlocking {
+            val h = harness()
+            val runStarted = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    runStarted.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+            runStarted.await()
+            assertTrue(h.runStore.bulkIndexInProgress.first())
+
+            h.coordinator.scope.cancel()
+
+            withTimeout(5_000) {
+                h.coordinator.state.first { !it.active }
+            }
+            assertTrue(h.runStore.bulkIndexInProgress.first())
+        }
+
+    @Test
+    fun anAbortedServiceRunClearsTheBulkFlag() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call ->
+                flowOf(aborted(call.backend, AbortReason.NO_PERMISSION))
+            }
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertFalse(h.runStore.bulkIndexInProgress.first())
+        }
+
+    @Test
+    fun aCompletedServiceRunClearsTheBulkFlag() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call -> flowOf(done(call.backend)) }
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertFalse(h.runStore.bulkIndexInProgress.first())
+        }
+
+    @Test
+    fun userPausedSurvivesARecreatedCoordinator() =
+        runBlocking {
+            val h = harness()
+            h.coordinator.setUserPaused(true)
+            assertTrue(withTimeout(5_000) { h.runStore.userPaused.firstTrue() })
+
+            val recreated = harness(runStore = h.runStore)
+            assertTrue(withTimeout(5_000) { recreated.coordinator.userPaused.firstTrue() })
+        }
+
+    @Test
+    fun withIndexingStoppedCancelsTheRunAndDropsTriggersWhileItRuns() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call -> suspended(call.backend) }
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+
+            var callsDuringStop = 0
+            h.coordinator.withIndexingStopped {
+                assertFalse(h.coordinator.state.value.active)
+                h.coordinator.request(IndexTrigger.APP_OPEN)
+                delay(150)
+                callsDuringStop = h.runner.calls.size
+            }
+
+            assertEquals(1, callsDuringStop)
+
+            h.coordinator.request(IndexTrigger.PERIODIC)
+            h.coordinator.state.firstActive()
+            assertEquals(2, h.runner.calls.size)
+            h.coordinator.withIndexingStopped { }
+        }
+
+    @Test
+    fun anAutoGpuEngineFailureIsRepeatedOnCpu() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call ->
+                if (call.backend == BackendKind.GPU) {
+                    flowOf(aborted(BackendKind.GPU, AbortReason.ENGINE_FAILED))
+                } else {
+                    flowOf(done(BackendKind.CPU))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertEquals(
+                listOf(
+                    RunCall(IndexTrigger.FIRST_INDEX, BackendKind.GPU),
+                    RunCall(IndexTrigger.FIRST_INDEX, BackendKind.CPU),
+                ),
+                h.runner.calls,
+            )
+            assertTrue(h.coordinator.state.value.usingCpuFallback)
+            assertEquals(
+                IndexPhase.DONE,
+                h.coordinator.progress.value
+                    ?.phase,
+            )
+        }
+
+    @Test
+    fun aGpuRunSwitchesToCpuWhenTheUiUsesTheEngine() =
+        runBlocking {
+            val h = harness()
+            h.engine.setUiUser()
+            h.runner.runFactory = { call -> flowOf(done(call.backend)) }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertEquals(
+                IndexPhase.DONE,
+                h.coordinator.progress.value
+                    ?.phase,
+            )
+            assertEquals(listOf(BackendKind.CPU), h.engine.switched)
+            assertTrue(Engine.INDEXER !in h.engine.released)
+        }
+
+    private class Harness(
+        val runner: FakeIndexingRunner = FakeIndexingRunner(),
+        val runStore: FakeIndexRunStore = FakeIndexRunStore(),
+        val settings: FakeCoordinatorSettings = FakeCoordinatorSettings(),
+        val engine: FakeCoordinatorEngine = FakeCoordinatorEngine(),
+        val pauses: FakeCoordinatorPauses = FakeCoordinatorPauses(),
+        val serviceStarter: FakeServiceStarter = FakeServiceStarter(),
+        val diagnostics: FakeIndexDiagnostics = FakeIndexDiagnostics(),
+        val clock: FakeCoordinatorClock = FakeCoordinatorClock(),
+    ) {
+        val coordinator: IndexingCoordinator =
+            IndexingCoordinator(
+                runner = runner,
+                runStore = runStore,
+                settings = settings,
+                engine = engine,
+                pauses = pauses,
+                serviceStarter = serviceStarter,
+                diagnostics = diagnostics,
+                clock = clock,
+            )
+    }
+
+    private fun harness(): Harness = Harness()
+
+    private fun harness(runStore: FakeIndexRunStore): Harness = Harness(runStore = runStore)
+
+    private fun suspended(backend: BackendKind) =
+        flow {
+            emit(indexingProgress(backend))
+            awaitCancellation()
+        }
+
+    private suspend fun kotlinx.coroutines.flow.StateFlow<IndexingCoordinatorState>.firstActive() {
+        withTimeout(5_000) { first { it.active } }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.StateFlow<IndexingCoordinatorState>.firstIdle() {
+        withTimeout(5_000) { first { !it.active } }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.Flow<Boolean>.firstTrue(): Boolean = first { it }
+}

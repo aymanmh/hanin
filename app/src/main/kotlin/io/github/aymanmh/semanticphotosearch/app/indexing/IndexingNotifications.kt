@@ -1,0 +1,178 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.indexing
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.MainActivity
+import io.github.aymanmh.semanticphotosearch.domain.Eta
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
+
+/** Channels and notification builders shared by `IndexingService` and `UpdateWorker`. */
+object IndexingNotifications {
+    const val CHANNEL_INDEXING = "indexing"
+    const val CHANNEL_DONE = "indexing_done"
+    const val PROGRESS_NOTIFICATION_ID = 1
+    const val DONE_NOTIFICATION_ID = 2
+    const val WORKER_NOTIFICATION_ID = 3
+
+    fun ensureChannels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_INDEXING,
+                context.getString(R.string.indexing_channel_progress),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = context.getString(R.string.indexing_channel_progress_description)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_DONE,
+                context.getString(R.string.indexing_channel_done),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = context.getString(R.string.indexing_channel_done_description)
+            },
+        )
+    }
+
+    fun progress(
+        context: Context,
+        progress: IndexProgress?,
+        pauseReasons: Set<PauseReason>,
+        userPaused: Boolean,
+    ): Notification {
+        val reason = mostImportantPause(pauseReasons)
+        val text =
+            when {
+                reason != null -> context.getString(R.string.indexing_notification_paused, pauseLabel(context, reason))
+                progress == null -> context.getString(R.string.indexing_notification_preparing)
+                progress.phase == IndexPhase.DIFFING -> context.getString(R.string.indexing_notification_diffing)
+                progress.phase == IndexPhase.SWITCHING_BACKEND -> context.getString(R.string.indexing_notification_switching)
+                progress.phase == IndexPhase.DONE -> context.getString(R.string.indexing_notification_done)
+                progress.phase == IndexPhase.ABORTED -> context.getString(R.string.indexing_notification_aborted)
+                else -> context.getString(R.string.indexing_notification_progress, progress.done, progress.total)
+            }
+        val subText =
+            buildList {
+                progress?.backend?.let { add(context.getString(R.string.indexing_notification_backend, it.name)) }
+                if (reason == null && progress != null) {
+                    etaText(context, progress.eta)?.let { add(it) }
+                }
+            }.joinToString(" · ").takeIf { it.isNotEmpty() }
+
+        val builder =
+            NotificationCompat
+                .Builder(context, CHANNEL_INDEXING)
+                .setSmallIcon(R.drawable.ic_indexing)
+                .setContentTitle(context.getString(R.string.indexing_notification_title))
+                .setContentText(text)
+                .setSubText(subText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(contentIntent(context))
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .addAction(
+                    0,
+                    context.getString(
+                        if (userPaused) {
+                            R.string.indexing_notification_resume_action
+                        } else {
+                            R.string.indexing_notification_pause_action
+                        },
+                    ),
+                    IndexingService.commandIntent(context, resume = userPaused),
+                )
+
+        if (progress != null && progress.phase == IndexPhase.INDEXING && progress.total > 0) {
+            builder.setProgress(progress.total, progress.done, false)
+        }
+        return builder.build()
+    }
+
+    fun worker(context: Context): Notification =
+        NotificationCompat
+            .Builder(context, CHANNEL_INDEXING)
+            .setSmallIcon(R.drawable.ic_indexing)
+            .setContentTitle(context.getString(R.string.indexing_worker_title))
+            .setContentText(context.getString(R.string.indexing_worker_text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentIntent(context))
+            .build()
+
+    fun completion(
+        context: Context,
+        indexed: Int,
+    ): Notification =
+        NotificationCompat
+            .Builder(context, CHANNEL_DONE)
+            .setSmallIcon(R.drawable.ic_indexing)
+            .setContentTitle(context.getString(R.string.indexing_done_title))
+            .setContentText(context.getString(R.string.indexing_done_text, indexed))
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent(context))
+            .build()
+
+    private fun contentIntent(context: Context): PendingIntent {
+        val intent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        return PendingIntent.getActivity(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun etaText(
+        context: Context,
+        eta: Eta,
+    ): String? =
+        when (eta) {
+            Eta.Unknown -> {
+                null
+            }
+
+            is Eta.Range -> {
+                context.getString(
+                    R.string.indexing_notification_eta_range,
+                    eta.minMs / 1_000L,
+                    eta.maxMs / 1_000L,
+                )
+            }
+
+            is Eta.Single -> {
+                context.getString(R.string.indexing_notification_eta_single, eta.ms / 1_000L)
+            }
+        }
+
+    private fun pauseLabel(
+        context: Context,
+        reason: PauseReason,
+    ): String =
+        context.getString(
+            when (reason) {
+                PauseReason.THERMAL -> R.string.devtools_index_pause_thermal
+                PauseReason.LOW_BATTERY -> R.string.devtools_index_pause_low_battery
+                PauseReason.BATTERY_SAVER -> R.string.devtools_index_pause_battery_saver
+                PauseReason.USER -> R.string.devtools_index_pause_user
+            },
+        )
+}

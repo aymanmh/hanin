@@ -5,6 +5,8 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.devtools
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,11 +30,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.EntryProviderScope
@@ -42,6 +48,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.data.model.ModelInstallResult
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
@@ -50,6 +57,7 @@ import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
@@ -95,6 +103,39 @@ fun DevToolsScreen(onBack: () -> Unit) {
     val indexViewModel: IndexViewModel = hiltViewModel()
     val indexState by indexViewModel.state.collectAsState()
     val requestPhotoAccess = rememberPhotoPermissionLauncher { indexViewModel.refresh() }
+    val requestBatteryExemption = rememberBatteryExemptionRequester { indexViewModel.refresh() }
+    val context = LocalContext.current
+    val shareDiagnosticsTitle = stringResource(R.string.devtools_index_share_diagnostics)
+
+    LaunchedEffect(Unit) {
+        indexViewModel.effects.collect { effect ->
+            when (effect) {
+                is IndexEffect.ShareDiagnostics -> {
+                    val send =
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_STREAM, effect.uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    context.startActivity(
+                        Intent.createChooser(
+                            send,
+                            shareDiagnosticsTitle,
+                        ),
+                    )
+                }
+
+                IndexEffect.NoDiagnostics -> {
+                    Toast
+                        .makeText(
+                            context,
+                            R.string.devtools_index_export_failed,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -131,7 +172,12 @@ fun DevToolsScreen(onBack: () -> Unit) {
             IndexPanel(
                 state = indexState,
                 onRequestPermissions = requestPhotoAccess,
-                onRun = indexViewModel::run,
+                onSetTrigger = indexViewModel::setTrigger,
+                onStartService = indexViewModel::startService,
+                onPause = indexViewModel::pause,
+                onResume = indexViewModel::resume,
+                onRequestBatteryExemption = requestBatteryExemption,
+                onExportDiagnostics = indexViewModel::exportDiagnostics,
             )
             state.error?.let { ErrorLine(it) }
         }
@@ -346,7 +392,12 @@ private fun StoragePanel(
 private fun IndexPanel(
     state: IndexUiState,
     onRequestPermissions: () -> Unit,
-    onRun: (BackendKind) -> Unit,
+    onSetTrigger: (IndexTrigger) -> Unit,
+    onStartService: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    onExportDiagnostics: () -> Unit,
 ) {
     Text(stringResource(R.string.devtools_index_title), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.devtools_index_access, accessLabel(state.access)))
@@ -357,18 +408,66 @@ private fun IndexPanel(
         Text(stringResource(R.string.devtools_index_catalog_unavailable))
     }
 
-    Button(onClick = onRequestPermissions) {
-        Text(stringResource(R.string.devtools_index_request_permission))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onRequestPermissions) {
+            Text(stringResource(R.string.devtools_index_request_permission))
+        }
+        OutlinedButton(onClick = onRequestBatteryExemption) {
+            Text(stringResource(R.string.devtools_index_request_battery))
+        }
+    }
+    Text(
+        stringResource(
+            R.string.devtools_index_battery_exempt,
+            stringResource(
+                if (state.batteryExempt) {
+                    R.string.devtools_index_battery_yes
+                } else {
+                    R.string.devtools_index_battery_no
+                },
+            ),
+        ),
+    )
+
+    Text(stringResource(R.string.devtools_index_trigger), style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = state.trigger == IndexTrigger.FIRST_INDEX,
+            onClick = { onSetTrigger(IndexTrigger.FIRST_INDEX) },
+            label = { Text(stringResource(R.string.devtools_index_trigger_first)) },
+        )
+        FilterChip(
+            selected = state.trigger == IndexTrigger.APP_OPEN,
+            onClick = { onSetTrigger(IndexTrigger.APP_OPEN) },
+            label = { Text(stringResource(R.string.devtools_index_trigger_app_open)) },
+        )
     }
 
-    val runningPhase = state.progress?.phase
-    val running = runningPhase != null && runningPhase in RUNNING_PHASES
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { onRun(BackendKind.GPU) }, enabled = !running) {
-            Text(stringResource(R.string.devtools_index_run_gpu))
+        Button(onClick = onStartService, enabled = !state.active) {
+            Text(
+                stringResource(
+                    if (state.trigger == IndexTrigger.FIRST_INDEX) {
+                        R.string.devtools_index_start_first_service
+                    } else {
+                        R.string.devtools_index_start_update_service
+                    },
+                ),
+            )
         }
-        Button(onClick = { onRun(BackendKind.CPU) }, enabled = !running) {
-            Text(stringResource(R.string.devtools_index_run_cpu))
+        Button(
+            onClick = if (state.userPaused) onResume else onPause,
+            enabled = state.active,
+        ) {
+            Text(
+                stringResource(
+                    if (state.userPaused) {
+                        R.string.devtools_index_resume_action
+                    } else {
+                        R.string.devtools_index_pause_action
+                    },
+                ),
+            )
         }
     }
 
@@ -385,7 +484,80 @@ private fun IndexPanel(
         )
     }
 
+    Text(
+        stringResource(
+            R.string.devtools_index_coordinator,
+            stringResource(
+                if (state.active) {
+                    R.string.devtools_index_coordinator_active
+                } else {
+                    R.string.devtools_index_coordinator_idle
+                },
+            ),
+        ),
+    )
+    state.backend?.let {
+        Text(stringResource(R.string.devtools_index_coordinator_backend, backendLabel(it)))
+    }
+    state.activeTrigger?.let {
+        Text(stringResource(R.string.devtools_index_coordinator_trigger, it.name))
+    }
+    Text(
+        stringResource(
+            R.string.devtools_index_coordinator_pauses,
+            pauseReasonsLabel(state.pauseReasons),
+        ),
+    )
+    if (state.usingCpuFallback) {
+        Text(stringResource(R.string.devtools_index_using_cpu))
+    }
+    if (state.escalationPostponed) {
+        Text(stringResource(R.string.devtools_index_escalation_postponed))
+    }
+    if (state.samsungDelayHint) {
+        Text(stringResource(R.string.devtools_index_samsung_hint))
+    }
+
     state.progress?.let { IndexProgressDetails(it) }
+
+    Text(
+        stringResource(R.string.devtools_index_diagnostics),
+        style = MaterialTheme.typography.titleSmall,
+    )
+    if (state.diagnosticsLines.isEmpty()) {
+        Text(stringResource(R.string.devtools_index_diagnostics_empty))
+    } else {
+        for (line in state.diagnosticsLines) {
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+    OutlinedButton(onClick = onExportDiagnostics) {
+        Text(stringResource(R.string.devtools_index_export_diagnostics))
+    }
+}
+
+@Composable
+private fun pauseReasonsLabel(reasons: Set<PauseReason>): String {
+    if (reasons.isEmpty()) return stringResource(R.string.devtools_index_coordinator_no_pauses)
+    val order =
+        listOf(
+            PauseReason.USER,
+            PauseReason.LOW_BATTERY,
+            PauseReason.BATTERY_SAVER,
+            PauseReason.THERMAL,
+        )
+    var text = ""
+    for (reason in order) {
+        if (reason in reasons) {
+            if (text.isNotEmpty()) text += ", "
+            text += pauseLabel(reason)
+        }
+    }
+    return text
 }
 
 @Composable
@@ -469,14 +641,6 @@ private fun etaLabel(eta: Eta): String =
             stringResource(R.string.devtools_index_eta_single, eta.ms / 1_000L)
         }
     }
-
-private val RUNNING_PHASES =
-    setOf(
-        IndexPhase.DIFFING,
-        IndexPhase.INDEXING,
-        IndexPhase.PAUSED,
-        IndexPhase.SWITCHING_BACKEND,
-    )
 
 @Composable
 private fun ErrorLine(error: DevToolsError) {

@@ -425,7 +425,7 @@ class RunIndexing
             return median.toFloat()
         }
 
-        private fun mostImportant(reasons: Set<PauseReason>): PauseReason = PAUSE_PRIORITY.first { it in reasons }
+        private fun mostImportant(reasons: Set<PauseReason>): PauseReason = mostImportantPause(reasons) ?: PauseReason.THERMAL
 
         private fun progress(
             phase: IndexPhase,
@@ -472,13 +472,6 @@ class RunIndexing
             const val MASS_REMOVAL_MIN_COUNT = 500
             const val MASS_REMOVAL_CONFIRM_MS = 10 * 60 * 1000L
             const val ROLLING_MEDIAN_SAMPLES = 20
-            val PAUSE_PRIORITY =
-                listOf(
-                    PauseReason.USER,
-                    PauseReason.LOW_BATTERY,
-                    PauseReason.BATTERY_SAVER,
-                    PauseReason.THERMAL,
-                )
         }
     }
 

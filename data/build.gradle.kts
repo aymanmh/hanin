@@ -52,6 +52,7 @@ dependencies {
     implementation(project(":embedding-litert"))
 
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.timber)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 

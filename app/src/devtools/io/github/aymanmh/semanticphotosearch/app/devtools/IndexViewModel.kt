@@ -5,23 +5,33 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.devtools
 
+import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.app.permissions.isBatteryOptimizationExempt
+import io.github.aymanmh.semanticphotosearch.data.index.IndexDiagnostics
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
+import io.github.aymanmh.semanticphotosearch.data.index.ServiceStarter
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
-import io.github.aymanmh.semanticphotosearch.domain.RunIndexing
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -33,28 +43,80 @@ data class IndexUiState(
     val skippedCount: Int = 0,
     val pendingCount: Int? = null,
     val progress: IndexProgress? = null,
+    val active: Boolean = false,
+    val phase: IndexPhase? = null,
+    val backend: BackendKind? = null,
+    val activeTrigger: IndexTrigger? = null,
+    val trigger: IndexTrigger = IndexTrigger.FIRST_INDEX,
+    val pauseReasons: Set<PauseReason> = emptySet(),
+    val userPaused: Boolean = false,
+    val usingCpuFallback: Boolean = false,
+    val escalationPostponed: Boolean = false,
+    val samsungDelayHint: Boolean = false,
+    val diagnosticsLines: List<String> = emptyList(),
+    val batteryExempt: Boolean = false,
 )
+
+sealed interface IndexEffect {
+    data class ShareDiagnostics(
+        val uri: Uri,
+    ) : IndexEffect
+
+    data object NoDiagnostics : IndexEffect
+}
 
 @HiltViewModel
 class IndexViewModel
     @Inject
     constructor(
+        @ApplicationContext private val context: Context,
         private val catalog: PhotoCatalog,
         private val coordinator: IndexingCoordinator,
         private val vectorIndex: VectorIndex,
         private val failureLog: FailureLog,
-        private val runIndexing: RunIndexing,
+        private val runner: IndexingRunner,
+        private val serviceStarter: ServiceStarter,
+        private val diagnostics: IndexDiagnostics,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(IndexUiState())
         val state: StateFlow<IndexUiState> = mutableState.asStateFlow()
+
+        private val mutableEffects = Channel<IndexEffect>(Channel.BUFFERED)
+        val effects = mutableEffects.receiveAsFlow()
 
         init {
             viewModelScope.launch {
                 coordinator.progress.collect { progress ->
                     mutableState.update { it.copy(progress = progress) }
+                    refreshDiagnostics()
                     if (progress?.phase == IndexPhase.DONE || progress?.phase == IndexPhase.ABORTED) {
                         refresh()
                     }
+                }
+            }
+            viewModelScope.launch {
+                coordinator.state.collect { coordinatorState ->
+                    mutableState.update {
+                        it.copy(
+                            active = coordinatorState.active,
+                            phase = coordinatorState.phase,
+                            backend = coordinatorState.backend,
+                            activeTrigger = coordinatorState.trigger,
+                            usingCpuFallback = coordinatorState.usingCpuFallback,
+                            escalationPostponed = coordinatorState.escalationPostponed,
+                            samsungDelayHint = coordinatorState.samsungDelayHint,
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                coordinator.pauseReasons.collect { reasons ->
+                    mutableState.update { it.copy(pauseReasons = reasons) }
+                }
+            }
+            viewModelScope.launch {
+                coordinator.userPaused.collect { paused ->
+                    mutableState.update { it.copy(userPaused = paused) }
                 }
             }
             refresh()
@@ -66,7 +128,9 @@ class IndexViewModel
                 val catalogCount = if (access == PhotoAccess.NONE) null else quietly { catalog.allPhotos().size }
                 val indexed = quietly { vectorIndex.count() } ?: 0
                 val skipped = quietly { failureLog.skipped().size } ?: 0
-                val pending = quietly { runIndexing.pendingCount() }
+                val pending = quietly { runner.pendingCount() }
+                val diagnosticsLines = quietly { diagnostics.recentLines(DIAGNOSTICS_LINES) }.orEmpty()
+                val batteryExempt = quietly { isBatteryOptimizationExempt(context) } ?: false
                 mutableState.update {
                     it.copy(
                         access = access,
@@ -74,13 +138,39 @@ class IndexViewModel
                         indexedCount = indexed,
                         skippedCount = skipped,
                         pendingCount = pending,
+                        diagnosticsLines = diagnosticsLines,
+                        batteryExempt = batteryExempt,
                     )
                 }
             }
         }
 
-        fun run(backend: BackendKind) {
-            coordinator.start(IndexTrigger.FIRST_INDEX, backend)
+        fun setTrigger(trigger: IndexTrigger) {
+            mutableState.update { it.copy(trigger = trigger) }
+        }
+
+        fun startService() {
+            serviceStarter.start(mutableState.value.trigger)
+        }
+
+        fun pause() {
+            coordinator.pause()
+        }
+
+        fun resume() {
+            coordinator.resume()
+        }
+
+        fun exportDiagnostics() {
+            viewModelScope.launch {
+                val file = quietly { diagnostics.exportFile() }
+                if (file == null) {
+                    mutableEffects.send(IndexEffect.NoDiagnostics)
+                    return@launch
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                mutableEffects.send(IndexEffect.ShareDiagnostics(uri))
+            }
         }
 
         private suspend fun <T> quietly(block: suspend () -> T): T? =
@@ -91,4 +181,13 @@ class IndexViewModel
             } catch (_: Throwable) {
                 null
             }
+
+        private suspend fun refreshDiagnostics() {
+            val lines = quietly { diagnostics.recentLines(DIAGNOSTICS_LINES) } ?: return
+            mutableState.update { it.copy(diagnosticsLines = lines) }
+        }
+
+        private companion object {
+            const val DIAGNOSTICS_LINES = 20
+        }
     }

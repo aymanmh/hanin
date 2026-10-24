@@ -1,0 +1,247 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.indexing
+
+import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import dagger.hilt.android.AndroidEntryPoint
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.data.index.PauseConditionsImpl
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import javax.inject.Inject
+
+/**
+ * Foreground service that keeps a bulk index alive with the screen off. It does not own the run:
+ * `IndexingCoordinator` does, so an app-open trigger, the worker and the service share one lock.
+ */
+@AndroidEntryPoint
+class IndexingService : Service() {
+    @Inject
+    lateinit var coordinator: IndexingCoordinator
+
+    @Inject
+    lateinit var pauses: PauseConditionsImpl
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var runJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        IndexingNotifications.ensureChannels(this)
+        val powerManager = getSystemService(PowerManager::class.java)
+        wakeLock =
+            powerManager
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:indexing")
+                ?.apply { setReferenceCounted(false) }
+    }
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        when (intent?.action) {
+            ACTION_PAUSE -> {
+                scope.launch {
+                    coordinator.setUserPaused(true)
+                    updateNotification()
+                }
+                return START_STICKY
+            }
+
+            ACTION_RESUME -> {
+                scope.launch {
+                    coordinator.setUserPaused(false)
+                    updateNotification()
+                }
+                return START_STICKY
+            }
+        }
+
+        startInForeground()
+        pauses.start()
+        acquireWakeLock()
+
+        if (runJob?.isActive != true) {
+            val trigger = intent.trigger()
+            runJob = scope.launch { runUntilFinished(trigger) }
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        coordinator.cancelActive()
+        scope.cancel()
+        pauses.stop()
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    private suspend fun runUntilFinished(trigger: IndexTrigger) {
+        if (!coordinator.startServiceRun(trigger)) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
+        val progressJob =
+            scope.launch {
+                coordinator.progress.collect {
+                    updateNotification()
+                }
+            }
+        val pauseJob =
+            scope.launch {
+                coordinator.pauseReasons.collect { reasons ->
+                    updateWakeLock(reasons)
+                    updateNotification()
+                }
+            }
+        val userPauseJob =
+            scope.launch {
+                coordinator.userPaused.collect { updateNotification() }
+            }
+
+        coordinator.state.first { !it.active }
+
+        progressJob.cancel()
+        pauseJob.cancel()
+        userPauseJob.cancel()
+
+        val final = coordinator.progress.value
+        if (trigger == IndexTrigger.FIRST_INDEX && final?.phase == IndexPhase.DONE) {
+            notifyCompletion(final)
+        }
+        Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        pauses.stop()
+        releaseWakeLock()
+        stopSelf()
+    }
+
+    private fun startInForeground() {
+        val notification =
+            IndexingNotifications.progress(
+                context = this,
+                progress = coordinator.progress.value,
+                pauseReasons = coordinator.pauseReasons.value,
+                userPaused = coordinator.userPaused.value,
+            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                IndexingNotifications.PROGRESS_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(IndexingNotifications.PROGRESS_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateNotification() {
+        val notification =
+            IndexingNotifications.progress(
+                context = this,
+                progress = coordinator.progress.value,
+                pauseReasons = coordinator.pauseReasons.value,
+                userPaused = coordinator.userPaused.value,
+            )
+        getSystemService(NotificationManager::class.java)
+            ?.notify(IndexingNotifications.PROGRESS_NOTIFICATION_ID, notification)
+    }
+
+    private fun notifyCompletion(progress: IndexProgress) {
+        getSystemService(NotificationManager::class.java)
+            ?.notify(
+                IndexingNotifications.DONE_NOTIFICATION_ID,
+                IndexingNotifications.completion(this, progress.total),
+            )
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireWakeLock() {
+        val lock = wakeLock ?: return
+        if (!lock.isHeld) {
+            lock.acquire()
+            Timber.i("Indexing wake lock acquired")
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        if (lock.isHeld) {
+            lock.release()
+            Timber.i("Indexing wake lock released")
+        }
+    }
+
+    private fun updateWakeLock(reasons: Set<PauseReason>) {
+        val batterySensitive =
+            reasons.any {
+                it == PauseReason.USER ||
+                    it == PauseReason.LOW_BATTERY ||
+                    it == PauseReason.BATTERY_SAVER
+            }
+        if (batterySensitive) {
+            releaseWakeLock()
+        } else if (coordinator.state.value.active) {
+            acquireWakeLock()
+        }
+    }
+
+    private fun Intent?.trigger(): IndexTrigger {
+        val name = this?.getStringExtra(EXTRA_TRIGGER)
+        return name?.let { runCatching { IndexTrigger.valueOf(it) }.getOrNull() } ?: IndexTrigger.APP_OPEN
+    }
+
+    companion object {
+        private const val ACTION_PAUSE = "io.github.aymanmh.semanticphotosearch.action.PAUSE_INDEXING"
+        private const val ACTION_RESUME = "io.github.aymanmh.semanticphotosearch.action.RESUME_INDEXING"
+        private const val EXTRA_TRIGGER = "trigger"
+
+        fun startIntent(
+            context: Context,
+            trigger: IndexTrigger,
+        ): Intent = Intent(context, IndexingService::class.java).putExtra(EXTRA_TRIGGER, trigger.name)
+
+        fun commandIntent(
+            context: Context,
+            resume: Boolean,
+        ): PendingIntent {
+            val action = if (resume) ACTION_RESUME else ACTION_PAUSE
+            val intent = Intent(context, IndexingService::class.java).setAction(action)
+            return PendingIntent.getService(
+                context,
+                if (resume) 2 else 1,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    }
+}

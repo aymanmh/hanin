@@ -5,57 +5,379 @@
  */
 package io.github.aymanmh.semanticphotosearch.data.index
 
+import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.Clock
+import io.github.aymanmh.semanticphotosearch.domain.Engine
+import io.github.aymanmh.semanticphotosearch.domain.EngineState
+import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
-import io.github.aymanmh.semanticphotosearch.domain.RunIndexing
+import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
+import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
+import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Everything the dev tools (and, from slice 6, the banner) need to show about indexing. */
+data class IndexingCoordinatorState(
+    val active: Boolean = false,
+    val trigger: IndexTrigger? = null,
+    val backend: BackendKind? = null,
+    val phase: IndexPhase? = null,
+    val usingCpuFallback: Boolean = false,
+    val escalationPostponed: Boolean = false,
+    val samsungDelayHint: Boolean = false,
+)
+
 /**
- * Slice-4 coordinator: one run at a time in an app-wide scope.
+ * The single owner of indexing runs (`runtime-behaviour.md` §1).
  *
- * It does not implement [io.github.aymanmh.semanticphotosearch.domain.IndexingControl] yet; slice 5
- * adds the trigger rules, the service and the workers.
+ * [request] implements the drop/start rules for app-open, periodic and retry triggers.
+ * [startServiceRun] is the service's entry point once Android has promoted the process.
+ * `RunIndexing` ends at DONE; this class appends SWITCHING_BACKEND for GPU runs and performs
+ * the switch (or release) because only it knows whether the UI still uses the engine.
  */
 @Singleton
 class IndexingCoordinator
     @Inject
     constructor(
-        private val runIndexing: RunIndexing,
-    ) {
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        private val mutex = Mutex()
+        private val runner: IndexingRunner,
+        private val runStore: IndexRunStore,
+        private val settings: SettingsRepository,
+        private val engine: ModelEngine,
+        pauses: PauseConditions,
+        private val serviceStarter: ServiceStarter,
+        private val diagnostics: IndexDiagnostics,
+        private val clock: Clock,
+    ) : IndexingControl {
+        internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val controlMutex = Mutex()
+        private val activeLock = Any()
+
+        private var activeRun: ActiveRun? = null
+
+        @Volatile
+        private var stopped = false
+
         private val mutableProgress = MutableStateFlow<IndexProgress?>(null)
         val progress: StateFlow<IndexProgress?> = mutableProgress.asStateFlow()
 
-        /** Starts a run unless one is already active. Never tied to a ViewModel or screen. */
-        fun start(
-            trigger: IndexTrigger,
-            backend: BackendKind,
-        ) {
+        private val mutableState = MutableStateFlow(IndexingCoordinatorState())
+        val state: StateFlow<IndexingCoordinatorState> = mutableState.asStateFlow()
+
+        val pauseReasons: StateFlow<Set<PauseReason>> =
+            pauses.active.stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+        val userPaused: StateFlow<Boolean> =
+            runStore.userPaused.stateIn(scope, SharingStarted.Eagerly, false)
+
+        private var lastDiagnosticsAtMs: Long? = null
+
+        override fun request(trigger: IndexTrigger) {
+            if (stopped) return
+            scope.launch { dispatch(trigger, fromService = false) }
+        }
+
+        /**
+         * Runs a trigger in the caller's coroutine and waits for it. The periodic worker uses this
+         * so WorkManager cancellation stops the run; a service escalation still returns without a
+         * local run.
+         */
+        suspend fun requestAndAwait(trigger: IndexTrigger): Boolean {
+            val job = dispatch(trigger, fromService = false) ?: return false
+            try {
+                job.join()
+            } finally {
+                if (!job.isCompleted) job.cancel()
+            }
+            return true
+        }
+
+        /**
+         * Entry point for [IndexingService]. Service runs always use the GPU in AUTO mode, because
+         * the service exists for bulk work (first index, reindex, or an escalated update).
+         * Returns false when another run is active or indexing is stopped.
+         */
+        suspend fun startServiceRun(trigger: IndexTrigger): Boolean = dispatch(trigger, fromService = true) != null
+
+        /** User pause from the notification, banner or dev tools. Survives process death. */
+        suspend fun setUserPaused(value: Boolean) {
+            runStore.setUserPaused(value)
+        }
+
+        fun pause() {
+            scope.launch { runStore.setUserPaused(true) }
+        }
+
+        fun resume() {
+            scope.launch { runStore.setUserPaused(false) }
+        }
+
+        /** Stops the active run at its next checkpoint. Used when the service is destroyed. */
+        fun cancelActive() {
             scope.launch {
-                if (!mutex.tryLock()) return@launch
+                synchronized(activeLock) { activeRun }?.job?.cancelAndJoin()
+            }
+        }
+
+        override suspend fun <T> withIndexingStopped(block: suspend () -> T): T =
+            controlMutex.withLock {
+                stopped = true
+                synchronized(activeLock) { activeRun }?.job?.cancelAndJoin()
+                synchronized(activeLock) { activeRun = null }
                 try {
-                    runIndexing.run(trigger, backend).collect { progress ->
-                        mutableProgress.value = progress
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    mutableProgress.value = null
+                    block()
                 } finally {
-                    mutex.unlock()
+                    stopped = false
                 }
             }
+
+        private suspend fun dispatch(
+            trigger: IndexTrigger,
+            fromService: Boolean,
+        ): Job? =
+            controlMutex.withLock {
+                if (stopped) return@withLock null
+
+                val current = synchronized(activeLock) { activeRun }
+                if (current != null) {
+                    if (!preempts(trigger, current)) return@withLock null
+                    current.job.cancelAndJoin()
+                    synchronized(activeLock) { activeRun = null }
+                }
+
+                if (fromService) {
+                    runStore.setBulkIndexInProgress(true)
+                } else {
+                    if (trigger == IndexTrigger.APP_OPEN && runStore.bulkIndexInProgress.first()) {
+                        mutableState.update { it.copy(escalationPostponed = false) }
+                        startService(trigger)
+                        return@withLock null
+                    }
+
+                    if (trigger in SERVICE_TRIGGERS) {
+                        startService(trigger)
+                        return@withLock null
+                    }
+
+                    if (trigger in UPDATE_TRIGGERS) {
+                        val pending = pendingCount()
+                        if (pending > ESCALATION_THRESHOLD) {
+                            if (trigger == IndexTrigger.PERIODIC && !serviceStarter.canStartFromBackground()) {
+                                mutableState.update { it.copy(escalationPostponed = true) }
+                            } else {
+                                mutableState.update { it.copy(escalationPostponed = false) }
+                                startService(trigger)
+                            }
+                            return@withLock null
+                        }
+                        updateSamsungHint(pending)
+                    }
+                }
+
+                mutableState.update { it.copy(escalationPostponed = false, usingCpuFallback = false) }
+                startRun(trigger, backendFor(trigger, fromService), fromService)
+            }
+
+        private fun startService(trigger: IndexTrigger) {
+            try {
+                serviceStarter.start(trigger)
+            } catch (_: Exception) {
+                mutableState.update { it.copy(escalationPostponed = true) }
+            }
+        }
+
+        private suspend fun pendingCount(): Int =
+            try {
+                runner.pendingCount()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed catalog read is reported by RunIndexing itself. Here the run is allowed
+                // to start so it can emit the proper ABORTED(CATALOG_FAILED).
+                0
+            }
+
+        private suspend fun updateSamsungHint(pending: Int) {
+            val last = runStore.lastUpdateCompletedMs()
+            val stale = last > 0 && clock.nowMs() - last > SAMSUNG_HINT_MS
+            mutableState.update { it.copy(samsungDelayHint = pending > 0 && stale) }
+        }
+
+        private fun preempts(
+            trigger: IndexTrigger,
+            current: ActiveRun,
+        ): Boolean =
+            trigger in SERVICE_TRIGGERS &&
+                current.backend == BackendKind.CPU &&
+                current.trigger in UPDATE_TRIGGERS
+
+        private suspend fun backendFor(
+            trigger: IndexTrigger,
+            fromService: Boolean,
+        ): BackendKind =
+            when (settings.settings.first().backendMode) {
+                BackendMode.GPU -> {
+                    BackendKind.GPU
+                }
+
+                BackendMode.CPU -> {
+                    BackendKind.CPU
+                }
+
+                BackendMode.AUTO -> {
+                    if (fromService || trigger in SERVICE_TRIGGERS) BackendKind.GPU else BackendKind.CPU
+                }
+            }
+
+        private fun startRun(
+            trigger: IndexTrigger,
+            backend: BackendKind,
+            fromService: Boolean,
+        ): Job {
+            val job =
+                scope.launch(start = CoroutineStart.LAZY) {
+                    execute(trigger, backend, fromService)
+                }
+            synchronized(activeLock) {
+                activeRun = ActiveRun(job = job, trigger = trigger, backend = backend)
+            }
+            lastDiagnosticsAtMs = null
+            mutableState.update {
+                it.copy(
+                    active = true,
+                    trigger = trigger,
+                    backend = backend,
+                    phase = IndexPhase.DIFFING,
+                )
+            }
+            job.start()
+            return job
+        }
+
+        private suspend fun execute(
+            trigger: IndexTrigger,
+            backend: BackendKind,
+            fromService: Boolean,
+        ) {
+            try {
+                var currentBackend = backend
+                while (true) {
+                    var done: IndexProgress? = null
+                    runner
+                        .run(trigger, currentBackend)
+                        .collect { progress ->
+                            mutableState.update { it.copy(phase = progress.phase, backend = currentBackend) }
+                            if (progress.phase == IndexPhase.DONE || progress.phase == IndexPhase.ABORTED) {
+                                done = progress
+                            } else {
+                                mutableProgress.value = progress
+                                recordDiagnostics(progress)
+                            }
+                        }
+
+                    val finished = done ?: break
+                    if (finished.phase == IndexPhase.ABORTED) {
+                        mutableProgress.value = finished
+                        if (finished.abort == AbortReason.ENGINE_FAILED &&
+                            currentBackend == BackendKind.GPU &&
+                            isAutoMode()
+                        ) {
+                            currentBackend = BackendKind.CPU
+                            mutableState.update { it.copy(usingCpuFallback = true) }
+                            continue
+                        }
+                        if (fromService) runStore.setBulkIndexInProgress(false)
+                        mutableState.update { it.copy(phase = finished.phase) }
+                        break
+                    }
+
+                    if (currentBackend == BackendKind.GPU) {
+                        mutableState.update { it.copy(phase = IndexPhase.SWITCHING_BACKEND) }
+                        mutableProgress.value = finished.copy(phase = IndexPhase.SWITCHING_BACKEND)
+                        switchBackend()
+                    }
+                    if (fromService) runStore.setBulkIndexInProgress(false)
+                    mutableProgress.value = finished
+                    mutableState.update { it.copy(phase = finished.phase) }
+                    break
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } finally {
+                synchronized(activeLock) { activeRun = null }
+                mutableState.update { it.copy(active = false) }
+            }
+        }
+
+        private suspend fun isAutoMode(): Boolean = settings.settings.first().backendMode == BackendMode.AUTO
+
+        private suspend fun switchBackend() {
+            val uiUsesEngine = (engine.state.value as? EngineState.Ready)?.users?.contains(Engine.UI) == true
+            try {
+                if (uiUsesEngine) {
+                    engine.switchTo(BackendKind.CPU)
+                } else {
+                    engine.release(Engine.INDEXER)
+                }
+            } catch (_: Exception) {
+                // Switching is best effort: the index run itself is already complete.
+            }
+        }
+
+        private suspend fun recordDiagnostics(progress: IndexProgress) {
+            if (progress.phase != IndexPhase.INDEXING && progress.phase != IndexPhase.PAUSED) return
+            val now = clock.nowMs()
+            val last = lastDiagnosticsAtMs
+            if (last != null && now - last < DIAGNOSTICS_INTERVAL_MS) return
+            lastDiagnosticsAtMs = now
+            try {
+                diagnostics.record(progress)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Diagnostics must never break an index run.
+            }
+        }
+
+        private data class ActiveRun(
+            val job: Job,
+            val trigger: IndexTrigger,
+            val backend: BackendKind,
+        )
+
+        private companion object {
+            const val ESCALATION_THRESHOLD = 500
+            const val DIAGNOSTICS_INTERVAL_MS = 60_000L
+            const val SAMSUNG_HINT_MS = 48 * 60 * 60 * 1000L
+            val SERVICE_TRIGGERS = setOf(IndexTrigger.FIRST_INDEX, IndexTrigger.REINDEX)
+            val UPDATE_TRIGGERS =
+                setOf(
+                    IndexTrigger.APP_OPEN,
+                    IndexTrigger.PERIODIC,
+                    IndexTrigger.RETRY_SKIPPED,
+                )
         }
     }

@@ -22,8 +22,13 @@ import io.github.aymanmh.semanticphotosearch.data.db.PhotoIndexDatabase
 import io.github.aymanmh.semanticphotosearch.data.db.PhotoVectorDao
 import io.github.aymanmh.semanticphotosearch.data.db.SearchHistoryDao
 import io.github.aymanmh.semanticphotosearch.data.engine.ModelEngineImpl
+import io.github.aymanmh.semanticphotosearch.data.index.AndroidIndexDiagnostics
 import io.github.aymanmh.semanticphotosearch.data.index.FailureLogImpl
-import io.github.aymanmh.semanticphotosearch.data.index.NoPauseConditions
+import io.github.aymanmh.semanticphotosearch.data.index.IndexDiagnostics
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
+import io.github.aymanmh.semanticphotosearch.data.index.PauseConditionsImpl
+import io.github.aymanmh.semanticphotosearch.data.index.RunIndexingRunner
 import io.github.aymanmh.semanticphotosearch.data.index.SearchHistoryImpl
 import io.github.aymanmh.semanticphotosearch.data.index.VectorIndexImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
@@ -36,6 +41,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
@@ -92,7 +98,19 @@ abstract class StorageModule {
 
     @Binds
     @Singleton
-    abstract fun bindPauseConditions(impl: NoPauseConditions): PauseConditions
+    abstract fun bindPauseConditions(impl: PauseConditionsImpl): PauseConditions
+
+    @Binds
+    @Singleton
+    abstract fun bindIndexingRunner(impl: RunIndexingRunner): IndexingRunner
+
+    @Binds
+    @Singleton
+    abstract fun bindIndexingControl(impl: IndexingCoordinator): IndexingControl
+
+    @Binds
+    @Singleton
+    abstract fun bindIndexDiagnostics(impl: AndroidIndexDiagnostics): IndexDiagnostics
 
     @Binds
     @Singleton
