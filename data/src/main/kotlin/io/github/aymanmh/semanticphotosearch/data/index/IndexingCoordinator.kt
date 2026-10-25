@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,6 +60,8 @@ data class IndexingCoordinatorState(
  *
  * [request] implements the drop/start rules for app-open, periodic and retry triggers.
  * [startServiceRun] is the service's entry point once Android has promoted the process.
+ * App-open runs pause in place; worker-path `PERIODIC`/`RETRY_SKIPPED` runs end at the first
+ * `PAUSED` emission and leave the checkpoint for the next trigger (D3).
  * `RunIndexing` ends at DONE; this class appends SWITCHING_BACKEND for GPU runs and performs
  * the switch (or release) because only it knows whether the UI still uses the engine.
  */
@@ -100,7 +103,11 @@ class IndexingCoordinator
         private var lastDiagnosticsAtMs: Long? = null
 
         override fun request(trigger: IndexTrigger) {
-            if (stopped) return
+            if (stopped) {
+                Timber.i("Indexing trigger: trigger=%s source=coordinator", trigger)
+                Timber.i("Indexing trigger dropped: trigger=%s reason=with_indexing_stopped", trigger)
+                return
+            }
             scope.launch { dispatch(trigger, fromService = false) }
         }
 
@@ -163,11 +170,27 @@ class IndexingCoordinator
             fromService: Boolean,
         ): Job? =
             controlMutex.withLock {
-                if (stopped) return@withLock null
+                Timber.i("Indexing trigger: trigger=%s source=%s", trigger, if (fromService) "service" else "coordinator")
+                if (stopped) {
+                    Timber.i("Indexing trigger dropped: trigger=%s reason=with_indexing_stopped", trigger)
+                    return@withLock null
+                }
 
                 val current = synchronized(activeLock) { activeRun }
                 if (current != null) {
-                    if (!preempts(trigger, current)) return@withLock null
+                    if (!preempts(trigger, current)) {
+                        Timber.i(
+                            "Indexing trigger dropped: trigger=%s reason=run_active active=%s",
+                            trigger,
+                            current.trigger,
+                        )
+                        return@withLock null
+                    }
+                    Timber.i(
+                        "Indexing trigger preempts run: trigger=%s active=%s",
+                        trigger,
+                        current.trigger,
+                    )
                     current.job.cancelAndJoin()
                     synchronized(activeLock) { activeRun = null }
                 }
@@ -176,12 +199,14 @@ class IndexingCoordinator
                     runStore.setBulkIndexInProgress(true)
                 } else {
                     if (trigger == IndexTrigger.APP_OPEN && runStore.bulkIndexInProgress.first()) {
+                        Timber.i("Indexing trigger skipped: trigger=%s reason=bulk_index_in_progress", trigger)
                         mutableState.update { it.copy(escalationPostponed = false) }
                         startService(trigger)
                         return@withLock null
                     }
 
                     if (trigger in SERVICE_TRIGGERS) {
+                        Timber.i("Indexing trigger skipped: trigger=%s reason=service_trigger", trigger)
                         startService(trigger)
                         return@withLock null
                     }
@@ -190,8 +215,18 @@ class IndexingCoordinator
                         val pending = pendingCount()
                         if (pending > ESCALATION_THRESHOLD) {
                             if (trigger == IndexTrigger.PERIODIC && !serviceStarter.canStartFromBackground()) {
+                                Timber.i(
+                                    "Indexing trigger skipped: trigger=%s reason=escalation_postponed pending=%d",
+                                    trigger,
+                                    pending,
+                                )
                                 mutableState.update { it.copy(escalationPostponed = true) }
                             } else {
+                                Timber.i(
+                                    "Indexing trigger skipped: trigger=%s reason=escalated_to_service pending=%d",
+                                    trigger,
+                                    pending,
+                                )
                                 mutableState.update { it.copy(escalationPostponed = false) }
                                 startService(trigger)
                             }
@@ -209,6 +244,7 @@ class IndexingCoordinator
             try {
                 serviceStarter.start(trigger)
             } catch (_: Exception) {
+                Timber.w("Indexing trigger skipped: trigger=%s reason=service_start_failed", trigger)
                 mutableState.update { it.copy(escalationPostponed = true) }
             }
         }
@@ -237,6 +273,15 @@ class IndexingCoordinator
             trigger in SERVICE_TRIGGERS &&
                 current.backend == BackendKind.CPU &&
                 current.trigger in UPDATE_TRIGGERS
+
+        /**
+         * Worker-path runs end at a pause instead of waiting in PAUSED (D3). Service escalations
+         * and app-open runs still pause in place (D2).
+         */
+        private fun stopsForPause(
+            trigger: IndexTrigger,
+            fromService: Boolean,
+        ): Boolean = !fromService && trigger in WORKER_TRIGGERS
 
         private suspend fun backendFor(
             trigger: IndexTrigger,
@@ -282,6 +327,12 @@ class IndexingCoordinator
                     phase = IndexPhase.DIFFING,
                 )
             }
+            Timber.i(
+                "Indexing run start: trigger=%s backend=%s source=%s",
+                trigger,
+                backend,
+                if (fromService) "service" else "coordinator",
+            )
             job.start()
             return job
         }
@@ -293,6 +344,7 @@ class IndexingCoordinator
         ) {
             var currentBackend = backend
             var backendHandled = false
+            var stoppedForPause = false
             try {
                 while (true) {
                     // A run attempt starts a fresh minute for the stage medians.
@@ -312,6 +364,10 @@ class IndexingCoordinator
                             } else {
                                 mutableProgress.value = progress
                                 recordDiagnostics(progress)
+                                if (progress.phase == IndexPhase.PAUSED && stopsForPause(trigger, fromService)) {
+                                    stoppedForPause = true
+                                    throw CancellationException("Worker-path run stops when a pause condition is active")
+                                }
                             }
                         }
 
@@ -351,7 +407,14 @@ class IndexingCoordinator
                 if (currentBackend == BackendKind.GPU && !backendHandled) {
                     withContext(NonCancellable) { switchBackend() }
                 }
+                val finalPhase = mutableState.value.phase
                 synchronized(activeLock) { activeRun = null }
+                Timber.i(
+                    "Indexing run end: trigger=%s phase=%s stoppedForPause=%s",
+                    trigger,
+                    finalPhase,
+                    stoppedForPause,
+                )
                 mutableState.update { it.copy(active = false) }
             }
         }
@@ -414,11 +477,14 @@ class IndexingCoordinator
             try {
                 pauses.active.collect { reasons ->
                     val latest = mutableProgress.value
+                    val done = latest?.done ?: 0
+                    val total = latest?.total ?: 0
+                    Timber.i("Indexing pause changed: reasons=%s done=%d total=%d", reasons, done, total)
                     try {
                         diagnostics.recordPause(
                             reasons = reasons,
-                            done = latest?.done ?: 0,
-                            total = latest?.total ?: 0,
+                            done = done,
+                            total = total,
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -444,6 +510,7 @@ class IndexingCoordinator
             const val DIAGNOSTICS_INTERVAL_MS = 60_000L
             const val SAMSUNG_HINT_MS = 48 * 60 * 60 * 1000L
             val SERVICE_TRIGGERS = setOf(IndexTrigger.FIRST_INDEX, IndexTrigger.REINDEX)
+            val WORKER_TRIGGERS = setOf(IndexTrigger.PERIODIC, IndexTrigger.RETRY_SKIPPED)
             val UPDATE_TRIGGERS =
                 setOf(
                     IndexTrigger.APP_OPEN,

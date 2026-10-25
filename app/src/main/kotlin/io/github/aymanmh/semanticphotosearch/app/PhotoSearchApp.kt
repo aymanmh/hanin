@@ -16,6 +16,7 @@ import io.github.aymanmh.semanticphotosearch.BuildConfig
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingAppStartup
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
 import io.github.aymanmh.semanticphotosearch.app.logging.FileLogTree
+import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.Engine
@@ -44,6 +45,9 @@ class PhotoSearchApp :
     lateinit var indexingStartup: IndexingAppStartup
 
     @Inject
+    lateinit var pauseSignals: PauseSignalSource
+
+    @Inject
     lateinit var engine: ModelEngine
 
     @Inject
@@ -65,6 +69,7 @@ class PhotoSearchApp :
         }
         Timber.plant(FileLogTree(File(filesDir, "logs/app.log")))
         IndexingNotifications.ensureChannels(this)
+        pauseSignals.start()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {

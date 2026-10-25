@@ -271,6 +271,13 @@ internal fun indexingProgress(
 
 internal fun done(backend: BackendKind): IndexProgress = indexProgress(IndexPhase.DONE, backend)
 
+internal fun paused(
+    backend: BackendKind,
+    reason: PauseReason,
+): IndexProgress =
+    indexProgress(IndexPhase.PAUSED, backend)
+        .copy(pause = reason)
+
 internal fun aborted(
     backend: BackendKind,
     reason: AbortReason,

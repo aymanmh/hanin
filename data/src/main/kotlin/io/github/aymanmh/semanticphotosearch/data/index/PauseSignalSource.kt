@@ -9,13 +9,12 @@ import io.github.aymanmh.semanticphotosearch.domain.PauseSignals
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Platform source of pause signals. Implemented in `:app` over PowerManager and the battery
- * broadcasts; the service calls [start] when it starts and [stop] in `onDestroy`.
+ * Platform source of pause signals. Implemented in `:app` over PowerManager, the battery
+ * broadcasts and `IndexRunStore.userPaused`. It is process-wide: `PhotoSearchApp` calls [start]
+ * once in `onCreate`, and the receivers stay registered until the process dies.
  */
 interface PauseSignalSource {
     val signals: Flow<PauseSignals>
 
     fun start()
-
-    fun stop()
 }

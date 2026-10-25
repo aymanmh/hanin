@@ -13,6 +13,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -26,6 +27,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
 
 class IndexingCoordinatorTest {
     @Test
@@ -534,6 +537,115 @@ class IndexingCoordinatorTest {
             assertEquals(listOf(Engine.INDEXER), h.engine.released)
             assertEquals(listOf(BackendKind.GPU), h.engine.switched)
         }
+
+    @Test
+    fun uCoord14PausedAppOpenRunResumesAndLogsADroppedTrigger() =
+        runBlocking {
+            val h = harness()
+            h.pauses.set(setOf(PauseReason.BATTERY_SAVER))
+            val pauseEmitted = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    emit(paused(call.backend, PauseReason.BATTERY_SAVER))
+                    pauseEmitted.complete(Unit)
+                    h.pauses.active.first { it.isEmpty() }
+                    emit(done(call.backend))
+                }
+            }
+
+            val logs = mutableListOf<String>()
+            val tree = RecordingTree(logs)
+            Timber.plant(tree)
+            try {
+                h.coordinator.request(IndexTrigger.APP_OPEN)
+                withTimeout(5_000) { pauseEmitted.await() }
+                assertEquals(IndexPhase.PAUSED, h.coordinator.state.value.phase)
+
+                h.coordinator.request(IndexTrigger.APP_OPEN)
+                delay(150)
+                assertEquals(1, h.runner.calls.size)
+                assertTrue(
+                    logs.any {
+                        it.contains("trigger=APP_OPEN") && it.contains("reason=run_active")
+                    },
+                )
+                assertTrue(logs.any { it.contains("Indexing pause changed") && it.contains("BATTERY_SAVER") })
+
+                h.pauses.set(emptySet())
+                h.coordinator.state.firstIdle()
+
+                assertEquals(
+                    IndexPhase.DONE,
+                    h.coordinator.progress.value
+                        ?.phase,
+                )
+                assertEquals(
+                    listOf(RunCall(IndexTrigger.APP_OPEN, BackendKind.CPU)),
+                    h.runner.calls,
+                )
+                assertTrue(logs.any { it.contains("Indexing run start") && it.contains("trigger=APP_OPEN") })
+                assertTrue(logs.any { it.contains("Indexing run end") && it.contains("phase=DONE") })
+            } finally {
+                Timber.uproot(tree)
+            }
+        }
+
+    @Test
+    fun uCoord15PeriodicWorkerRunStopsOnPauseAndKeepsTheBulkFlag() =
+        runBlocking {
+            val h = harness()
+            h.runStore.setBulk(true)
+            val continuedAfterPause = AtomicBoolean(false)
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend, done = 16, total = 32))
+                    emit(paused(call.backend, PauseReason.BATTERY_SAVER))
+                    continuedAfterPause.set(true)
+                    awaitCancellation()
+                }
+            }
+
+            val logs = mutableListOf<String>()
+            val tree = RecordingTree(logs)
+            Timber.plant(tree)
+            try {
+                assertTrue(h.coordinator.requestAndAwait(IndexTrigger.PERIODIC))
+                h.coordinator.state.firstIdle()
+
+                assertFalse(continuedAfterPause.get())
+                assertEquals(
+                    IndexPhase.PAUSED,
+                    h.coordinator.progress.value
+                        ?.phase,
+                )
+                assertTrue(h.runStore.bulkIndexInProgress.first())
+                assertEquals(
+                    listOf(RunCall(IndexTrigger.PERIODIC, BackendKind.CPU)),
+                    h.runner.calls,
+                )
+                assertTrue(
+                    logs.any {
+                        it.contains("Indexing run end") && it.contains("stoppedForPause=true")
+                    },
+                )
+            } finally {
+                Timber.uproot(tree)
+            }
+        }
+
+    private class RecordingTree(
+        private val messages: MutableList<String>,
+    ) : Timber.Tree() {
+        override fun log(
+            priority: Int,
+            tag: String?,
+            message: String,
+            t: Throwable?,
+        ) {
+            messages += message
+        }
+    }
 
     private class Harness(
         val runner: FakeIndexingRunner = FakeIndexingRunner(),

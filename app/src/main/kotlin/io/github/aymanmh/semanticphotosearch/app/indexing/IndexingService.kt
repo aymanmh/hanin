@@ -17,7 +17,6 @@ import android.os.IBinder
 import android.os.PowerManager
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
-import io.github.aymanmh.semanticphotosearch.data.index.PauseConditionsImpl
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
@@ -40,9 +39,6 @@ import javax.inject.Inject
 class IndexingService : Service() {
     @Inject
     lateinit var coordinator: IndexingCoordinator
-
-    @Inject
-    lateinit var pauses: PauseConditionsImpl
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
@@ -82,12 +78,15 @@ class IndexingService : Service() {
         }
 
         startInForeground()
-        pauses.start()
         acquireWakeLock()
 
         if (runJob?.isActive != true) {
             val trigger = intent.trigger()
             runJob = scope.launch { runUntilFinished(trigger) }
+        } else {
+            val trigger = intent.trigger()
+            Timber.i("Indexing service trigger: trigger=%s source=service", trigger)
+            Timber.i("Indexing service trigger skipped: trigger=%s reason=run_active", trigger)
         }
         return START_STICKY
     }
@@ -97,7 +96,6 @@ class IndexingService : Service() {
     override fun onDestroy() {
         coordinator.cancelActive()
         scope.cancel()
-        pauses.stop()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -140,7 +138,6 @@ class IndexingService : Service() {
         }
         Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        pauses.stop()
         releaseWakeLock()
         stopSelf()
     }

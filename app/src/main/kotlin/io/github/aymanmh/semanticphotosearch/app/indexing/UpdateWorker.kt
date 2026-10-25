@@ -30,15 +30,22 @@ class UpdateWorker
         private val runner: IndexingRunner,
     ) : CoroutineWorker(appContext, params) {
         override suspend fun doWork(): Result {
-            if (coordinator.state.value.active) return Result.success()
+            if (coordinator.state.value.active) {
+                Timber.i("Update worker skipped: reason=run_active")
+                return Result.success()
+            }
 
             val pending =
                 try {
                     runner.pendingCount()
                 } catch (_: Exception) {
+                    Timber.w("Update worker skipped: reason=pending_count_failed")
                     return Result.success()
                 }
-            if (pending == 0) return Result.success()
+            if (pending == 0) {
+                Timber.i("Update worker skipped: reason=no_pending_photos")
+                return Result.success()
+            }
 
             if (pending > ESCALATION_THRESHOLD) {
                 coordinator.request(IndexTrigger.PERIODIC)

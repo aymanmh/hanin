@@ -14,27 +14,30 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
+import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalState
 import io.github.aymanmh.semanticphotosearch.domain.PauseSignals
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Battery, charging, Battery Saver and thermal signals for `PauseConditions`. The service calls
- * [start] when a run begins and [stop] in `onDestroy`; no manifest receivers.
+ * Battery, charging, Battery Saver, thermal and user-pause signals for `PauseConditions`.
+ *
+ * The source is process-wide: `PhotoSearchApp.onCreate` calls [start] once, which registers the
+ * receivers and the thermal listener and seeds the current values. Nothing unregisters them, so an
+ * app-open run without an `IndexingService` still sees later broadcasts (the Battery Saver bug).
+ * No manifest receivers. The Android-free seed/update logic lives in [PauseSignalState].
  */
 @Singleton
 class AndroidPauseSignalSource
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
+        private val state: PauseSignalState,
     ) : PauseSignalSource {
         private val powerManager: PowerManager? = context.getSystemService(PowerManager::class.java)
-        private val mutableSignals = MutableStateFlow(readSignals())
-        override val signals: Flow<PauseSignals> = mutableSignals.asStateFlow()
+
+        override val signals: Flow<PauseSignals> = state.signals
 
         private var receiver: BroadcastReceiver? = null
         private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
@@ -43,7 +46,6 @@ class AndroidPauseSignalSource
         override fun start() {
             if (started) return
             started = true
-            mutableSignals.value = readSignals()
 
             val filter =
                 IntentFilter().apply {
@@ -58,57 +60,61 @@ class AndroidPauseSignalSource
                         context: Context,
                         intent: Intent,
                     ) {
-                        refresh()
+                        refresh(intent)
                     }
                 }
             receiver = newReceiver
-            ContextCompat.registerReceiver(
-                context,
-                newReceiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED,
-            )
+            // registration returns the sticky ACTION_BATTERY_CHANGED, the initial level/plugged state.
+            val stickyBattery =
+                ContextCompat.registerReceiver(
+                    context,
+                    newReceiver,
+                    filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+            state.seed(seed(stickyBattery))
 
             val listener =
                 PowerManager.OnThermalStatusChangedListener { status ->
-                    mutableSignals.update { it.copy(thermalStatus = status) }
+                    state.setThermal(status)
                 }
             thermalListener = listener
             powerManager?.addThermalStatusListener(ContextCompat.getMainExecutor(context), listener)
         }
 
-        override fun stop() {
-            if (!started) return
-            started = false
-            receiver?.let { runCatching { context.unregisterReceiver(it) } }
-            receiver = null
-            thermalListener?.let { runCatching { powerManager?.removeThermalStatusListener(it) } }
-            thermalListener = null
-        }
+        private fun refresh(intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    state.setBattery(batteryPercent(intent), isCharging(intent))
+                }
 
-        private fun refresh() {
-            val current = readSignals()
-            mutableSignals.update {
-                it.copy(
-                    batteryPercent = current.batteryPercent,
-                    charging = current.charging,
-                    batterySaver = current.batterySaver,
-                    thermalStatus = current.thermalStatus,
-                )
+                Intent.ACTION_POWER_CONNECTED -> {
+                    state.setCharging(true)
+                }
+
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    state.setCharging(false)
+                }
+
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    state.setBatterySaver(powerManager?.isPowerSaveMode ?: false)
+                }
             }
         }
 
-        private fun readSignals(): PauseSignals {
-            val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-            val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-            val percent = if (level >= 0 && scale > 0) level * 100 / scale else 100
-            val charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
-            return PauseSignals(
+        private fun seed(battery: Intent?): PauseSignals =
+            PauseSignals(
                 thermalStatus = powerManager?.currentThermalStatus ?: PauseSignals.THERMAL_STATUS_NONE,
-                batteryPercent = percent,
-                charging = charging,
+                batteryPercent = batteryPercent(battery),
+                charging = isCharging(battery),
                 batterySaver = powerManager?.isPowerSaveMode ?: false,
             )
+
+        private fun batteryPercent(intent: Intent?): Int {
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            return if (level >= 0 && scale > 0) level * 100 / scale else 100
         }
+
+        private fun isCharging(intent: Intent?): Boolean = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     }
