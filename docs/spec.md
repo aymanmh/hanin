@@ -16,6 +16,12 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > - Periodic runs also apply removals (§6.8).
 > - Triggers and pause changes are logged (§7).
 > - New rules 15–16 (§10). D-8b is open and D-7/D-7b are to be re-run (§11, §12).
+>
+> **Rev. 3.0 (2026-10-25, slices 5–6 closed):** D-7 re-run, D-8b and D-9 passed (§11 item 9, §12). Only the D-7b re-run remains from slices 5–6. Next: slice 7.
+>
+> **Rev. 2.9 (2026-10-25, D-6b and D-6c):** Appendix A.7 records both runs. Open items 6, 7 and 8 closed: decode is 15–20% of the per-photo time (1024 px stays), the GPU slowdown is in the embed call, and CPU speed depends on the screen (~1.1 s on, ~5–6 s off), so the 500-photo escalation stays and §3.3 is corrected. Thermal pause and resume were exercised with a forced thermal status. D-8b step 4 and the new D-8c passed.
+>
+> **Rev. 2.8 (2026-10-25, slice 7 planning):** Viewer details (§4.5): snapshot of the results, runtime version in use (not stored), missing-file checks on open and resume, error logging without messages. Two decision-log entries.
 
 ## Document set
 
@@ -85,8 +91,8 @@ The companion documents are more detailed than this one. If one disagrees with `
 
 ### 3.3 Backends
 - **GPU for the bulk index, CPU for text queries and small updates.**
-- Image embedding speed on the S22, short runs: spike (older LiteRT-LM, 512 px PNG) GPU ~0.4–0.7 s vs CPU ~5.1 s, about 13x; **LiteRT-LM 0.18.1 with the real preprocessor (E-1): GPU 404 ms vs CPU 1096 ms median, about 2.7x.** The "CPU ~13x slower, so CPU-only was rejected" argument was written for the spike figures and is **superseded**: CPU is no longer unusable (10k photos ≈ 3 h by the E-1 median, against ≈ 2.5 h on GPU in D-6). GPU stays the bulk backend because it is still faster and leaves the CPU free, but the design no longer depends on a 13x gap.
-- **Sustained CPU speed is unmeasured** (E-1 is a short run; the GPU slowed ~1.6x under sustained load, the CPU may too). Nothing that depends on the CPU image rate (the 500-photo escalation, `runtime-behaviour.md` §1) is relaxed until a 10-minute CPU run exists (§11).
+- Image embedding speed on the S22, short runs: spike (older LiteRT-LM, 512 px PNG) GPU ~0.4–0.7 s vs CPU ~5.1 s, about 13x; **LiteRT-LM 0.18.1 with the real preprocessor (E-1): GPU 404 ms vs CPU 1096 ms median, about 2.7x.** That 2.7x holds only while the app is on screen (see the next point).
+- **CPU speed depends on whether the app is on screen** (D-6c, Appendix A.7): ~1.1 s/photo with the screen on and the app visible, **~5–6 s/photo with the screen off or the app in the background**, at thermal status 0. Read + preprocess slows the same way (~50 → ~150 ms). Cause: the system schedules a non-visible app's threads on slower cores; it is not thermal. So background CPU indexing runs at about the spike's 5.1 s/photo (10k photos ≈ 15–17 h), and GPU stays the bulk backend for that reason. CPU is fine for text queries (always foreground) and for small updates.
 - Text query embedding on the S22 (spike): GPU 61 ms, CPU 98 ms median. Search-as-you-type is fine on CPU.
 - GPU and CPU vectors of the same image agree closely (cosine mean 0.989, min 0.96). One index may mix both; every vector records its backend.
 - Load time: GPU 8–21 s (the compiled-shader cache in `cacheDir` helps; a warm restart in D-6 was back within ~16 s), CPU 0.4–7 s.
@@ -95,7 +101,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 - **Default 70**; 140 available under Advanced. 70 vs 140: ~2 points lower recall at about half the time. 70 misses some queries about small text in a scene (e.g. "photo that has a poster for xxx").
 
 ### 3.5 Image preprocessing
-Every photo goes through one preprocessor before any embedder: `ImageDecoder` (HEIC/HEIF, EXIF rotation), downsampled to a **1024 px long side**, re-encoded as **JPEG q90**. Every embedder, local or a future remote one, receives these bytes. The spike used 512 px PNGs; the 0.18.1 quick check (§12) confirmed 1024 px JPEG keeps recall and MRR (Appendix A.5). Whether decoding full-size real photos adds to the per-photo time is being measured (patch 5.2, §11).
+Every photo goes through one preprocessor before any embedder: `ImageDecoder` (HEIC/HEIF, EXIF rotation), downsampled to a **1024 px long side**, re-encoded as **JPEG q90**. Every embedder, local or a future remote one, receives these bytes. The spike used 512 px PNGs; the 0.18.1 quick check (§12) confirmed 1024 px JPEG keeps recall and MRR (Appendix A.5). Decoding real photos costs ~60 ms (app visible) to ~180 ms (screen off) per photo, 15–20% of the per-photo time on the GPU plateau; the embed call is the rest (D-6b, Appendix A.7). The 1024 px size stays.
 
 ---
 
@@ -145,8 +151,10 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 
 ### 4.5 Viewer
 - Swipe through the current result list. Zoom (subsampled), Share, Open with, Find similar.
-- Info panel: date, size, dimensions, path, and index details (model, backend, token budget, runtime version).
-- Missing or deleted files: placeholder, skipped when swiping.
+- Swipes through a snapshot of the result list taken when the Viewer opens; after process death it shows only the photo that was open.
+- Info panel: date, size, dimensions (rotation-corrected), path, and index details (model with its file tag, backend of this photo's vector, token budget, the runtime version in use). The runtime version is not stored per index.
+- Missing or deleted files: placeholder, skipped when swiping. Checked when the Viewer opens and every time the app returns to the foreground.
+- Viewer errors are logged by exception class and media ID only; a file-not-found message would contain the path (§7).
 
 ### 4.6 Notifications
 - Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes, including a first index that was interrupted and resumed (§6.5). Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
@@ -192,7 +200,7 @@ No convention plugins at 4 modules. Presentation is MVVM: one immutable `UiState
 
 ### 5.3 Vector store
 - Room, one row per photo: media ID, volume, 768-dim **float16** vector (~1.5 KB), **backend**, `generation_modified`, date taken, folder (bucket), display name. Schema: `code-contracts.md` §3.
-- One index metadata row: model, runtime, quantization, token budget, dims. Its key must match the loaded embedder's descriptor at query time; otherwise search is refused. The first indexing run creates the row; an indexing run whose key differs aborts.
+- One index metadata row: model, runtime, quantization, token budget, dims. Its key must match the loaded embedder's descriptor at query time; otherwise search is refused. The key includes a tag from the model file's SHA-256, so replacing the file invalidates the index. The first indexing run creates the row; an indexing run whose key differs aborts.
 - In-memory cache: vector matrix plus tokenized file names, date and folder (~31 MB per 10k photos). Brute-force cosine (fine below ~100k photos).
   - Index changes mark it stale; the next search rebuilds it. During the bulk index, at most once every **~20 s**. The old copy serves searches during the rebuild.
 - **Model change** (token budget): verify the new model → in one transaction wipe the vectors and update the metadata row → reindex. Search works on the partial index meanwhile.
@@ -253,7 +261,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 ### 6.5 First bulk index
 - `specialUse` foreground service (the `dataSync`/`mediaProcessing` types have a 6-hour cap on Android 15+), partial wake lock, battery-optimization exemption. `START_STICKY`; an interrupted run resumes on the next app open. The persisted "bulk index in progress" flag is cleared only when a run reaches DONE or ABORTED, never by cancellation (service teardown, force-stop, process death), so an interrupted run is always restarted. The run's trigger is persisted with the flag, so a restarted first index is still a first index and posts its completion notification (patch 6.6).
 - **Expected duration (S22, GPU, 70 tokens): about 0.65 s/photo at the start and about 0.9 s on average over the first 47 minutes of the D-6 run, so ~2.5 h for 10k photos** (6091 photos ≈ 1.5 h). The spike's "~1.1 h cold, ~2 h sustained" was optimistic. Throughput is not a clean "one step at ~6 minutes": it follows a sawtooth with a ~10-minute period (about 650 → 1040 ms, then back to ~650 ms), and later plateaus sit higher (1200–1300 ms). Not purely thermal: one window reached ~2 s/photo at thermal status 0. The app adds no throttling of its own. Details: Appendix A.6.
-- The E-1 eval embeds at 404 ms median, so the part of the ~650 ms start that is not the embed call is under investigation (patch 5.2, §11).
+- Per-stage split (D-6b, Appendix A.7): cold, embed 285–430 ms plus read + preprocess 60–150 ms; on the plateau after ~7 minutes, embed ~845 ms plus read ~180 ms; upsert ~1 ms. The slowdown is entirely in the embed call; our own stages stay flat.
 
 ### 6.6 ETA
 - After ~20 photos, show a range from the measured rate up to 2x slower ("about 1–2 h" per the spike; with the measured 650 ms start expect "about 2–4 h" for 10k photos).
@@ -269,7 +277,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ### 6.8 Updates
 - On app open, plus a periodic WorkManager job (every 6 h; charging + idle by default), on CPU.
-- More than 50 photos → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** (The threshold was set for ~5 s/photo CPU. With 0.18.1 at ~1.1 s/photo, 500 photos take ~9 minutes; keep 500 until sustained CPU speed is measured, §11.)
+- More than 50 photos → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** (The threshold was set for ~5 s/photo CPU. D-6c confirmed that a CPU run in the background still takes ~5–6 s/photo on 0.18.1, so 500 photos ≈ 45–50 min; 500 stays.) An `APP_OPEN` run starts at ~1.1 s/photo while the app is visible and slows ~5x once the user leaves it.
 - A periodic run with nothing to embed still runs its diff, so deletions and folder exclusions are applied without opening the app (patch 6.6).
 - One run at a time; extra triggers are dropped, and each drop is logged with its reason.
 - Photos deleted between runs may briefly appear in results; the UI tolerates missing files.
@@ -354,10 +362,10 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 3. ~~Base-model license~~ Resolved: Apache-2.0 (§4.8).
 4. ~~0.18.1 quick check~~ Resolved: passed on the S22 (E-1, 2026-10-24); numbers in Appendix A.5.
 5. ~~Device acceptance test D-6, D-7, D-7b, D-8~~ Resolved 2026-10-24 (slice 5 closed); the D-6 pass clause was reworded (`test-plan.md`), observed numbers in Appendix A.6.
-6. **Per-photo overhead in the service.** E-1 embeds at 404 ms median, the D-6 run started at ~650 ms with thermal 0. Likely cause: decoding real 12 MP+ photos (the eval images are small and pre-scaled); less likely: upsert, cache rebuild, service path. Patch 5.2 splits the timing. If read + preprocess dominates, try a smaller long side (768 or 512 px) and re-run E-1 to price the quality cost.
-7. **Sustained CPU speed** (10-minute CPU run on 0.18.1). Decides whether the 500-photo escalation threshold (§6.8) and the CPU-only story in §3.3 change. Measured by D-6c, which uses the dev-tools backend selector (patch 6.1) until Advanced exists in slice 9.
-8. The ~10-minute sawtooth of the GPU throughput (Appendix A.6) is observed, not explained. Only revisit if patch 5.2 shows it comes from our own stages.
-9. **Device checks after patches 6.4–6.6:** D-8b (pausing outside the service, hysteresis), then D-7 and D-7b again (persisted bulk trigger, service teardown cancels only its own run). The D-9 findings are still to be recorded.
+6. ~~Per-photo overhead in the service~~ Resolved by D-6b (2026-10-25): read + preprocess is 15–20% of the per-photo time, the embed call the rest; the stages add up to the measured time. The 1024 px size stays (Appendix A.7).
+7. ~~Sustained CPU speed~~ Resolved by D-6c (2026-10-25): ~1.1 s/photo with the screen on, ~5–6 s/photo with the screen off, at thermal 0. The 500-photo escalation stays (§6.8); §3.3 corrected (Appendix A.7).
+8. ~~GPU sawtooth~~ Closed by D-6b (2026-10-25): the slowdowns are in the embed call (GPU and runtime); read, preprocess and upsert stay flat. Not ours to fix (Appendix A.7).
+9. **Device checks after patches 6.4–6.6:** passed 2026-10-25: D-7 re-run (a resumed first index posts its completion notification), D-8b (all steps), D-8c and D-9. **Still open: the D-7b re-run** (force-stop or service stop mid-index; service teardown now cancels only its own run). Does not block slice 7.
 
 ---
 
@@ -365,8 +373,8 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 - **LiteRT-LM 0.18.1 quick check (before building on it):** on the S22, load GPU and CPU, embed the 200-photo eval set through the real preprocessor (1024 px JPEG) and the queries. Recall@10 and MRR within ~1 point of the spike's figures for the same device and backend, ms/photo not clearly worse. Also confirm the downloaded model file matches the pinned SHA-256. **Passed 2026-10-24.**
 - **Bulk-index acceptance:** the first index run from the app on the S22, screen off, 30+ minutes, with the real foreground service and wake lock. Passes if there is no gap of more than 2 minutes between per-minute log lines, throughput never stalls (done count keeps rising, no multi-minute stall), thermal status stays below CRITICAL or the run pauses and resumes at MODERATE, the notification stays up, and pauses behave. Per-photo time is expected to wander between ~650 and ~1300 ms (Appendix A.6); that is not a failure. **Passed 2026-10-24.**
-- **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24**; to be re-run after patch 6.6, with a resumed first index also posting its completion notification.
-- **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Pending.**
+- **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.** After patch 6.6: D-7 re-run **passed 2026-10-25** (a resumed first index posts its completion notification); the D-7b re-run is pending.
+- **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**).
 - **Release build check:** the R8 build loads the model, embeds one photo and one query, and every screen opens.
 
 ---
@@ -451,6 +459,34 @@ Source: the per-minute diagnostics log. 6091 photos to index; the run covered ~4
 - Human-verified, not visible in the log: screen off, notification stayed up (confirmed), D-7b, D-8 (user pause and resume, Battery Saver, 10% pause, 25% resume, service stays foreground while paused).
 - The log has no PAUSED lines: pauses leave no trace in the diagnostics (fixed by patch 5.2).
 
+### A.7 Per-stage timing (D-6b) and sustained CPU (D-6c) (S22, 70 tokens, benchmark build, 2026-10-25)
+Source: the per-minute diagnostics log with patch 5.2's stage medians (read + preprocess, embed, upsert). The index was cleared from the dev tools before each fresh run.
+
+**GPU (D-6b)**
+
+| Phase | Read + preprocess | Embed | Upsert | Total per photo |
+|---|---|---|---|---|
+| Cold, thermal 0, first minutes | 60–150 ms | 285–430 ms | ~1 ms | 425–580 ms |
+| Plateau after ~7 min, thermal 1 (13 flat minutes in one run) | 165–190 ms | 840–855 ms | ~1 ms | 1000–1060 ms |
+
+- The stage medians add up to the measured per-photo time within a few percent: there is no hidden overhead.
+- Cold embed (285–430 ms) is at or below E-1's 404 ms. D-6b passes.
+- Within a run, embed climbs from ~430 to ~850 ms over ~7 minutes while read + preprocess stays flat: the slowdown and the sawtooth of A.6 come from the embed call.
+- Read + preprocess is ~60 ms with the app visible and ~180 ms with the screen off (same photos); see the CPU result below for the cause.
+- Restarts during these runs lost fewer than 16 photos each (at most one batch).
+- Thermal pause and resume were exercised by forcing the status with `adb shell cmd thermalservice override-status`; the runs paused and resumed as specified.
+
+**CPU (D-6c)**
+
+| Condition | Read + preprocess | Embed | Total per photo |
+|---|---|---|---|
+| Screen on, app visible (first minute, and after interacting) | ~50 ms | ~1.0–1.1 s | ~1.1–1.3 s |
+| Screen off (10 steady minutes) | ~130–170 ms | ~5.9–6.1 s | ~6.0–6.2 s |
+
+- Thermal status 0 throughout: not thermal. The system runs a non-visible app's threads on slower cores. Observed by the human as "~1 s screen on, ~5 s screen off".
+- p95 cannot be derived from per-minute medians; the steady-phase minute medians were 5.95–6.16 s.
+- Consequences: background CPU ≈ the spike's 5.1 s/photo, so the 500-photo escalation stays (§6.8); §3.3 corrected; CPU text queries are unaffected (foreground).
+
 ---
 
 ## Appendix B. Decision log
@@ -476,8 +512,8 @@ Source: the per-minute diagnostics log. 6091 photos to index; the run covered ~4
 | Bulk flag | Cleared on any run end | Cleared only at DONE or ABORTED | Cancellation (teardown, force-stop) must leave the run restartable (patch 5.1) |
 | Use-case location | Bodies in `data` | `domain`, against port interfaces | Pure, testable with fakes; no use case reaches into Android code (decided after slice 1) |
 | D-6 pass clause | "Steps down once near minute 6, then flat" | No gap > 2 min, throughput never stalls, thermal below CRITICAL or pause/resume | The real run is a sawtooth, not one step (rev. 2.5) |
-| 500-photo escalation | Raise to ~2000 given faster CPU | Keep 500 | Sustained CPU speed unmeasured (rev. 2.5) |
-| Preprocessing size | Reduce to 768/512 px | Keep 1024 px for now | E-1 shows no quality cost; revisit only if patch 5.2 shows decode dominates |
+| 500-photo escalation | Raise to ~2000 given faster CPU | Keep 500 | Background CPU is still ~5–6 s/photo; the fast E-1 figure holds only with the app on screen (D-6c, rev. 2.9) |
+| Preprocessing size | Reduce to 768/512 px | Keep 1024 px | E-1 shows no quality cost; D-6b shows decode is only 15–20% of the per-photo time, so a smaller size would save under 10% (rev. 2.9) |
 | Home vs Results | Two destinations | One screen; back clears the search | Same reset rules with less navigation state (slice 6) |
 | Open with in multi-select | Any number | One photo | `ACTION_VIEW` takes a single item (slice 6) |
 | Year-only query | Chip applies the year and empties the query | No chip | Nothing would be left to search for (patch 6.1) |
@@ -489,3 +525,6 @@ Source: the per-minute diagnostics log. 6091 photos to index; the run covered ~4
 | Pause hysteresis | A new rule per check | One hot state for the process | Hysteresis was lost between per-photo checks (patch 6.5) |
 | Restart after process death | Restart as an `APP_OPEN` service run | Same app-open decision, persisted bulk trigger | Keeps the first-index notification and avoids needless GPU runs (patch 6.6) |
 | Periodic run with nothing to embed | Skip | Run the diff | Removals and the large-drop confirmation were never applied by the worker (patch 6.6) |
+| Index key | Constant quantization string | Tag from the model file's SHA-256 | A new file under the same model ID must not mix vectors with the old one (patch 5.4) |
+| Viewer runtime version | Store it in `index_metadata` | Show the runtime in use | No schema change; the version is informational and not part of the index key (slice 7 planning) |
+| Viewer photo details | Add a per-ID lookup to `PhotoCatalog` | `:data`-only `MediaDetailsSource` | Only the Viewer needs it; no contract change, `:domain` untouched (slice 7 planning) |

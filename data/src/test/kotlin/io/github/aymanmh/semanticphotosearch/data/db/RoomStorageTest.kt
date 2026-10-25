@@ -22,6 +22,7 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureReason
 import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexedPhoto
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.embedding.litert.ModelArtifact
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -301,7 +302,7 @@ class RoomStorageTest {
             indexKey = "old-key",
             modelId = "old-model",
             runtime = "litert-lm",
-            quantization = "bundle",
+            quantization = "bundle-" + ModelArtifact.SHA256.take(12),
             visionTokens = 70,
             dims = 768,
             createdAtMs = 1,
@@ -312,7 +313,7 @@ class RoomStorageTest {
             indexKey = "new-key",
             modelId = "new-model",
             runtime = "litert-lm",
-            quantization = "bundle",
+            quantization = "bundle-" + ModelArtifact.SHA256.take(12),
             visionTokens = 140,
             dims = 768,
             createdAtMs = 2,

@@ -23,10 +23,10 @@ The app can load EmbeddingGemma 2 on GPU and CPU, embed text and images through 
   - `embedText` adds the query prefix;
   - one `l2Normalize` guard via `Embedding.of`.
 - `LiteRtEmbedderFactory : EmbedderFactory`, including `descriptorFor(visionTokens)`, which returns exactly the descriptor `create(_, visionTokens)` puts on the embedder (U-DESC). Descriptor values:
-  - model id `embeddinggemma-2-text-vision-440m`;
+  - model id `ModelArtifact.MODEL_ID`;
   - runtime `litert-lm`;
   - runtime version from a `BuildConfig` field set from the catalog version;
-  - quantization `"bundle"` (the `.litertlm` bundle's quantization is not exposed; this string is the stable key);
+  - quantization `artifactTag(ModelArtifact.SHA256)` (`"bundle-"` + the first 12 hex chars of the SHA-256; changes whenever the model file changes);
   - dims 768;
   - prefix `task: search result | query: `.
 

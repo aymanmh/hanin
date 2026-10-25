@@ -664,6 +664,10 @@ class IndexingCoordinatorTest {
 
             h.coordinator.request(IndexTrigger.APP_OPEN)
             h.coordinator.state.firstActive()
+            // The state turns active just before the run job calls the runner; do not race it.
+            withTimeout(5_000) {
+                while (h.runner.calls.isEmpty()) delay(10)
+            }
             assertEquals(RunCall(IndexTrigger.APP_OPEN, BackendKind.CPU), h.runner.calls.single())
             h.coordinator.withIndexingStopped { }
         }

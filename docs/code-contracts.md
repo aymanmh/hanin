@@ -11,6 +11,10 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.3 (2026-10-24, slice 6 and patches 6.1–6.3):** `RunIndexing` gains the `StageTimings` constructor parameter from patch 5.2 (§1.9); `IndexRunStore.lastExcludedCount` (§1.5a, §4); a GPU run switches the engine to GPU before its first embed, and the end-of-run engine rule applies at DONE, ABORTED and cancellation (§1.4, §1.9); the UI preload (§1.4); `IndexProgress.backend` is the backend that actually ran (§1.9); only calibrated index keys are known to `ScoringConfigProvider` (§1.7).
 >
 > **Rev. 2.4 (2026-10-25, patches 6.4–6.6):** `IndexRunStore` gains `bulkIndexTrigger`, and `setBulkIndexInProgress` gains a `trigger` parameter (§1.5a). New DataStore key `bulk_index_trigger` (§4). `PauseConditions.active` is documented as process-wide with hysteresis (§1.5a). `pendingCount()` no longer gates worker runs when it is 0 (§1.9).
+>
+> **Rev. 2.5 (2026-10-25, patch 5.3):** quantization is derived from the model file's SHA-256, so a new file gives a new index key.
+>
+> **Rev. 2.6 (2026-10-25, slice 7 planning):** `runtimeVersion` is not stored; the Viewer shows the runtime in use (§1.3). The Viewer's per-photo details come from a `:data`-only `MediaDetailsSource` (`slices/07-viewer.md`), which is not a contract and leaves `PhotoCatalog` unchanged.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -102,7 +106,7 @@ data class EmbedderDescriptor(
     val modelId: String,             // "embeddinggemma-2-text-vision-440m"
     val runtime: String,             // "litert-lm"
     val runtimeVersion: String,      // "0.18.1"
-    val quantization: String,        // from the model artifact config
+    val quantization: String,        // "bundle-" + first 12 hex chars of ModelArtifact.SHA256; changes whenever the model file changes
     val visionTokens: Int,           // 70 or 140
     val dims: Int,                   // 768
     val queryPrefix: String,         // "task: search result | query: "
@@ -131,7 +135,7 @@ class EmbedderLoadException(message: String, cause: Throwable?) : Exception(mess
 class EmbedderUnavailableException(message: String) : Exception(message)  // wrong state, model missing
 ```
 
-`runtimeVersion` is informational only. It is stored, shown in the Viewer info panel, and logged; it is **not** part of `indexKey`, so a library update does not wipe the index. (If a LiteRT-LM update changes outputs, that is caught by the setup quick check, and a forced reindex is a deliberate code change.)
+`runtimeVersion` is informational only. It is **not stored**: neither `index_metadata` nor `photo_vector` has a column for it. The Viewer info panel shows the runtime **in use**, from `descriptorFor(settings.visionTokens).runtimeVersion`, and it is logged. It is **not** part of `indexKey`, so a library update does not wipe the index. (If a LiteRT-LM update changes outputs, that is caught by the setup quick check, and a forced reindex is a deliberate code change.)
 
 ### 1.4 Model engine owner
 
@@ -636,6 +640,7 @@ Crash recovery: a crash between `resetFor` and the settings write leaves the ind
 
 ```kotlin
 object ModelArtifact {
+    const val MODEL_ID = "embeddinggemma-2-text-vision-440m"
     const val REPO = "litert-community/embeddinggemma-2-text-vision-440m-litert-lm"
     const val COMMIT = "e301f74d5551b0c2641bd5cb4652a76239d5c5f8"
     const val FILE = "embeddinggemma-2-text-vision-440m.litertlm"

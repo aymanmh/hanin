@@ -6,7 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.domain
 
 data class EmbedderDescriptor(
-    val modelId: String, // "embeddinggemma-2-text-vision-440m"
+    val modelId: String, // ModelArtifact.MODEL_ID
     val runtime: String, // "litert-lm"
     val runtimeVersion: String, // "0.18.1"
     val quantization: String, // from the model artifact config

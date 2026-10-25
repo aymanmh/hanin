@@ -1,4 +1,4 @@
-# Patch 5.4: Index key follows the model file
+# Patch 5.3: Index key follows the model file
 
 **Prerequisites:** slices 0–5, patches 5.1–5.2. **Next:** slice 6.
 
