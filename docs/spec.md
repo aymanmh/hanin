@@ -22,6 +22,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 2.9 (2026-10-25, D-6b and D-6c):** Appendix A.7 records both runs. Open items 6, 7 and 8 closed: decode is 15–20% of the per-photo time (1024 px stays), the GPU slowdown is in the embed call, and CPU speed depends on the screen (~1.1 s on, ~5–6 s off), so the 500-photo escalation stays and §3.3 is corrected. Thermal pause and resume were exercised with a forced thermal status. D-8b step 4 and the new D-8c passed.
 >
 > **Rev. 2.8 (2026-10-25, slice 7 planning):** Viewer details (§4.5): snapshot of the results, runtime version in use (not stored), missing-file checks on open and resume, error logging without messages. Two decision-log entries.
+>
+> **Rev. 3.1 (2026-10-25, slice 7 closed):** D-10 passed. The Viewer's top bar has no title (§4.5, patch 7.1). Patch 7.2 fixed a race in the coordinator tests (test-only). Three decision-log entries: Viewer title, Compose keys, deterministic coroutine tests. Next: slice 8.
 
 ## Document set
 
@@ -37,6 +39,7 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 | `slices/05-2-diagnostics-patch.md` | Patch 5.2: per-stage timing and pause logging, between slices 5 and 6 |
 | Patches 6.1–6.3 | Slice 6 follow-ups (search screen rules, banner counts, engine at run start and end). No separate file; recorded in `slices/06-search-ui.md` |
 | `slices/06-4-6-6-battery-saver-patches.md` | Patches 6.4–6.6: pause signals for the whole process, pause hysteresis, restart after process death, deletion-only worker runs (found during D-9) |
+| Patches 7.1–7.2 | Slice 7 follow-ups (Viewer top bar without a title; deterministic coordinator tests) and the Viewer crash fix. No separate file; recorded in `slices/07-viewer.md` |
 
 The companion documents are more detailed than this one. If one disagrees with `spec.md` in its own area, the companion wins and the disagreement is a bug to report.
 
@@ -152,8 +155,9 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 ### 4.5 Viewer
 - Swipe through the current result list. Zoom (subsampled), Share, Open with, Find similar.
 - Swipes through a snapshot of the result list taken when the Viewer opens; after process death it shows only the photo that was open.
+- The top bar has no title: the back arrow and the actions only (patch 7.1). A tap toggles it together with the system bars.
 - Info panel: date, size, dimensions (rotation-corrected), path, and index details (model with its file tag, backend of this photo's vector, token budget, the runtime version in use). The runtime version is not stored per index.
-- Missing or deleted files: placeholder, skipped when swiping. Checked when the Viewer opens and every time the app returns to the foreground.
+- Missing or deleted files: placeholder, skipped when swiping. Checked when the Viewer opens and every time the app returns to the foreground. The results grid is not refreshed by a deletion; its thumbnail shows the placeholder and opens on the next valid photo.
 - Viewer errors are logged by exception class and media ID only; a file-not-found message would contain the path (§7).
 
 ### 4.6 Notifications
@@ -375,6 +379,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - **Bulk-index acceptance:** the first index run from the app on the S22, screen off, 30+ minutes, with the real foreground service and wake lock. Passes if there is no gap of more than 2 minutes between per-minute log lines, throughput never stalls (done count keeps rising, no multi-minute stall), thermal status stays below CRITICAL or the run pauses and resumes at MODERATE, the notification stays up, and pauses behave. Per-photo time is expected to wander between ~650 and ~1300 ms (Appendix A.6); that is not a failure. **Passed 2026-10-24.**
 - **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.** After patch 6.6: D-7 re-run **passed 2026-10-25** (a resumed first index posts its completion notification); the D-7b re-run is pending.
 - **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**).
+- **Viewer (D-10):** swiping, zoom with subsampling (HEIC and a very large photo), missing files on resume, info panel, actions, rotation, process death, revoked access and the log check. **Passed 2026-10-25.**
 - **Release build check:** the R8 build loads the model, embeds one photo and one query, and every screen opens.
 
 ---
@@ -528,3 +533,6 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Index key | Constant quantization string | Tag from the model file's SHA-256 | A new file under the same model ID must not mix vectors with the old one (patch 5.4) |
 | Viewer runtime version | Store it in `index_metadata` | Show the runtime in use | No schema change; the version is informational and not part of the index key (slice 7 planning) |
 | Viewer photo details | Add a per-ID lookup to `PhotoCatalog` | `:data`-only `MediaDetailsSource` | Only the Viewer needs it; no contract change, `:domain` untouched (slice 7 planning) |
+| Viewer title | "Photo"; date taken; position counter | No title | The generic word looked odd; a date needs a lookup per page and a counter shifts as missing photos drop out (patch 7.1) |
+| Compose list keys | Domain types such as `MediaId` | Bundle-storable values only (`id.value`) | A `MediaId` pager key compiled and passed every JVM test, then crashed the Viewer on open (slice 7; rule in `AGENTS.md`) |
+| Coroutine tests | Real `delay` and waiting on state flags | Test scheduler, wait on the asserted event | A flag set before the run started made a coordinator test fail 2 runs in 3 (patch 7.2; rule in `AGENTS.md`) |

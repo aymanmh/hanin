@@ -1,8 +1,9 @@
 # Slice 8: Onboarding and model download
 
-**Prerequisites:** slices 0–7. **Next:** slice 9.
+**Prerequisites:** slices 0–7, patches 7.1–7.2 (slice 7 closed 2026-10-25). **Next:** slice 9.
 
 ## Read first
+- `AGENTS.md` (hard rules, including Bundle-storable Compose keys and deterministic coroutine tests, both added after slice 7)
 - `spec.md` §3.1, §4.1 (partial-access banner), §4.2
 - `runtime-behaviour.md` §2 (ABORTED), §4.1, §5 (all), §6.1, §6.3
 - `code-contracts.md` §1.5a (`ModelDownloadPrefs`), §2.1, §4 (`onboarding_done`, `battery_exemption_asked`, `mobile_data_allowed_for_download`)
@@ -23,7 +24,7 @@ A fresh install gets from zero to indexing without adb: permission, model downlo
 **`:app` onboarding flow** (shown until `onboarding_done`)
 1. Photo permission (both permissions together). Explains why; handles "Select photos".
 2. Model: "Download (388 MB) from Hugging Face. This is the only time the app uses the internet." Wi-Fi by default; on mobile data, ask with the size. Progress, pause/resume via WorkManager, errors with retry. "Import from file" alternative.
-3. Excluded folders (optional): folders with counts, nothing excluded by default, Skip.
+3. Excluded folders (optional): folders with counts, nothing excluded by default, Skip. List keys are the bucket ID (`Long`), as in the search screen's folder sheet.
 4. Notifications permission (`POST_NOTIFICATIONS` at runtime), then the battery-optimization exemption with a one-paragraph reason. Declining is allowed; `battery_exemption_asked` is stored.
 5. Start: starts `FIRST_INDEX`, lands on Home with the banner. The ETA follows the range-then-single rule.
 
@@ -31,7 +32,7 @@ A fresh install gets from zero to indexing without adb: permission, model downlo
 - Failure notifications on `indexing_done` for model missing and photo permission lost (`runtime-behaviour.md` §6.3).
 - Android 14+ partial access: persistent banner on Home and Results "Only N photos are searchable" with **Select more** (re-request) and **Grant full access** (app settings). Access is re-checked on every resume; a change triggers an `APP_OPEN` run.
 - Re-ask for the battery exemption in context: when the Samsung delay flag (slice 5) is set and the exemption is missing.
-- Model-missing state anywhere: a clear screen/banner with Download and Import. This replaces the slice-6 message that points to the developer tools (release builds have none) and the banner's `MODEL_MISSING` action.
+- Model-missing state anywhere: a clear screen/banner with Download and Import.
 
 **Dev tools:** keep the external-files model install from slice 2 (useful for testing); add "reset onboarding".
 
