@@ -10,6 +10,7 @@ import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.app.viewer.ResultsSnapshotHolder
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinatorState
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
@@ -61,6 +62,8 @@ class SearchViewModel
         private val searchHistory: SearchHistory,
         private val modelFiles: ModelFiles,
         private val coordinator: IndexingCoordinator,
+        private val snapshots: ResultsSnapshotHolder,
+        private val searchActions: SearchActions,
         @ApplicationContext context: Context,
     ) : ViewModel() {
         private val powerManager = context.getSystemService(PowerManager::class.java)
@@ -79,6 +82,7 @@ class SearchViewModel
             observeHistory()
             observeIndexing()
             observeVectorChanges()
+            observeSearchActions()
             scope.launch {
                 ensurePhotos()
                 refreshCounts()
@@ -138,6 +142,9 @@ class SearchViewModel
         fun onResultOpened() {
             reduce(SearchEvent.ResultOpened)
         }
+
+        /** Stores the grid's current order (name matches first, then semantic) for the Viewer. */
+        fun snapshotForViewer(): Long = snapshots.put(mutableState.value.allItems.map { it.id })
 
         fun onDeleteRecentSearch(query: String) {
             scope.launch { searchHistory.remove(query) }
@@ -268,6 +275,12 @@ class SearchViewModel
         private fun observeVectorChanges() {
             scope.launch {
                 vectorIndex.changes.debounce(COUNT_REFRESH_MS).collect { refreshCounts() }
+            }
+        }
+
+        private fun observeSearchActions() {
+            scope.launch {
+                searchActions.findSimilar.collect { id -> onFindSimilar(id) }
             }
         }
 

@@ -75,7 +75,8 @@ fun SkippedPhotosScreen(onBack: () -> Unit) {
 
                 else -> {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(state.names, key = { it }) { name ->
+                        // Display names are not unique across folders, so index keys are used here.
+                        items(state.names) { name ->
                             ListItem(headlineContent = { Text(name) }, modifier = Modifier.fillMaxWidth())
                             HorizontalDivider()
                         }

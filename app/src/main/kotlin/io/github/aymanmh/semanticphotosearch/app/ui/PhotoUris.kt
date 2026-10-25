@@ -11,13 +11,19 @@ import android.provider.MediaStore
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.Photo
 
+/** Read-only content URI for a photo, on the given volume when it is known. */
+internal fun photoUri(
+    volume: String?,
+    id: MediaId,
+): Uri {
+    val base =
+        volume?.takeIf { it.isNotBlank() }?.let { MediaStore.Images.Media.getContentUri(it) }
+            ?: MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    return ContentUris.withAppendedId(base, id.value)
+}
+
 /** Read-only content URI for a photo, on its own volume when the catalog knows it. */
 internal fun photoUri(
     photo: Photo?,
     id: MediaId,
-): Uri {
-    val base =
-        photo?.volume?.takeIf { it.isNotBlank() }?.let { MediaStore.Images.Media.getContentUri(it) }
-            ?: MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-    return ContentUris.withAppendedId(base, id.value)
-}
+): Uri = photoUri(photo?.volume, id)

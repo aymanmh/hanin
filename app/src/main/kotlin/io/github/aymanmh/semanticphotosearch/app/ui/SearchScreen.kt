@@ -97,7 +97,7 @@ import io.github.aymanmh.semanticphotosearch.domain.MediaId
 fun SearchScreen(
     onOpenSettings: () -> Unit,
     onOpenSkippedPhotos: () -> Unit,
-    onOpenViewer: (MediaId) -> Unit,
+    onOpenViewer: (Long, MediaId) -> Unit,
     showScores: Boolean,
 ) {
     val viewModel: SearchViewModel = hiltViewModel()
@@ -454,7 +454,7 @@ private fun ResultsContent(
     state: SearchUiState,
     viewModel: SearchViewModel,
     onRebuildIndex: () -> Unit,
-    onOpenViewer: (MediaId) -> Unit,
+    onOpenViewer: (Long, MediaId) -> Unit,
     showScores: Boolean,
 ) {
     val gridState = rememberLazyGridState()
@@ -523,7 +523,7 @@ private fun ResultsContent(
                                         viewModel.toggleSelection(item.id)
                                     } else {
                                         viewModel.onResultOpened()
-                                        onOpenViewer(item.id)
+                                        onOpenViewer(viewModel.snapshotForViewer(), item.id)
                                     }
                                 },
                                 onLongClick = { viewModel.toggleSelection(item.id) },
@@ -548,7 +548,7 @@ private fun ResultsContent(
                                             viewModel.toggleSelection(item.id)
                                         } else {
                                             viewModel.onResultOpened()
-                                            onOpenViewer(item.id)
+                                            onOpenViewer(viewModel.snapshotForViewer(), item.id)
                                         }
                                     },
                                     onLongClick = { viewModel.toggleSelection(item.id) },
@@ -574,6 +574,7 @@ private fun PhotoCell(
     onFindSimilar: () -> Unit,
 ) {
     var menuOpen by remember(item.id) { mutableStateOf(false) }
+    var loadFailed by remember(item.id) { mutableStateOf(false) }
     val selected = item.id in state.selectedIds
     Box(
         modifier =
@@ -595,8 +596,18 @@ private fun PhotoCell(
     ) {
         AsyncImage(
             model = photoUri(item.photo, item.id),
-            contentDescription = stringResource(R.string.search_photo_content_description),
-            contentScale = ContentScale.Crop,
+            contentDescription =
+                stringResource(
+                    if (loadFailed) {
+                        R.string.viewer_missing_photo
+                    } else {
+                        R.string.search_photo_content_description
+                    },
+                ),
+            error = painterResource(R.drawable.ic_broken_image),
+            onError = { loadFailed = true },
+            onSuccess = { loadFailed = false },
+            contentScale = if (loadFailed) ContentScale.Fit else ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
         if (showScore) {

@@ -138,6 +138,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.coil.compose)
+    implementation(libs.telephoto.zoomable.image.coil3)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

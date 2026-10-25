@@ -253,6 +253,29 @@
     <string name="skipped_photos_empty">No photos were skipped.</string>
     <string name="skipped_photos_unavailable">The photo library is unavailable.</string>
 
-    <string name="viewer_title">Photo</string>
-    <string name="viewer_placeholder">The viewer arrives in the next step.</string>
+    <string name="viewer_share">Share</string>
+    <string name="viewer_share_title">Share photo</string>
+    <string name="viewer_share_unavailable">No app can share this photo.</string>
+    <string name="viewer_open_with">Open with</string>
+    <string name="viewer_open_with_title">Open with</string>
+    <string name="viewer_open_with_unavailable">No app can open this photo.</string>
+    <string name="viewer_find_similar">Find similar</string>
+    <string name="viewer_info">Info</string>
+    <string name="viewer_missing_photo">This photo is no longer available</string>
+    <string name="viewer_info_title">Info</string>
+    <string name="viewer_info_loading">Loading info…</string>
+    <string name="viewer_info_date_taken">Date taken</string>
+    <string name="viewer_info_size">Size</string>
+    <string name="viewer_info_dimensions">Dimensions</string>
+    <string name="viewer_info_dimensions_value">%1$d × %2$d px</string>
+    <string name="viewer_info_path">Path</string>
+    <string name="viewer_info_model">Model</string>
+    <string name="viewer_info_model_value">%1$s (%2$s)</string>
+    <string name="viewer_info_token_budget">Token budget</string>
+    <string name="viewer_info_backend">Backend</string>
+    <string name="viewer_info_backend_value_gpu">GPU</string>
+    <string name="viewer_info_backend_value_cpu">CPU</string>
+    <string name="viewer_info_runtime">Runtime in use</string>
+    <string name="viewer_info_runtime_value">LiteRT-LM %1$s</string>
+    <string name="viewer_info_not_indexed">Not indexed yet</string>
 </resources>

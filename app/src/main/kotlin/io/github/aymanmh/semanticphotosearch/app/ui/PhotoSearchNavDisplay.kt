@@ -11,6 +11,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import io.github.aymanmh.semanticphotosearch.app.viewer.ViewerScreen
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -24,7 +26,8 @@ data object SkippedPhotos : NavKey
 
 @Serializable
 data class Viewer(
-    val mediaId: Long,
+    val snapshotToken: Long,
+    val startId: Long,
 ) : NavKey
 
 @Composable
@@ -40,7 +43,9 @@ fun PhotoSearchNavDisplay(developerOptions: DeveloperOptions) {
                     SearchScreen(
                         onOpenSettings = { backStack.add(Settings) },
                         onOpenSkippedPhotos = { backStack.add(SkippedPhotos) },
-                        onOpenViewer = { mediaId -> backStack.add(Viewer(mediaId.value)) },
+                        onOpenViewer = { snapshotToken, id ->
+                            backStack.add(Viewer(snapshotToken = snapshotToken, startId = id.value))
+                        },
                         showScores = developerOptions.isAvailable,
                     )
                 }
@@ -55,8 +60,9 @@ fun PhotoSearchNavDisplay(developerOptions: DeveloperOptions) {
                     SkippedPhotosScreen(onBack = { backStack.removeLastOrNull() })
                 }
                 entry<Viewer> { viewer ->
-                    ViewerPlaceholderScreen(
-                        mediaId = viewer.mediaId,
+                    ViewerScreen(
+                        snapshotToken = viewer.snapshotToken,
+                        startId = MediaId(viewer.startId),
                         onBack = { backStack.removeLastOrNull() },
                     )
                 }

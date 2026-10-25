@@ -15,13 +15,18 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,16 +37,22 @@ import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
 
 class IndexingCoordinatorTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun aSecondTriggerWhileARunIsActiveIsDropped() =
-        runBlocking {
-            val h = harness()
-            h.runner.runFactory = { call -> suspended(call.backend) }
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            val firstRunStarted = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                firstRunStarted.complete(Unit)
+                suspended(call.backend)
+            }
             assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
             h.coordinator.state.firstActive()
+            withTimeout(5_000) { firstRunStarted.await() }
 
             h.coordinator.request(IndexTrigger.APP_OPEN)
-            delay(150)
+            runCurrent()
 
             assertEquals(1, h.runner.calls.size)
             h.coordinator.withIndexingStopped { }
@@ -211,19 +222,30 @@ class IndexingCoordinatorTest {
             assertTrue(withTimeout(5_000) { recreated.coordinator.userPaused.firstTrue() })
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun withIndexingStoppedCancelsTheRunAndDropsTriggersWhileItRuns() =
-        runBlocking {
-            val h = harness()
-            h.runner.runFactory = { call -> suspended(call.backend) }
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            val firstRunStarted = CompletableDeferred<Unit>()
+            val secondRunStarted = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                when (h.runner.calls.size) {
+                    1 -> firstRunStarted.complete(Unit)
+                    2 -> secondRunStarted.complete(Unit)
+                }
+                suspended(call.backend)
+            }
+
             assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
             h.coordinator.state.firstActive()
+            withTimeout(5_000) { firstRunStarted.await() }
 
             var callsDuringStop = 0
             h.coordinator.withIndexingStopped {
                 assertFalse(h.coordinator.state.value.active)
                 h.coordinator.request(IndexTrigger.APP_OPEN)
-                delay(150)
+                runCurrent()
                 callsDuringStop = h.runner.calls.size
             }
 
@@ -231,6 +253,7 @@ class IndexingCoordinatorTest {
 
             h.coordinator.request(IndexTrigger.PERIODIC)
             h.coordinator.state.firstActive()
+            withTimeout(5_000) { secondRunStarted.await() }
             assertEquals(2, h.runner.calls.size)
             h.coordinator.withIndexingStopped { }
         }
@@ -539,10 +562,11 @@ class IndexingCoordinatorTest {
             assertEquals(listOf(BackendKind.GPU), h.engine.switched)
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun uCoord14PausedAppOpenRunResumesAndLogsADroppedTrigger() =
-        runBlocking {
-            val h = harness()
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
             h.pauses.set(setOf(PauseReason.BATTERY_SAVER))
             val pauseEmitted = CompletableDeferred<Unit>()
             h.runner.runFactory = { call ->
@@ -564,7 +588,7 @@ class IndexingCoordinatorTest {
                 assertEquals(IndexPhase.PAUSED, h.coordinator.state.value.phase)
 
                 h.coordinator.request(IndexTrigger.APP_OPEN)
-                delay(150)
+                runCurrent()
                 assertEquals(1, h.runner.calls.size)
                 assertTrue(
                     logs.any {
@@ -652,11 +676,16 @@ class IndexingCoordinatorTest {
             assertNull(h.coordinator.progress.value)
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun uCoord17AppOpenDecisionWithoutBulkRequestsAppOpen() =
-        runBlocking {
-            val h = harness()
-            h.runner.runFactory = { call -> suspended(call.backend) }
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            val runStarted = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                runStarted.complete(Unit)
+                suspended(call.backend)
+            }
 
             assertEquals(AppOpenDecision.RequestAppOpen, h.coordinator.appOpenDecision())
             assertFalse(h.runStore.bulkIndexInProgress.first())
@@ -664,10 +693,7 @@ class IndexingCoordinatorTest {
 
             h.coordinator.request(IndexTrigger.APP_OPEN)
             h.coordinator.state.firstActive()
-            // The state turns active just before the run job calls the runner; do not race it.
-            withTimeout(5_000) {
-                while (h.runner.calls.isEmpty()) delay(10)
-            }
+            withTimeout(5_000) { runStarted.await() }
             assertEquals(RunCall(IndexTrigger.APP_OPEN, BackendKind.CPU), h.runner.calls.single())
             h.coordinator.withIndexingStopped { }
         }
@@ -737,6 +763,7 @@ class IndexingCoordinatorTest {
         val serviceStarter: FakeServiceStarter = FakeServiceStarter(),
         val diagnostics: FakeIndexDiagnostics = FakeIndexDiagnostics(),
         val clock: FakeCoordinatorClock = FakeCoordinatorClock(),
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) {
         val coordinator: IndexingCoordinator =
             IndexingCoordinator(
@@ -748,10 +775,11 @@ class IndexingCoordinatorTest {
                 serviceStarter = serviceStarter,
                 diagnostics = diagnostics,
                 clock = clock,
+                dispatcher = dispatcher,
             )
     }
 
-    private fun harness(): Harness = Harness()
+    private fun harness(dispatcher: CoroutineDispatcher = Dispatchers.Default): Harness = Harness(dispatcher = dispatcher)
 
     private fun harness(runStore: FakeIndexRunStore): Harness = Harness(runStore = runStore)
 

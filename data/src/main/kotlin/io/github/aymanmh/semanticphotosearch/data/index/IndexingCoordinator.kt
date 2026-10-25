@@ -21,6 +21,7 @@ import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -80,8 +81,7 @@ sealed interface AppOpenDecision {
  */
 @Singleton
 class IndexingCoordinator
-    @Inject
-    constructor(
+    internal constructor(
         private val runner: IndexingRunner,
         private val runStore: IndexRunStore,
         private val settings: SettingsRepository,
@@ -91,8 +91,37 @@ class IndexingCoordinator
         private val diagnostics: IndexDiagnostics,
         private val stageStats: IndexStageStats = IndexStageStats(),
         private val clock: Clock,
+        dispatcher: CoroutineDispatcher,
     ) : IndexingControl {
-        internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        /**
+         * Production entry point. Tests pass a test-scheduler dispatcher through the internal
+         * constructor so coordinator coroutines run on the test scheduler.
+         */
+        @Inject
+        constructor(
+            runner: IndexingRunner,
+            runStore: IndexRunStore,
+            settings: SettingsRepository,
+            engine: ModelEngine,
+            pauses: PauseConditions,
+            serviceStarter: ServiceStarter,
+            diagnostics: IndexDiagnostics,
+            stageStats: IndexStageStats,
+            clock: Clock,
+        ) : this(
+            runner = runner,
+            runStore = runStore,
+            settings = settings,
+            engine = engine,
+            pauses = pauses,
+            serviceStarter = serviceStarter,
+            diagnostics = diagnostics,
+            stageStats = stageStats,
+            clock = clock,
+            dispatcher = Dispatchers.Default,
+        )
+
+        internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatcher)
         private val controlMutex = Mutex()
         private val activeLock = Any()
 

@@ -1,0 +1,77 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.app.viewer
+
+import io.github.aymanmh.semanticphotosearch.domain.MediaId
+
+/** Width and height as displayed, after applying the photo's orientation. */
+data class ViewerDimensions(
+    val width: Int,
+    val height: Int,
+)
+
+/** Display size: a 90° or 270° orientation swaps the stored width and height (U-VIEW 6). */
+fun viewerDimensions(
+    width: Int,
+    height: Int,
+    orientation: Int,
+): ViewerDimensions =
+    if (orientation == 90 || orientation == 270) {
+        ViewerDimensions(width = height, height = width)
+    } else {
+        ViewerDimensions(width = width, height = height)
+    }
+
+/**
+ * Display path: relative path plus display name. A photo on a volume other than the primary one
+ * shows the volume name first (U-VIEW 7). Shown to the user, never logged.
+ */
+fun viewerPath(
+    relativePath: String?,
+    displayName: String,
+    volume: String,
+): String {
+    val directory = relativePath?.trim('/')?.takeIf { it.isNotEmpty() }
+    val volumePrefix =
+        volume
+            .trim('/')
+            .takeIf { it.isNotEmpty() && it != PRIMARY_VOLUME }
+            ?.let { "$it/" }
+            .orEmpty()
+    return buildString {
+        append(volumePrefix)
+        if (directory != null) {
+            append(directory)
+            append('/')
+        }
+        append(displayName)
+    }
+}
+
+enum class ViewerErrorKind {
+    EXISTENCE,
+    LOAD,
+    INFO,
+    INDEX_QUERY,
+    SHARE,
+    OPEN_WITH,
+}
+
+/**
+ * One Viewer log line (U-VIEW 8): the exception's class name and the media ID only. The throwable's
+ * message and cause chain are deliberately not used: opening a deleted file throws
+ * FileNotFoundException whose message usually contains the full `/storage/…` path.
+ */
+fun viewerErrorLine(
+    kind: ViewerErrorKind,
+    mediaId: MediaId,
+    throwable: Throwable,
+): String =
+    "Viewer error kind=${kind.name.lowercase()} mediaId=${mediaId.value} " +
+        "exception=${throwable.javaClass.simpleName.ifEmpty { throwable.javaClass.name }}"
+
+/** MediaStore's name for the primary external volume; the path helper stays free of Android types. */
+private const val PRIMARY_VOLUME = "external_primary"
