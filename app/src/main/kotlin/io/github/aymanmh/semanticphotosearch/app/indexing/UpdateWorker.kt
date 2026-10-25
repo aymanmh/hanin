@@ -42,21 +42,15 @@ class UpdateWorker
                     Timber.w("Update worker skipped: reason=pending_count_failed")
                     return Result.success()
                 }
-            if (pending == 0) {
-                Timber.i("Update worker skipped: reason=no_pending_photos")
-                return Result.success()
-            }
 
-            if (pending > ESCALATION_THRESHOLD) {
-                coordinator.request(IndexTrigger.PERIODIC)
-                return Result.success()
-            }
-
-            if (pending > FOREGROUND_THRESHOLD) {
-                setForeground(foregroundInfo())
-            }
-
-            coordinator.requestAndAwait(IndexTrigger.PERIODIC)
+            // pending == 0 still requests the run: a deletion-only diff must apply removals and
+            // advance the large-drop confirmation.
+            runUpdate(
+                pending = pending,
+                requestPeriodic = { coordinator.request(IndexTrigger.PERIODIC) },
+                showForeground = { setForeground(foregroundInfo()) },
+                runPeriodic = { coordinator.requestAndAwait(IndexTrigger.PERIODIC) },
+            )
             Timber.i("Update worker finished: pending=%d", pending)
             return Result.success()
         }
@@ -73,9 +67,27 @@ class UpdateWorker
                 ForegroundInfo(IndexingNotifications.WORKER_NOTIFICATION_ID, notification)
             }
         }
-
-        private companion object {
-            const val ESCALATION_THRESHOLD = 500
-            const val FOREGROUND_THRESHOLD = 50
-        }
     }
+
+internal const val UPDATE_ESCALATION_THRESHOLD = 500
+internal const val UPDATE_FOREGROUND_THRESHOLD = 50
+
+/**
+ * The pending-count branch of [UpdateWorker]. Pending `0` still runs the update so a plan with
+ * only removals is applied and the large-drop confirmation advances.
+ */
+internal suspend fun runUpdate(
+    pending: Int,
+    requestPeriodic: suspend () -> Unit,
+    showForeground: suspend () -> Unit,
+    runPeriodic: suspend () -> Boolean,
+) {
+    if (pending > UPDATE_ESCALATION_THRESHOLD) {
+        requestPeriodic()
+        return
+    }
+    if (pending > UPDATE_FOREGROUND_THRESHOLD) {
+        showForeground()
+    }
+    runPeriodic()
+}

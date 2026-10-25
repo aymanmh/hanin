@@ -20,6 +20,7 @@ import io.github.aymanmh.semanticphotosearch.domain.FileNameMatcher
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexedPhoto
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
@@ -371,6 +372,7 @@ class FakeIndexRunStore : IndexRunStore {
     val lastUpdateWrites: MutableList<Long> = mutableListOf()
 
     private val bulk = MutableStateFlow(false)
+    private val bulkTrigger = MutableStateFlow("")
     private val paused = MutableStateFlow(false)
 
     override suspend fun pendingMassRemoval(): PendingMassRemoval? = pending
@@ -420,9 +422,15 @@ class FakeIndexRunStore : IndexRunStore {
 
     override val bulkIndexInProgress: Flow<Boolean> = bulk.asStateFlow()
 
-    override suspend fun setBulkIndexInProgress(value: Boolean) {
+    override val bulkIndexTrigger: Flow<String> = bulkTrigger.asStateFlow()
+
+    override suspend fun setBulkIndexInProgress(
+        value: Boolean,
+        trigger: IndexTrigger?,
+    ) {
         writeCount++
         bulk.value = value
+        bulkTrigger.value = if (value) trigger?.name.orEmpty() else ""
     }
 
     override val userPaused: Flow<Boolean> = paused.asStateFlow()

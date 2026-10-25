@@ -8,6 +8,10 @@ package io.github.aymanmh.semanticphotosearch.domain
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeFailureLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -149,6 +153,91 @@ class RunIndexingTest {
             assertEquals(3, env.embedder.embedCalls)
             assertTrue(progresses.any { it.phase == IndexPhase.PAUSED })
             assertEquals(IndexPhase.DONE, progresses.last().phase)
+        }
+
+    @Test
+    fun uRun13ThermalPauseHoldsAtSevereAndClearsOnlyAtModerate() =
+        runTest {
+            val env = environment(photos = (1L..3L).map { photo(it) })
+            val pauses = RulePauseConditions()
+            val runIndexing =
+                RunIndexing(
+                    catalog = env.catalog,
+                    vectorIndex = env.index,
+                    failureLog = env.failureLog,
+                    engine = env.engine,
+                    embedderFactory = env.factory,
+                    modelFiles = env.modelFiles,
+                    settings = env.settings,
+                    runStore = env.runStore,
+                    pauses = pauses,
+                    clock = env.clock,
+                )
+            pauses.set(PauseSignals(thermalStatus = PauseSignals.THERMAL_STATUS_CRITICAL))
+
+            val progresses = mutableListOf<IndexProgress>()
+            val paused = CompletableDeferred<Unit>()
+            val job =
+                launch {
+                    runIndexing.run(IndexTrigger.PERIODIC, BackendKind.CPU).collect { progress ->
+                        progresses += progress
+                        if (progress.phase == IndexPhase.PAUSED) paused.complete(Unit)
+                    }
+                }
+            paused.await()
+            assertEquals(0, env.embedder.embedCalls)
+
+            pauses.set(PauseSignals(thermalStatus = PauseSignals.THERMAL_STATUS_SEVERE))
+            delay(100)
+            assertEquals(IndexPhase.PAUSED, progresses.last().phase)
+            assertEquals(0, env.embedder.embedCalls)
+
+            pauses.set(PauseSignals(thermalStatus = PauseSignals.THERMAL_STATUS_MODERATE))
+            job.join()
+            assertEquals(IndexPhase.DONE, progresses.last().phase)
+            assertEquals(3, env.embedder.embedCalls)
+        }
+
+    @Test
+    fun uCoord15PausedWorkerRunDoesNotTouchOrRecordTheBoundaryPhoto() =
+        runTest {
+            val env = environment(photos = (1L..3L).map { photo(it) })
+            env.embedder.afterEmbed = {
+                if (env.embedder.embedCalls == 1) {
+                    env.pauses.set(setOf(PauseReason.USER))
+                }
+            }
+
+            val paused = CompletableDeferred<Unit>()
+            val job =
+                launch {
+                    env.runIndexing.run(IndexTrigger.PERIODIC, BackendKind.CPU).collect { progress ->
+                        if (progress.phase == IndexPhase.PAUSED) paused.complete(Unit)
+                    }
+                }
+            paused.await()
+            job.cancelAndJoin()
+
+            assertEquals(listOf(MediaId(3)), env.catalog.readImageCalls)
+            assertTrue(MediaId(2) !in env.catalog.readImageCalls)
+            assertTrue(env.failureLog.entries.isEmpty())
+            assertTrue(env.failureLog.recorded.isEmpty())
+        }
+
+    @Test
+    fun uRun14RemovalOnlyPlanAppliesRemovalsAndNeverLoadsTheEngine() =
+        runTest {
+            val env = environment(photos = listOf(photo(1)))
+            env.seedMatchingMetadata()
+            env.seedIndexed(indexedPhoto(1))
+            env.seedIndexed(indexedPhoto(2))
+
+            val progresses = env.runForTest()
+
+            assertEquals(IndexPhase.DONE, progresses.last().phase)
+            assertEquals(listOf(setOf(MediaId(2))), env.index.deleteCalls)
+            assertTrue(env.engine.useCalls.isEmpty())
+            assertEquals(0, env.embedder.embedCalls)
         }
 
     @Test
@@ -435,5 +524,17 @@ class RunIndexingTest {
         env.pauses.set(emptySet())
         job.join()
         return progresses
+    }
+}
+
+/** A hot pause state with one shared [PauseRule], like the process-wide implementation. */
+private class RulePauseConditions : PauseConditions {
+    private val rule = PauseRule()
+    private val mutable = MutableStateFlow<Set<PauseReason>>(emptySet())
+
+    override val active: Flow<Set<PauseReason>> = mutable
+
+    fun set(signals: PauseSignals) {
+        mutable.value = rule.evaluate(signals)
     }
 }

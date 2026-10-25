@@ -7,20 +7,27 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > **Rev. 2.1 (2026-10-24, patch 5.1):** `bulk_index_in_progress` is cleared only at DONE or ABORTED, never by cancellation (§2); wake lock acquired at service start (§3); failure notifications belong to slice 8 (§6.3); manifest backup attributes confirmed in the merged manifest (§6.2).
 >
 > **Rev. 2.2 (2026-10-24, slice 6 and patches 6.1–6.3):** a GPU run switches the engine to GPU before it starts, and the end-of-run engine rule applies at DONE, ABORTED and cancellation (§1, §2); progress reports the backend that actually ran (§2); DIFFING stores the excluded count (§2); a forced backend mode also sets the UI preload backend (§1).
+>
+> **Rev. 2.3 (2026-10-25, patches 6.4–6.6):**
+> - Pause signals are registered once for the whole process, and one pause state with hysteresis is shared by every run (§3).
+> - App-open runs pause in place; worker-path runs stop on a pause (§1, §3).
+> - Every trigger, drop and pause change is logged (§1).
+> - `bulk_index_trigger` is persisted next to the bulk flag, and a null-intent restart uses the app-open decision (§2).
+> - The periodic worker also runs plans that only remove photos (§1).
 
 ---
 
 ## 1. Who runs indexing
 
-All indexing goes through one `@Singleton IndexingCoordinator` in the app process (it implements `IndexingControl`, `code-contracts.md` §1.5a). It owns a `Mutex`: **at most one run at a time**, whatever started it.
+All indexing goes through one `@Singleton IndexingCoordinator` in the app process (it implements `IndexingControl`, `code-contracts.md` §1.5a). It holds a single active-run slot: **at most one run at a time**, whatever started it. A paused run keeps the slot.
 
 | Trigger | Runs in | Backend (AUTO) | Notes |
 |---|---|---|---|
 | `FIRST_INDEX` (end of onboarding) | `IndexingService` (`specialUse` foreground service) | GPU | Partial wake lock while running |
 | `REINDEX` (token budget changed) | `IndexingService` | GPU | After `ChangeModel` has reset the index |
 | `RETRY_SKIPPED` | `IndexingService` if > 500 photos, else the worker path | GPU / CPU | |
-| `APP_OPEN` | Coroutine in the app's process scope (not a worker) | CPU | The coordinator calls `RunIndexing.pendingCount()` first; above 500 it requests `IndexingService` instead. Otherwise same rules as `PERIODIC` |
-| `PERIODIC` | `UpdateWorker` (WorkManager, every 6 h; charging + idle when `updatesOnlyWhileCharging`) | CPU | The coordinator calls `pendingCount()` first; above 500 it requests `IndexingService`. Calls `setForeground` if the plan has > 50 photos |
+| `APP_OPEN` | Coroutine in the app's process scope (not a worker) | CPU | The coordinator calls `RunIndexing.pendingCount()` first; above 500 it requests `IndexingService` instead. Otherwise same rules as `PERIODIC`, except that it pauses in place (below) |
+| `PERIODIC` | `UpdateWorker` (WorkManager, every 6 h; charging + idle when `updatesOnlyWhileCharging`) | CPU | The coordinator calls `pendingCount()` first; above 500 it requests `IndexingService`. Otherwise the run is requested **even when the count is 0**, so plans that only remove photos (and the large-drop confirmation, §4.4) are applied. An empty plan ends at DONE without loading the engine. Calls `setForeground` if the plan has > 50 photos |
 
 **Escalation rule.** If any update plan (app open, periodic, retry) has **more than 500 photos to embed**, it does not run them on CPU (~5 s/photo on the S22, so > 40 min). It starts `IndexingService` with GPU instead. Typical cause: restored phone, newly mounted SD card, a big camera import.
 
@@ -30,9 +37,29 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 - `UpdateWorker` returns `Result.success()` immediately if a run is active.
 - While `IndexingControl.withIndexingStopped` is running (`ChangeModel`), every trigger is dropped.
 
+**Pausing by run type.**
+
+| Run | On a pause reason (§3) |
+|---|---|
+| Service run (`FIRST_INDEX`, `REINDEX`, any escalated update) | Pauses in place |
+| `APP_OPEN` (coroutine in the app process) | Pauses in place and keeps the run slot. Triggers arriving meanwhile are dropped; the run resumes when no reason is active |
+| Worker path (`PERIODIC`, `RETRY_SKIPPED` ≤ 500) | Stops at the next photo boundary. The boundary photo is neither read nor recorded as a failure, upserted batches stay, and `bulk_index_in_progress` is untouched. The worker returns `Result.success()`. Nothing re-triggers; the next app open or periodic run picks up the rest |
+
+After a worker-path stop, the coordinator returns to idle: no active run, and phase, trigger, backend and progress cleared. The CPU-fallback, escalation-postponed and Samsung-hint flags are kept.
+
 **Backend modes.** `GPU` and `CPU` in Advanced force that backend for every run. In AUTO, if GPU fails to load (`EmbedderLoadException`, surfaced as ABORTED(ENGINE_FAILED)), the coordinator re-runs on CPU, logs it, and shows "Using CPU (slower)" in the banner. A forced mode also sets the backend of the UI engine preload (`GPU` → GPU, otherwise CPU). Until slice 9 adds Advanced, the dev-tools Index panel sets the mode through the same `SettingsRepository` path.
 
 **Engine at run start.** The UI may already hold a CPU engine when a GPU run starts (the app-start preload, `spec.md` §5.2), and `ModelEngine.use` serves whatever is loaded. So the coordinator switches the engine to GPU before each GPU attempt (`code-contracts.md` §1.4). UI queries then use the GPU for the rest of the run.
+
+**Logging.** One log line, with enums and counts only (no names, paths, queries or IDs), for each of:
+- a trigger received, and its source;
+- a trigger dropped or skipped, with the reason (`run_active`, `with_indexing_stopped`, `bulk_index_in_progress`, `service_trigger`, `escalated_to_service`, `escalation_postponed`, `service_start_failed`);
+- a preemption;
+- run start and run end, with the final phase;
+- each change of the active pause-reason set;
+- early returns in `UpdateWorker` and `IndexingService`.
+
+No path from a trigger to a run is silent.
 
 ---
 
@@ -52,17 +79,32 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
 
 - **DIFFING.** Check the model file and access level, read the catalog (§4), check the index metadata, compute `IndexDiff.plan`, apply removals (with the guards in §4.4), then go to INDEXING. A null index metadata row is initialised from the current descriptor; a different key aborts the run (INDEX_MISMATCH). Order of work: re-index edited photos first, then new photos, both newest first. Exact order of checks: `code-contracts.md` §1.9 `RunIndexing`. DIFFING also stores the eligible count, the excluded count (catalog photos in excluded folders) and the access level, which the banner reads.
 - **INDEXING.** Batches of 16. Per photo: read + preprocess → embed → collect. Per batch: one `upsert` transaction (the checkpoint), failures recorded, progress emitted. Cancellation and pause conditions are checked **between photos**. The ETA clock counts active time only. Progress carries the backend that actually embeds (`code-contracts.md` §1.9).
-- **PAUSED.** The run keeps its plan in memory and resumes from the next unprocessed photo. Conditions in §3.
+- **PAUSED.** The run keeps its plan in memory and resumes from the next unprocessed photo. Conditions in §3. Worker-path runs stop instead of pausing (§1).
 - **SWITCHING_BACKEND.** Emitted by `IndexingCoordinator`, not by `RunIndexing`, after a GPU run reaches DONE. The coordinator then applies the engine end rule: if the UI is a user of the engine, `ModelEngine.switchTo(CPU)`; otherwise `release(INDEXER)`. The coordinator then emits the final DONE. `RunIndexing` itself ends at DONE.
-- **DONE.** Store the MediaStore volume versions (§4.3), clear `bulk_index_in_progress`, post the completion notification (first index only), stop the service. Update runs also store `last_update_completed_ms`.
-- **ABORTED.** Nothing is deleted. `bulk_index_in_progress` is cleared, except for an AUTO-mode `ABORTED(ENGINE_FAILED)` on GPU, which is followed by the CPU retry and leaves the flag set until that retry ends. The banner shows the reason with an action (grant permission, re-download model, retry, rebuild index). For a GPU attempt the coordinator applies the same engine end rule as at DONE (without emitting SWITCHING_BACKEND), so no GPU memory is held after an abort; an AUTO `ABORTED(ENGINE_FAILED)` goes straight to the CPU retry instead.
+- **DONE.** Store the MediaStore volume versions (§4.3), clear `bulk_index_in_progress` and `bulk_index_trigger`, post the completion notification for a `FIRST_INDEX` run (including one resumed after a restart), stop the service. Update runs also store `last_update_completed_ms`.
+- **ABORTED.** Nothing is deleted. `bulk_index_in_progress` and `bulk_index_trigger` are cleared, except for an AUTO-mode `ABORTED(ENGINE_FAILED)` on GPU, which is followed by the CPU retry and leaves them set until that retry ends. The banner shows the reason with an action (grant permission, re-download model, retry, rebuild index). For a GPU attempt the coordinator applies the same engine end rule as at DONE (without emitting SWITCHING_BACKEND), so no GPU memory is held after an abort; an AUTO `ABORTED(ENGINE_FAILED)` goes straight to the CPU retry instead.
   - Consequence: a first index that aborts part-way (for example `NO_PERMISSION`) is not resumed as a bulk run on the next app open. The next `APP_OPEN` run sees the remaining photos; above 500 it escalates to the GPU service (§1), so the index still completes. This is intended.
 
 **Persisted state** (DataStore, through `IndexRunStore`, from `code-contracts.md` §4):
-- `bulk_index_in_progress`: set when a service run starts, cleared at DONE or ABORTED. It is never cleared by cancellation (service teardown, scope cancellation, `onDestroy`, `cancelActive()` or process stop), so the next app open restarts the interrupted run. An update run (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED` on the worker path) that is preempted never touches the flag. If true on app open and no run is active, the app restarts the service (the plan is recomputed; writes are idempotent, so nothing is lost but the current batch).
+- `bulk_index_in_progress`: set when a service run starts, cleared at DONE or ABORTED. It is never cleared by cancellation (service teardown, scope cancellation, `onDestroy`, `cancelActive()` or process stop), so the next app open restarts the interrupted run. An update run (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED` on the worker path) that is preempted or stopped for a pause never touches the flag. If true on app open and no run is active, the app restarts the service (the plan is recomputed; writes are idempotent, so nothing is lost but the current batch).
+- `bulk_index_trigger`: the `IndexTrigger` of the service run that set the flag.
+  - It is written in the same DataStore edit as `bulk_index_in_progress = true`, and cleared in the same edit when the flag is cleared. Cancellation leaves both.
+  - A restarted run uses it, so an interrupted `FIRST_INDEX` resumes as `FIRST_INDEX`.
+  - An empty or unknown value with the flag set falls back to `APP_OPEN` as a service run, and this is logged.
 - `user_paused`: survives process death. A restarted service with `user_paused = true` goes straight to PAUSED(USER).
 
-**Process death.** `IndexingService` returns `START_STICKY`. On restart (null intent) it behaves like the app-open check above.
+**App-open decision.** One decision (`IndexingCoordinator.appOpenDecision()`) serves both the app-open check and a restarted service:
+- indexing stopped → nothing;
+- a run is active → nothing (a trigger would be dropped);
+- `bulk_index_in_progress` true → resume the service run with the persisted trigger;
+- otherwise → request `APP_OPEN`.
+
+**Process death.** `IndexingService` returns `START_STICKY`. On a restart with a null intent it applies the app-open decision:
+- resume → the service runs it itself;
+- request `APP_OPEN` → it hands the trigger to the coordinator and stops itself;
+- nothing → it stops itself.
+
+Service teardown (`onDestroy`) cancels only a run the service itself owns, never a run it handed to the coordinator.
 
 **Cancellation and the engine.** A cancelled GPU run (service teardown, `cancelActive()`, `withIndexingStopped`) also applies the engine end rule, under `NonCancellable`. When the UI is a user this can mean loading CPU (up to ~7 s) before the cancellation completes; `withIndexingStopped` waits for it.
 
@@ -79,9 +121,18 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
 
 - Several conditions can be true at once; the run resumes only when **none** are. The banner shows the most important one (USER > LOW_BATTERY > BATTERY_SAVER > THERMAL).
 - The partial wake lock is acquired when the service starts, so it also covers DIFFING. It is released for USER, LOW_BATTERY and BATTERY_SAVER pauses and kept for a THERMAL pause.
-- Listeners are registered by `IndexingService` at runtime (`ACTION_POWER_CONNECTED`, `ACTION_BATTERY_CHANGED`, `ACTION_POWER_SAVE_MODE_CHANGED`, thermal listener). No manifest receivers. They feed the `PauseConditions` implementation.
+- **Signals belong to the whole process, not to the service.**
+  - `AndroidPauseSignalSource`, a singleton started from `PhotoSearchApp.onCreate`, registers the receivers (`ACTION_BATTERY_CHANGED`, `ACTION_POWER_CONNECTED`, `ACTION_POWER_DISCONNECTED`, `ACTION_POWER_SAVE_MODE_CHANGED`, with `RECEIVER_NOT_EXPORTED`) and the thermal listener **once**, and keeps them for the life of the process.
+  - At registration it seeds every value: `isPowerSaveMode`, battery level and plugged state from the sticky `ACTION_BATTERY_CHANGED` intent, `currentThermalStatus`, and `user_paused`.
+  - No manifest receivers. `IndexingService` registers nothing itself; it only manages the wake lock.
+  - Reason: before patch 6.4 the listeners lived only while the service ran. An `APP_OPEN` run could pause on a Battery Saver value read at process start and never see Saver turn off, so it held the run slot until the process died (found during D-9).
+- **One pause state with hysteresis for the whole process.** `PauseConditions.active` is backed by a single `PauseRule` and exposed as a hot `StateFlow` on a process-lifetime scope.
+  - Hysteresis (CRITICAL → MODERATE, 15% → 20%) therefore holds across `RunIndexing`'s per-photo checks.
+  - The banner and every run read the same state.
+  - A paused run waits with `active.first { it.isEmpty() }`; it does not poll.
 - The service stays in the foreground while paused, with the reason in the notification.
-- Worker runs don't pause: WorkManager stops them when their constraints fail; they checkpoint and end, and the next trigger resumes.
+- **Worker-path runs don't pause; they stop** at the next photo boundary when a pause reason appears (§1, "Pausing by run type"). WorkManager also stops them when their constraints fail. Either way they checkpoint and end, and the next trigger resumes.
+- The banner shows a pause reason only while a run is active.
 
 ---
 
@@ -233,7 +284,7 @@ Not declared: `RECEIVE_BOOT_COMPLETED` (an interrupted bulk index resumes on the
 | Channel | Importance | Used for |
 |---|---|---|
 | `indexing` | Low (silent) | Bulk-index progress, pause reasons, large update batches, model download |
-| `indexing_done` | Default | First-index completion, failures that need the user (model missing, permission lost). Failure notifications are implemented in slice 8, not slice 5. |
+| `indexing_done` | Default | First-index completion (also after a resumed first index), failures that need the user (model missing, permission lost). Failure notifications are implemented in slice 8, not slice 5. |
 
 ### 6.4 R8 keep rules (`app/proguard-rules.pro`)
 

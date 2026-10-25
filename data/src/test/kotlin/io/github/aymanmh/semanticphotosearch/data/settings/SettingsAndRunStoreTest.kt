@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
@@ -123,5 +125,19 @@ class SettingsAndRunStoreTest {
             assertEquals(false, runStore.userPaused.first())
             runStore.setUserPaused(true)
             assertEquals(true, runStore.userPaused.first())
+        }
+
+    @Test
+    fun uSet5BulkIndexTriggerRoundTripsAndDefaultsToEmpty() =
+        runBlocking {
+            assertEquals("", runStore.bulkIndexTrigger.first())
+
+            runStore.setBulkIndexInProgress(true, IndexTrigger.FIRST_INDEX)
+            assertEquals(true, runStore.bulkIndexInProgress.first())
+            assertEquals(IndexTrigger.FIRST_INDEX.name, runStore.bulkIndexTrigger.first())
+
+            runStore.setBulkIndexInProgress(false)
+            assertFalse(runStore.bulkIndexInProgress.first())
+            assertEquals("", runStore.bulkIndexTrigger.first())
         }
 }

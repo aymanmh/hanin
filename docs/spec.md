@@ -9,6 +9,13 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 2.5 (2026-10-24, after the slice 5 device checks):** D-6, D-7, D-7b, D-8 verified. Measured figures replace estimates: the first index on the S22 runs at about 650 ms/photo at the start and about 0.9 s on average, so ~2.5 h per 10k photos (§4.2, §6.5); a UI query on the GPU waits ~0.65–1.3 s behind an image (§5.2); the 0.18.1 CPU is ~4.7x faster than in the spike, so the "CPU ~13x slower" rationale is superseded (§3.3). Appendix A.1 gains the S22 quality baselines, A.5 is filled in, A.6 records the D-6 run. Open: where the extra ~250 ms/photo goes (patch 5.2, `slices/05-2-diagnostics-patch.md`) and sustained CPU speed (§11).
 >
 > **Rev. 2.6 (2026-10-24, slice 6 and patches 6.1–6.3):** Home and Results are one screen (§4.3); Open with is single-photo and a year-only query shows no year chip (§4.4); banner counts defined (§4.3); the UI engine preload, the switch to GPU at the start of a GPU run and the engine cleanup at every run end (§5.2); only the 70-token index key is calibrated (§5.4). D-6c runs through a dev-tools backend selector until slice 9 (§11).
+>
+> **Rev. 2.7 (2026-10-25, patches 6.4–6.6, after D-9):**
+> - Pause signals and the pause state belong to the whole process (§6.7). App-open runs pause in place; worker runs stop and resume on the next trigger.
+> - An interrupted bulk run resumes with its original trigger (§6.5).
+> - Periodic runs also apply removals (§6.8).
+> - Triggers and pause changes are logged (§7).
+> - New rules 15–16 (§10). D-8b is open and D-7/D-7b are to be re-run (§11, §12).
 
 ## Document set
 
@@ -23,6 +30,7 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 | `slices/00…09-*.md` | One build slice each, in order: skeleton, domain core, (1a) release signing, embedder, storage, indexing core, background indexing, search UI, viewer, onboarding and model download, settings and release |
 | `slices/05-2-diagnostics-patch.md` | Patch 5.2: per-stage timing and pause logging, between slices 5 and 6 |
 | Patches 6.1–6.3 | Slice 6 follow-ups (search screen rules, banner counts, engine at run start and end). No separate file; recorded in `slices/06-search-ui.md` |
+| `slices/06-4-6-6-battery-saver-patches.md` | Patches 6.4–6.6: pause signals for the whole process, pause hysteresis, restart after process death, deletion-only worker runs (found during D-9) |
 
 The companion documents are more detailed than this one. If one disagrees with `spec.md` in its own area, the companion wins and the disagreement is a bug to report.
 
@@ -121,6 +129,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
   - current thermal state (a warm phone starts slower)
   - pause/resume
   - "N photos skipped": tap for a plain list
+- The banner shows a pause reason only while a run is active (a stopped worker run leaves no pause on screen).
 
 ### 4.4 Results
 - Grid of the top 100, **relevance order only** (no date sort).
@@ -140,7 +149,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Missing or deleted files: placeholder, skipped when swiping.
 
 ### 4.6 Notifications
-- Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes. Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
+- Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes, including a first index that was interrupted and resumed (§6.5). Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
 
 ### 4.7 Settings
 - Excluded folders.
@@ -242,7 +251,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - A failure table counts attempts; after **3** a photo is skipped. It is retried when its `generation_modified` changes, on a reindex, or via "Retry skipped".
 
 ### 6.5 First bulk index
-- `specialUse` foreground service (the `dataSync`/`mediaProcessing` types have a 6-hour cap on Android 15+), partial wake lock, battery-optimization exemption. `START_STICKY`; an interrupted run resumes on the next app open. The persisted "bulk index in progress" flag is cleared only when a run reaches DONE or ABORTED, never by cancellation (service teardown, force-stop, process death), so an interrupted run is always restarted.
+- `specialUse` foreground service (the `dataSync`/`mediaProcessing` types have a 6-hour cap on Android 15+), partial wake lock, battery-optimization exemption. `START_STICKY`; an interrupted run resumes on the next app open. The persisted "bulk index in progress" flag is cleared only when a run reaches DONE or ABORTED, never by cancellation (service teardown, force-stop, process death), so an interrupted run is always restarted. The run's trigger is persisted with the flag, so a restarted first index is still a first index and posts its completion notification (patch 6.6).
 - **Expected duration (S22, GPU, 70 tokens): about 0.65 s/photo at the start and about 0.9 s on average over the first 47 minutes of the D-6 run, so ~2.5 h for 10k photos** (6091 photos ≈ 1.5 h). The spike's "~1.1 h cold, ~2 h sustained" was optimistic. Throughput is not a clean "one step at ~6 minutes": it follows a sawtooth with a ~10-minute period (about 650 → 1040 ms, then back to ~650 ms), and later plateaus sit higher (1200–1300 ms). Not purely thermal: one window reached ~2 s/photo at thermal status 0. The app adds no throttling of its own. Details: Appendix A.6.
 - The E-1 eval embeds at 404 ms median, so the part of the ~650 ms start that is not the embed call is under investigation (patch 5.2, §11).
 
@@ -255,11 +264,14 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 ### 6.7 Auto-pause
 - Thermal status **CRITICAL** (resume at MODERATE or lower), battery < 15% while not charging, Battery Saver on, or the user. The service stays alive while paused.
 - The S22 never went above status 2 in the spike's 30 minutes and never above status 1 in the 47-minute D-6 run, so the thermal pause is a safety net. Thermal status does not predict speed.
+- Pause signals (Battery Saver, battery, thermal, user) are tracked for the whole life of the app process, not only while the service runs, and are read from the system when the process starts. One pause state is shared by every run, so hysteresis holds across checks (patches 6.4–6.5).
+- Service runs and app-open runs pause in place and resume by themselves. Background worker runs stop instead; the next app open or periodic run continues the work.
 
 ### 6.8 Updates
 - On app open, plus a periodic WorkManager job (every 6 h; charging + idle by default), on CPU.
 - More than 50 photos → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** (The threshold was set for ~5 s/photo CPU. With 0.18.1 at ~1.1 s/photo, 500 photos take ~9 minutes; keep 500 until sustained CPU speed is measured, §11.)
-- One run at a time; extra triggers are dropped.
+- A periodic run with nothing to embed still runs its diff, so deletions and folder exclusions are applied without opening the app (patch 6.6).
+- One run at a time; extra triggers are dropped, and each drop is logged with its reason.
 - Photos deleted between runs may briefly appear in results; the UI tolerates missing files.
 - **Samsung:** detect delayed updates and point the user to battery "Unrestricted" and the Sleeping-apps lists (dontkillmyapp.com).
 
@@ -270,6 +282,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Timber with a rotating file log, exportable from About.
 - **Never log** photo content, queries, file paths or file names.
 - During bulk indexing, log per-minute median ms/photo, thermal status and thermal headroom (`PowerManager.getThermalHeadroom()`). Battery temperature is too coarse to rely on. Patch 5.2 adds the per-stage split (read + preprocess, embed, upsert) and pause/resume transitions with their reason.
+- Every trigger received, dropped or skipped (with the reason), every run start and end, and every change of the pause reasons is logged, with enums and counts only (patch 6.4). No path from a trigger to a run is silent.
 - No analytics, no crash reporting service, no network besides the model download.
 
 ---
@@ -294,6 +307,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Local script, in order: `check` → `assembleRelease` → sign with the local keystore → `apksigner verify` → tag `vX.Y.Z` and push → `gh release create` with a **stable APK asset name** plus its SHA-256. The tag comes last.
 - `versionName` from the tag; `versionCode` computed and always increasing.
 - Same signing key forever. **The keystore is backed up offline**; losing it means Obtainium users can never update.
+- The signing properties are trimmed when read, so stray whitespace in `~/.gradle/gradle.properties` does not break the build (patch 6.5).
 - Dependencies updated manually.
 
 ---
@@ -323,6 +337,8 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 12. No paths, names or queries in logs.
 13. No network use except the model download.
 14. `bulk_index_in_progress` is cleared only at DONE or ABORTED, never by cancellation (`runtime-behaviour.md` §2).
+15. Pause state is process-wide and seeded at process start. It is never tied to the service's lifetime, and hysteresis holds across checks (`runtime-behaviour.md` §3).
+16. No trigger is dropped or skipped silently; each drop is logged with its reason (`runtime-behaviour.md` §1).
 
 ### Accepted risks
 - Battery drain of a ~2.5 h GPU index on battery is unmeasured; the 15% auto-pause is the guard.
@@ -341,6 +357,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 6. **Per-photo overhead in the service.** E-1 embeds at 404 ms median, the D-6 run started at ~650 ms with thermal 0. Likely cause: decoding real 12 MP+ photos (the eval images are small and pre-scaled); less likely: upsert, cache rebuild, service path. Patch 5.2 splits the timing. If read + preprocess dominates, try a smaller long side (768 or 512 px) and re-run E-1 to price the quality cost.
 7. **Sustained CPU speed** (10-minute CPU run on 0.18.1). Decides whether the 500-photo escalation threshold (§6.8) and the CPU-only story in §3.3 change. Measured by D-6c, which uses the dev-tools backend selector (patch 6.1) until Advanced exists in slice 9.
 8. The ~10-minute sawtooth of the GPU throughput (Appendix A.6) is observed, not explained. Only revisit if patch 5.2 shows it comes from our own stages.
+9. **Device checks after patches 6.4–6.6:** D-8b (pausing outside the service, hysteresis), then D-7 and D-7b again (persisted bulk trigger, service teardown cancels only its own run). The D-9 findings are still to be recorded.
 
 ---
 
@@ -348,7 +365,8 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 - **LiteRT-LM 0.18.1 quick check (before building on it):** on the S22, load GPU and CPU, embed the 200-photo eval set through the real preprocessor (1024 px JPEG) and the queries. Recall@10 and MRR within ~1 point of the spike's figures for the same device and backend, ms/photo not clearly worse. Also confirm the downloaded model file matches the pinned SHA-256. **Passed 2026-10-24.**
 - **Bulk-index acceptance:** the first index run from the app on the S22, screen off, 30+ minutes, with the real foreground service and wake lock. Passes if there is no gap of more than 2 minutes between per-minute log lines, throughput never stalls (done count keeps rising, no multi-minute stall), thermal status stays below CRITICAL or the run pauses and resumes at MODERATE, the notification stays up, and pauses behave. Per-photo time is expected to wander between ~650 and ~1300 ms (Appendix A.6); that is not a failure. **Passed 2026-10-24.**
-- **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.**
+- **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24**; to be re-run after patch 6.6, with a resumed first index also posting its completion notification.
+- **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Pending.**
 - **Release build check:** the R8 build loads the model, embeds one photo and one query, and every screen opens.
 
 ---
@@ -466,3 +484,8 @@ Source: the per-minute diagnostics log. 6091 photos to index; the run covered ~4
 | Banner counts | Derived from eligible, indexed and skipped | Excluded count stored at diff; pending from progress while running, clamped at 0 | Excluded cannot be derived; pending could go negative (patch 6.1) |
 | Scoring keys | 70 and 140 tokens both known | Only 70 known; others use defaults with a warning | 140 is uncalibrated until E-2 (patch 6.1) |
 | Engine at GPU run start | Rely on `use(INDEXER, GPU)` | Coordinator `switchTo(GPU)` first; end rule at every run end | `use` serves whatever is loaded, so the CPU preload made GPU runs embed on CPU, and aborts left GPU loaded (patches 6.2–6.3) |
+| Pause signals | Registered by `IndexingService` | Registered for the whole process, seeded at start | App-open runs outside the service read a stale Battery Saver value and could stay paused until the process died (D-9 finding, patch 6.4) |
+| Worker run on a pause | Sit paused inside the worker | Stop at the next photo boundary | A paused worker wastes its execution window; the next trigger resumes (patch 6.4) |
+| Pause hysteresis | A new rule per check | One hot state for the process | Hysteresis was lost between per-photo checks (patch 6.5) |
+| Restart after process death | Restart as an `APP_OPEN` service run | Same app-open decision, persisted bulk trigger | Keeps the first-index notification and avoids needless GPU runs (patch 6.6) |
+| Periodic run with nothing to embed | Skip | Run the diff | Removals and the large-drop confirmation were never applied by the worker (patch 6.6) |

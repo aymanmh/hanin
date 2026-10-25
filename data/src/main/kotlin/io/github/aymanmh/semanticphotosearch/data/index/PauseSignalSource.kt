@@ -16,5 +16,8 @@ import kotlinx.coroutines.flow.Flow
 interface PauseSignalSource {
     val signals: Flow<PauseSignals>
 
+    /** Current platform values, used as the synchronous seed of the hot pause state. */
+    val current: PauseSignals
+
     fun start()
 }

@@ -71,7 +71,17 @@ interface IndexRunStore {
 
     val bulkIndexInProgress: Flow<Boolean>
 
-    suspend fun setBulkIndexInProgress(value: Boolean)
+    /** Trigger of the interrupted bulk service run, "" when none. */
+    val bulkIndexTrigger: Flow<String>
+
+    /**
+     * Sets the bulk flag and, when [value] is true, the persisted [trigger] in one write. When
+     * [value] is false both the flag and the trigger are cleared.
+     */
+    suspend fun setBulkIndexInProgress(
+        value: Boolean,
+        trigger: IndexTrigger? = null,
+    )
 
     val userPaused: Flow<Boolean>
 

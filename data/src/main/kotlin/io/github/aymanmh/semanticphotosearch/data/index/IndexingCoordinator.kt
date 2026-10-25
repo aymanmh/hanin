@@ -55,6 +55,19 @@ data class IndexingCoordinatorState(
     val samsungDelayHint: Boolean = false,
 )
 
+/** Shared decision for the app-open check, used by `IndexingAppStartup` and a service restart. */
+sealed interface AppOpenDecision {
+    data class ResumeService(
+        val trigger: IndexTrigger,
+    ) : AppOpenDecision
+
+    data object RequestAppOpen : AppOpenDecision
+
+    data object RunActive : AppOpenDecision
+
+    data object Stopped : AppOpenDecision
+}
+
 /**
  * The single owner of indexing runs (`runtime-behaviour.md` §1).
  *
@@ -109,6 +122,17 @@ class IndexingCoordinator
                 return
             }
             scope.launch { dispatch(trigger, fromService = false) }
+        }
+
+        /**
+         * The app-open check shared by `IndexingAppStartup` and a null-intent `IndexingService`
+         * restart. It only decides; the caller runs a local service run or requests `APP_OPEN`.
+         */
+        suspend fun appOpenDecision(): AppOpenDecision {
+            if (stopped) return AppOpenDecision.Stopped
+            if (synchronized(activeLock) { activeRun } != null) return AppOpenDecision.RunActive
+            if (!runStore.bulkIndexInProgress.first()) return AppOpenDecision.RequestAppOpen
+            return AppOpenDecision.ResumeService(persistedBulkTrigger())
         }
 
         /**
@@ -196,12 +220,17 @@ class IndexingCoordinator
                 }
 
                 if (fromService) {
-                    runStore.setBulkIndexInProgress(true)
+                    runStore.setBulkIndexInProgress(true, trigger)
                 } else {
                     if (trigger == IndexTrigger.APP_OPEN && runStore.bulkIndexInProgress.first()) {
-                        Timber.i("Indexing trigger skipped: trigger=%s reason=bulk_index_in_progress", trigger)
+                        val resumeTrigger = persistedBulkTrigger()
+                        Timber.i(
+                            "Indexing trigger skipped: trigger=%s reason=bulk_index_in_progress resume=%s",
+                            trigger,
+                            resumeTrigger,
+                        )
                         mutableState.update { it.copy(escalationPostponed = false) }
-                        startService(trigger)
+                        startService(resumeTrigger)
                         return@withLock null
                     }
 
@@ -259,6 +288,16 @@ class IndexingCoordinator
                 // to start so it can emit the proper ABORTED(CATALOG_FAILED).
                 0
             }
+
+        private suspend fun persistedBulkTrigger(): IndexTrigger {
+            val name = runStore.bulkIndexTrigger.first()
+            val trigger = IndexTrigger.entries.firstOrNull { it.name == name }
+            if (trigger == null) {
+                Timber.w("Indexing bulk trigger missing or unknown; using APP_OPEN")
+                return IndexTrigger.APP_OPEN
+            }
+            return trigger
+        }
 
         private suspend fun updateSamsungHint(pending: Int) {
             val last = runStore.lastUpdateCompletedMs()
@@ -415,7 +454,14 @@ class IndexingCoordinator
                     finalPhase,
                     stoppedForPause,
                 )
-                mutableState.update { it.copy(active = false) }
+                if (stoppedForPause) {
+                    mutableProgress.value = null
+                    mutableState.update {
+                        it.copy(active = false, trigger = null, backend = null, phase = null)
+                    }
+                } else {
+                    mutableState.update { it.copy(active = false) }
+                }
             }
         }
 

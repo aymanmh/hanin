@@ -9,6 +9,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.2 (2026-10-24, after slice 3):** `ModelDownloadPrefs` port (§1.5a, §4); `AbortReason.EMPTY_GALLERY`, so an empty gallery with full access is no longer reported as `CATALOG_FAILED` (§1.9).
 >
 > **Rev. 2.3 (2026-10-24, slice 6 and patches 6.1–6.3):** `RunIndexing` gains the `StageTimings` constructor parameter from patch 5.2 (§1.9); `IndexRunStore.lastExcludedCount` (§1.5a, §4); a GPU run switches the engine to GPU before its first embed, and the end-of-run engine rule applies at DONE, ABORTED and cancellation (§1.4, §1.9); the UI preload (§1.4); `IndexProgress.backend` is the backend that actually ran (§1.9); only calibrated index keys are known to `ScoringConfigProvider` (§1.7).
+>
+> **Rev. 2.4 (2026-10-25, patches 6.4–6.6):** `IndexRunStore` gains `bulkIndexTrigger`, and `setBulkIndexInProgress` gains a `trigger` parameter (§1.5a). New DataStore key `bulk_index_trigger` (§4). `PauseConditions.active` is documented as process-wide with hysteresis (§1.5a). `pendingCount()` no longer gates worker runs when it is 0 (§1.9).
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -310,13 +312,24 @@ interface IndexRunStore {
     suspend fun lastUpdateCompletedMs(): Long                       // 0 = never
     suspend fun setLastUpdateCompletedMs(ms: Long)
     val bulkIndexInProgress: Flow<Boolean>
-    suspend fun setBulkIndexInProgress(value: Boolean)
+    /** Trigger of the service run that set the bulk flag; "" when none (patch 6.6). */
+    val bulkIndexTrigger: Flow<String>
+    /**
+     * `true` writes the flag and [trigger] in one DataStore edit; `false` clears both in one edit.
+     * Cleared only at DONE or ABORTED, never by cancellation (runtime-behaviour.md §2).
+     */
+    suspend fun setBulkIndexInProgress(value: Boolean, trigger: IndexTrigger? = null)
     val userPaused: Flow<Boolean>
     suspend fun setUserPaused(value: Boolean)
 }
 data class PendingMassRemoval(val count: Int, val firstSeenMs: Long)
 
-/** Active pause reasons. Slice 4 binds an always-empty implementation; slice 5 the real one. */
+/**
+ * Active pause reasons. Slice 4 binds an always-empty implementation; slice 5 the real one.
+ * The real implementation is process-wide (patches 6.4–6.5): one hot state with one hysteresis
+ * rule, fed by signals registered for the life of the process and seeded at process start.
+ * Every collector and every `first()` call sees the same state (runtime-behaviour.md §3).
+ */
 interface PauseConditions { val active: Flow<Set<PauseReason>> }
 
 /** Implemented by IndexingCoordinator in :data. */
@@ -522,7 +535,11 @@ class RunIndexing @Inject constructor(
     private val clock: Clock,
     private val stageTimings: StageTimings = StageTimings.NONE,   // patch 5.2
 ) {
-    /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
+    /**
+     * Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException.
+     * Used only for the > 500 escalation and the > 50 foreground decision; a count of 0 does not
+     * skip the run, because the plan may still contain removals (patch 6.6).
+     */
     suspend fun pendingCount(): Int
 
     /** One run: diff, then embed in batches of [batchSize] on [backend], checkpointing after each batch. */
@@ -546,7 +563,7 @@ enum class PauseReason { THERMAL, LOW_BATTERY, BATTERY_SAVER, USER }
 enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MISSING, ENGINE_FAILED, INDEX_MISMATCH }
 ```
 
-`pauses` is the pause input: `run` reads `pauses.active` between photos. It is a constructor dependency (`PauseConditions`), not a `run` parameter and not a raw `Flow<Set<PauseReason>>`.
+`pauses` is the pause input: `run` reads `pauses.active` between photos and, while paused, waits with `active.first { it.isEmpty() }`. It is a constructor dependency (`PauseConditions`), not a `run` parameter and not a raw `Flow<Set<PauseReason>>`. Whether a worker-path run waits or is stopped at that point is decided by `IndexingCoordinator` (`runtime-behaviour.md` §1), not by `RunIndexing`.
 
 `stageTimings` records the per-photo duration of each stage (read + preprocess, embed, and upsert divided by the photos in the batch), measured with the injected `Clock`; it feeds the per-minute diagnostics line (patch 5.2). `StageTimings.NONE` records nothing. `StageTimings` and its stage enum (`IndexStage`) live in `:domain`; their exact member signatures are as built in patch 5.2 and are to be copied here on the next contracts pass.
 
@@ -567,7 +584,7 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
    Below the threshold: clear any pending value and apply.
 6. `setLastEligibleCount(eligible)`, `setLastExcludedCount(catalog photos in excluded folders)`, `setLastAccessLevel(access)`.
-7. **INDEXING:** `toReindex` first, then `toIndex`, via `engine.use(INDEXER, backend)`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
+7. **INDEXING:** `toReindex` first, then `toIndex`, via `engine.use(INDEXER, backend)`. An empty plan goes straight to step 8 without calling `engine.use`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
 
    | Step | Exception | Result |
    |---|---|---|
@@ -579,7 +596,7 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
    | `embedImage` | anything else | `recordFailure(EMBED)` |
 8. **DONE:** `setMediaStoreVersions(catalog.volumeVersions())` (only here, so an interrupted run retries the `!=` comparison). For APP_OPEN, PERIODIC and RETRY_SKIPPED also `setLastUpdateCompletedMs(now)`.
 
-`bulkIndexInProgress` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
+`bulkIndexInProgress`, `bulkIndexTrigger` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
 
 #### `ChangeModel`
 
@@ -720,6 +737,7 @@ File: `settings.preferences_pb`.
 | `onboarding_done` | Boolean | false | `onboardingDone` |
 | `battery_exemption_asked` | Boolean | false | `batteryExemptionAsked` |
 | `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
+| `bulk_index_trigger` | String | "" | `IndexRunStore.bulkIndexTrigger`: an `IndexTrigger` name, written and cleared together with `bulk_index_in_progress` (patch 6.6) |
 | `user_paused` | Boolean | false | `IndexRunStore.userPaused`: survives process death |
 | `model_file_sha256` | String | "" | Last verified hash of the installed model file (`ModelFilesImpl`) |
 | `mediastore_versions` | `Set<String>` | empty | `IndexRunStore.mediaStoreVersions`: `volume=version` pairs (`runtime-behaviour.md` §4.3) |
@@ -731,7 +749,7 @@ File: `settings.preferences_pb`.
 | `last_update_completed_ms` | Long | 0 | `IndexRunStore.lastUpdateCompletedMs` (Samsung delay hint) |
 | `mobile_data_allowed_for_download` | Boolean | false | `ModelDownloadPrefs.mobileDataAllowed`: user approved the model download on mobile data |
 
-`visionTokens` changes only through `ChangeModel`, never by writing the key directly. The indexing keys (`bulk_index_in_progress`, `user_paused`, `mediastore_versions`, `pending_mass_removal*`, `last_*`) are accessed only through `IndexRunStore`; `mobile_data_allowed_for_download` only through `ModelDownloadPrefs`.
+`visionTokens` changes only through `ChangeModel`, never by writing the key directly. The indexing keys (`bulk_index_in_progress`, `bulk_index_trigger`, `user_paused`, `mediastore_versions`, `pending_mass_removal*`, `last_*`) are accessed only through `IndexRunStore`; `mobile_data_allowed_for_download` only through `ModelDownloadPrefs`.
 
 ---
 
@@ -746,3 +764,4 @@ File: `settings.preferences_pb`.
 | Engine concurrency | embed calls concurrent (engine is thread-safe); shared lease vs exclusive lease for close/switch/unload |
 | Debounce | 200 ms (in the ViewModel) |
 | Use-case location | `:domain`, against port interfaces (§1.5a) |
+| Pause state | One hot `StateFlow` per process with one hysteresis rule; signals registered once at process start (patches 6.4–6.5) |

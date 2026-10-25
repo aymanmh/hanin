@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
@@ -43,6 +44,7 @@ class IndexingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var ownsRun: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -77,6 +79,12 @@ class IndexingService : Service() {
             }
         }
 
+        if (intent == null) {
+            startInForeground()
+            scope.launch { handleNullIntent() }
+            return START_STICKY
+        }
+
         startInForeground()
         acquireWakeLock()
 
@@ -94,11 +102,41 @@ class IndexingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        coordinator.cancelActive()
+        if (ownsRun) coordinator.cancelActive()
         scope.cancel()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
+    }
+
+    /** `START_STICKY` restart: use the same decision as the app-open check. */
+    private suspend fun handleNullIntent() {
+        when (val decision = coordinator.appOpenDecision()) {
+            is AppOpenDecision.ResumeService -> {
+                Timber.i("Indexing service restart: trigger=%s", decision.trigger)
+                acquireWakeLock()
+                runJob = scope.launch { runUntilFinished(decision.trigger) }
+            }
+
+            AppOpenDecision.RequestAppOpen -> {
+                Timber.i("Indexing service restart: requesting APP_OPEN")
+                coordinator.request(IndexTrigger.APP_OPEN)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+
+            AppOpenDecision.RunActive -> {
+                Timber.i("Indexing service restart skipped: reason=run_active")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+
+            AppOpenDecision.Stopped -> {
+                Timber.i("Indexing service restart skipped: reason=with_indexing_stopped")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     private suspend fun runUntilFinished(trigger: IndexTrigger) {
@@ -107,6 +145,7 @@ class IndexingService : Service() {
             stopSelf()
             return
         }
+        ownsRun = true
 
         val progressJob =
             scope.launch {
@@ -133,10 +172,11 @@ class IndexingService : Service() {
         userPauseJob.cancel()
 
         val final = coordinator.progress.value
-        if (trigger == IndexTrigger.FIRST_INDEX && final?.phase == IndexPhase.DONE) {
+        if (final != null && shouldNotifyCompletion(trigger, final.phase)) {
             notifyCompletion(final)
         }
         Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
+        ownsRun = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         releaseWakeLock()
         stopSelf()
@@ -242,3 +282,9 @@ class IndexingService : Service() {
         }
     }
 }
+
+/** The first index posts the completion notification; resumed bulk runs keep their trigger. */
+internal fun shouldNotifyCompletion(
+    trigger: IndexTrigger,
+    phase: IndexPhase?,
+): Boolean = trigger == IndexTrigger.FIRST_INDEX && phase == IndexPhase.DONE

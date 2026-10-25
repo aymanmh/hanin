@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PendingMassRemoval
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import kotlinx.coroutines.flow.Flow
@@ -106,9 +107,17 @@ class IndexRunStoreImpl
         override val bulkIndexInProgress: Flow<Boolean> =
             data.map { it[PreferencesKeys.bulkIndexInProgress] ?: false }.distinctUntilChanged()
 
-        override suspend fun setBulkIndexInProgress(value: Boolean) {
+        override val bulkIndexTrigger: Flow<String> =
+            data.map { it[PreferencesKeys.bulkIndexTrigger].orEmpty() }.distinctUntilChanged()
+
+        override suspend fun setBulkIndexInProgress(
+            value: Boolean,
+            trigger: IndexTrigger?,
+        ) {
             dataStore.edit { preferences ->
                 preferences[PreferencesKeys.bulkIndexInProgress] = value
+                preferences[PreferencesKeys.bulkIndexTrigger] =
+                    if (value) trigger?.name.orEmpty() else ""
             }
         }
 

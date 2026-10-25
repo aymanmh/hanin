@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import timber.log.Timber
@@ -614,11 +615,6 @@ class IndexingCoordinatorTest {
                 h.coordinator.state.firstIdle()
 
                 assertFalse(continuedAfterPause.get())
-                assertEquals(
-                    IndexPhase.PAUSED,
-                    h.coordinator.progress.value
-                        ?.phase,
-                )
                 assertTrue(h.runStore.bulkIndexInProgress.first())
                 assertEquals(
                     listOf(RunCall(IndexTrigger.PERIODIC, BackendKind.CPU)),
@@ -632,6 +628,87 @@ class IndexingCoordinatorTest {
             } finally {
                 Timber.uproot(tree)
             }
+        }
+
+    @Test
+    fun uCoord16WorkerStopClearsProgressAndPhase() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    emit(paused(call.backend, PauseReason.BATTERY_SAVER))
+                    awaitCancellation()
+                }
+            }
+
+            assertTrue(h.coordinator.requestAndAwait(IndexTrigger.PERIODIC))
+            h.coordinator.state.firstIdle()
+
+            assertFalse(h.coordinator.state.value.active)
+            assertNull(h.coordinator.state.value.phase)
+            assertNull(h.coordinator.state.value.trigger)
+            assertNull(h.coordinator.state.value.backend)
+            assertNull(h.coordinator.progress.value)
+        }
+
+    @Test
+    fun uCoord17AppOpenDecisionWithoutBulkRequestsAppOpen() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call -> suspended(call.backend) }
+
+            assertEquals(AppOpenDecision.RequestAppOpen, h.coordinator.appOpenDecision())
+            assertFalse(h.runStore.bulkIndexInProgress.first())
+            assertEquals("", h.runStore.bulkIndexTrigger.first())
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            h.coordinator.state.firstActive()
+            assertEquals(RunCall(IndexTrigger.APP_OPEN, BackendKind.CPU), h.runner.calls.single())
+            h.coordinator.withIndexingStopped { }
+        }
+
+    @Test
+    fun uCoord18NullIntentResumesPersistedFirstIndexAndClearsBothKeys() =
+        runBlocking {
+            val h = harness()
+            h.runStore.setBulkIndexInProgress(true, IndexTrigger.FIRST_INDEX)
+
+            assertEquals(
+                AppOpenDecision.ResumeService(IndexTrigger.FIRST_INDEX),
+                h.coordinator.appOpenDecision(),
+            )
+
+            h.runner.runFactory = { call -> flowOf(done(call.backend)) }
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstIdle()
+
+            assertFalse(h.runStore.bulkIndexInProgress.first())
+            assertEquals("", h.runStore.bulkIndexTrigger.first())
+            assertEquals(
+                listOf(RunCall(IndexTrigger.FIRST_INDEX, BackendKind.GPU)),
+                h.runner.calls,
+            )
+        }
+
+    @Test
+    fun uCoord19CancellationKeepsThePersistedBulkTrigger() =
+        runBlocking {
+            val h = harness()
+            h.runner.runFactory = { call -> suspended(call.backend) }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+            assertTrue(h.runStore.bulkIndexInProgress.first())
+            assertEquals(IndexTrigger.FIRST_INDEX.name, h.runStore.bulkIndexTrigger.first())
+
+            h.coordinator.scope.cancel()
+            withTimeout(5_000) {
+                h.coordinator.state.first { !it.active }
+            }
+
+            assertTrue(h.runStore.bulkIndexInProgress.first())
+            assertEquals(IndexTrigger.FIRST_INDEX.name, h.runStore.bulkIndexTrigger.first())
         }
 
     private class RecordingTree(

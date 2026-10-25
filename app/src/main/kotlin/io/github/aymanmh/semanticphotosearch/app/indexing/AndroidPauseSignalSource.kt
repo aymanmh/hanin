@@ -39,6 +39,8 @@ class AndroidPauseSignalSource
 
         override val signals: Flow<PauseSignals> = state.signals
 
+        override val current: PauseSignals get() = state.current
+
         private var receiver: BroadcastReceiver? = null
         private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
         private var started: Boolean = false

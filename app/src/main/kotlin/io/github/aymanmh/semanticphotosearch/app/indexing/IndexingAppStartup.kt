@@ -12,6 +12,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
@@ -42,7 +43,12 @@ class IndexingAppStartup
         fun onAppStart() {
             scope.launch {
                 scheduleUpdates()
-                coordinator.request(IndexTrigger.APP_OPEN)
+                val trigger =
+                    when (val decision = coordinator.appOpenDecision()) {
+                        is AppOpenDecision.ResumeService -> decision.trigger
+                        else -> IndexTrigger.APP_OPEN
+                    }
+                coordinator.request(trigger)
             }
         }
 

@@ -252,7 +252,9 @@ class SearchViewModel
             scope.launch {
                 coordinator.pauseReasons.collect { reasons ->
                     mutableState.update {
-                        it.copy(banner = it.banner.copy(pauseReason = mostImportantPause(reasons)))
+                        val pauseReason =
+                            if (it.banner.active) mostImportantPause(reasons) else null
+                        it.copy(banner = it.banner.copy(pauseReason = pauseReason))
                     }
                 }
             }
@@ -281,6 +283,12 @@ class SearchViewModel
                         usingCpuFallback = state.usingCpuFallback,
                         samsungDelayHint = state.samsungDelayHint,
                         escalationPostponed = state.escalationPostponed,
+                        pauseReason =
+                            if (state.active) {
+                                mostImportantPause(coordinator.pauseReasons.value)
+                            } else {
+                                null
+                            },
                         thermalStatus = thermalStatus(),
                     )
                 it.copy(

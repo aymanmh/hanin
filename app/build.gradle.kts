@@ -13,10 +13,25 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-val releaseStoreFile = providers.gradleProperty("SPS_RELEASE_STORE_FILE")
-val releaseStorePassword = providers.gradleProperty("SPS_RELEASE_STORE_PASSWORD")
-val releaseKeyAlias = providers.gradleProperty("SPS_RELEASE_KEY_ALIAS")
-val releaseKeyPassword = providers.gradleProperty("SPS_RELEASE_KEY_PASSWORD")
+val releaseStoreFile = providers.gradleProperty("SPS_RELEASE_STORE_FILE").map { it.trim() }
+val releaseStorePassword = providers.gradleProperty("SPS_RELEASE_STORE_PASSWORD").map { it.trim() }
+val releaseKeyAlias = providers.gradleProperty("SPS_RELEASE_KEY_ALIAS").map { it.trim() }
+val releaseKeyPassword = providers.gradleProperty("SPS_RELEASE_KEY_PASSWORD").map { it.trim() }
+// Debug signing key. This is a local development key, not a secret: the alias and
+// passwords below are the public Android debug defaults. Pinning the file (instead
+// of using AGP's environment-dependent default debug keystore) keeps every build
+// signed with the same certificate, which is what lets `adb install -r` update an
+// installed debug/benchmark app without uninstalling it and losing its data.
+val defaultDebugStoreFile =
+    providers
+        .systemProperty("user.home")
+        .map { file("$it/keys/semantic-photo-search-debug.keystore") }
+val debugStoreFile =
+    providers
+        .gradleProperty("SPS_DEBUG_STORE_FILE")
+        .map { file(it) }
+        .orElse(defaultDebugStoreFile)
+        .get()
 val releaseSigningConfigured =
     listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all {
         it.isPresent
@@ -29,6 +44,13 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            storeFile = debugStoreFile
+            // Public Android debug defaults, not secrets.
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (releaseSigningConfigured) {
             create("release") {
                 storeFile = file(releaseStoreFile.get())

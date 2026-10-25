@@ -21,6 +21,7 @@ internal object PreferencesKeys {
     val batteryExemptionAsked = booleanPreferencesKey("battery_exemption_asked")
 
     val bulkIndexInProgress = booleanPreferencesKey("bulk_index_in_progress")
+    val bulkIndexTrigger = stringPreferencesKey("bulk_index_trigger")
     val userPaused = booleanPreferencesKey("user_paused")
     val modelFileSha256 = stringPreferencesKey("model_file_sha256")
     val mediaStoreVersions = stringSetPreferencesKey("mediastore_versions")

@@ -61,6 +61,7 @@ internal class FakeIndexingRunner : IndexingRunner {
 
 internal class FakeIndexRunStore : IndexRunStore {
     private val bulk = MutableStateFlow(false)
+    private val bulkTrigger = MutableStateFlow("")
     private val paused = MutableStateFlow(false)
 
     var pendingRemoval: PendingMassRemoval? = null
@@ -108,12 +109,18 @@ internal class FakeIndexRunStore : IndexRunStore {
 
     override val bulkIndexInProgress: Flow<Boolean> = bulk.asStateFlow()
 
+    override val bulkIndexTrigger: Flow<String> = bulkTrigger.asStateFlow()
+
     suspend fun setBulk(value: Boolean) {
-        bulk.value = value
+        setBulkIndexInProgress(value, IndexTrigger.APP_OPEN)
     }
 
-    override suspend fun setBulkIndexInProgress(value: Boolean) {
+    override suspend fun setBulkIndexInProgress(
+        value: Boolean,
+        trigger: IndexTrigger?,
+    ) {
         bulk.value = value
+        bulkTrigger.value = if (value) trigger?.name.orEmpty() else ""
     }
 
     override val userPaused: Flow<Boolean> = paused.asStateFlow()

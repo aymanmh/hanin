@@ -35,6 +35,8 @@ class PauseSignalState
                 signals.copy(userPaused = userPaused)
             }
 
+        val current: PauseSignals get() = mutableSignals.value
+
         /** Replaces the platform values with the values read when the process registered. */
         fun seed(signals: PauseSignals) {
             mutableSignals.value = signals

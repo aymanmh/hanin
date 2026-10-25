@@ -8,7 +8,10 @@ Android 13 or newer. The project is licensed under GPL-3.0.
 
 To build, install a JDK 21 and the Android SDK pieces listed in `scripts/setup-host.sh` (run
 `./scripts/setup-host.sh --check` to see what is missing), then run `./gradlew check` and one of
-`./gradlew :app:assembleDebug`, `:app:assembleBenchmark` or `:app:assembleRelease`. The Gradle
+`./gradlew :app:assembleDebug`, `:app:assembleBenchmark` or `:app:assembleRelease`. On a new
+machine, run `./scripts/dev-keystore.sh` (or restore your backup of the pinned dev keystore) before
+the first debug or benchmark build, and install the benchmark with `./scripts/install-benchmark.sh`;
+it checks the signing certificate first and refuses rather than requiring an uninstall. The Gradle
 wrapper pins the toolchain, so no global Gradle install is needed. The model file is not committed
 and is not bundled in the APK: it is downloaded at runtime on first use, so the build works without
 it and no model ever enters the repository.
