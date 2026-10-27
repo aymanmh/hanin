@@ -13,7 +13,7 @@ class ScoringConfigTest {
     fun defaultUsesTheCalibratedThresholds() {
         assertEquals(0.64f, ScoringConfig.DEFAULT.floor)
         assertEquals(0.09f, ScoringConfig.DEFAULT.gap)
-        assertEquals(0.58f, ScoringConfig.DEFAULT.minScore)
+        assertEquals(0.60f, ScoringConfig.DEFAULT.minScore)
         assertEquals(100, ScoringConfig.DEFAULT.topK)
         assertEquals(20, ScoringConfig.DEFAULT.nameMatchCap)
     }

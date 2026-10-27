@@ -94,6 +94,9 @@ class IndexWhenChargingWorker
                                     newPhotos = progress?.total ?: 0,
                                 ),
                             )
+                        applicationContext
+                            .getSystemService(NotificationManager::class.java)
+                            ?.cancel(IndexingNotifications.PROGRESS_NOTIFICATION_ID)
                     }.onFailure { Timber.w(it, "Charging work could not post the completion notification") }
                 }
             }

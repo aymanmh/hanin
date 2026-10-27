@@ -555,6 +555,7 @@ class IndexingCoordinator
                     trigger = trigger,
                     decision = backendFor(trigger, serviceSemantics),
                     fromService = serviceSemantics,
+                    fromWorker = runInWorker,
                     waitForCharging = waitForCharger,
                     waitingPending = pendingForPolicy,
                 )
@@ -626,7 +627,8 @@ class IndexingCoordinator
             trigger: IndexTrigger,
             current: ActiveRun,
         ): Boolean =
-            trigger in SERVICE_TRIGGERS &&
+            !current.fromWorker &&
+                trigger in SERVICE_TRIGGERS &&
                 current.backend == BackendKind.CPU &&
                 current.trigger in UPDATE_TRIGGERS
 
@@ -655,6 +657,7 @@ class IndexingCoordinator
             trigger: IndexTrigger,
             decision: BackendDecision,
             fromService: Boolean,
+            fromWorker: Boolean = false,
             waitForCharging: Boolean = false,
             waitingPending: Int = 0,
         ): Job {
@@ -670,7 +673,13 @@ class IndexingCoordinator
                     }
                 }
             synchronized(activeLock) {
-                activeRun = ActiveRun(job = job, trigger = trigger, backend = backend)
+                activeRun =
+                    ActiveRun(
+                        job = job,
+                        trigger = trigger,
+                        backend = backend,
+                        fromWorker = fromWorker,
+                    )
             }
             lastDiagnosticsAtMs = null
             mutableState.update {
@@ -966,6 +975,7 @@ class IndexingCoordinator
             val job: Job,
             val trigger: IndexTrigger,
             val backend: BackendKind,
+            val fromWorker: Boolean,
         )
 
         private companion object {

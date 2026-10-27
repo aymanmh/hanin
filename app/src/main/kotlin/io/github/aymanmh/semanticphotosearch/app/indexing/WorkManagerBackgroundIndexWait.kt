@@ -16,6 +16,8 @@ import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.data.index.BackgroundIndexWait
 import io.github.aymanmh.semanticphotosearch.data.index.BackgroundWait
+import io.github.aymanmh.semanticphotosearch.data.index.BackgroundWorkState
+import io.github.aymanmh.semanticphotosearch.data.index.mergeBackgroundWait
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,8 @@ class WorkManagerBackgroundIndexWait
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val mutablePending = MutableStateFlow<BackgroundWait?>(null)
         override val pending: StateFlow<BackgroundWait?> = mutablePending.asStateFlow()
+        private val mutableState = MutableStateFlow(BackgroundWorkState.NONE)
+        override val state: StateFlow<BackgroundWorkState> = mutableState.asStateFlow()
 
         init {
             scope.launch {
@@ -59,6 +63,12 @@ class WorkManagerBackgroundIndexWait
                     val info =
                         infos.firstOrNull {
                             it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED
+                        }
+                    mutableState.value =
+                        when {
+                            infos.any { it.state == WorkInfo.State.RUNNING } -> BackgroundWorkState.RUNNING
+                            info != null -> BackgroundWorkState.WAITING
+                            else -> BackgroundWorkState.NONE
                         }
                     mutablePending.value =
                         if (info != null) {
@@ -88,13 +98,36 @@ class WorkManagerBackgroundIndexWait
             pendingCount: Int,
         ) {
             try {
-                // REPLACE: one unique wait; the newest trigger/pending scope wins.
-                workManager.enqueueUniqueWork(
-                    IndexWhenChargingWork.NAME,
-                    ExistingWorkPolicy.REPLACE,
-                    request(trigger, pendingCount),
-                )
-                Timber.i("Indexing charging work scheduled: trigger=%s pending=%d", trigger, pendingCount)
+                val incoming = BackgroundWait(trigger, pendingCount)
+                when (state.value) {
+                    BackgroundWorkState.RUNNING -> {
+                        // Never cancel a running run/continuation; append the new scope after it.
+                        continueAfterCurrent(trigger, pendingCount)
+                    }
+
+                    BackgroundWorkState.WAITING -> {
+                        val merged = pending.value?.let { mergeBackgroundWait(it, incoming) } ?: incoming
+                        workManager.enqueueUniqueWork(
+                            IndexWhenChargingWork.NAME,
+                            ExistingWorkPolicy.REPLACE,
+                            request(merged.trigger, merged.pendingCount),
+                        )
+                        Timber.i(
+                            "Indexing charging work merged: trigger=%s pending=%d",
+                            merged.trigger,
+                            merged.pendingCount,
+                        )
+                    }
+
+                    BackgroundWorkState.NONE -> {
+                        workManager.enqueueUniqueWork(
+                            IndexWhenChargingWork.NAME,
+                            ExistingWorkPolicy.REPLACE,
+                            request(trigger, pendingCount),
+                        )
+                        Timber.i("Indexing charging work scheduled: trigger=%s pending=%d", trigger, pendingCount)
+                    }
+                }
             } catch (t: Throwable) {
                 Timber.w(t, "Could not schedule the charging work")
             }

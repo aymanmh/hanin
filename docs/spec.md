@@ -25,6 +25,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 >
 > **Rev. 3.1 (2026-10-25, slice 7 closed):** D-10 passed. The Viewer's top bar has no title (§4.5, patch 7.1). Patch 7.2 fixed a race in the coordinator tests (test-only). Three decision-log entries: Viewer title, Compose keys, deterministic coroutine tests. Next: slice 8.
 >
+> **Rev. 3.3 (2026-10-27, slice 9.5):** notification Pause/Resume follows the real run state; completion has no actions and auto-dismisses; Excluded folders is a screen; minimum score 0.60; activity-resume re-check; background-wait merge rules.
+>
 > **Rev. 3.2 (2026-10-27, slice 9.4):** one size-based charging rule (all triggers wait only above 100 pending, §4.7); minimum score 0.58 and the reachable no-match state (§5.4); the top "Searching N selected photos · Manage" line is removed; the allow-all explainer sheet; model-loading phases; the queued-line table; app-wide access re-check; worker continuation for `index_when_charging`.
 
 ## Document set
@@ -171,7 +173,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Viewer errors are logged by exception class and media ID only; a file-not-found message would contain the path (§7).
 
 ### 4.6 Notifications
-- Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes, including a first index that was interrupted and resumed (§6.5). Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
+- Bulk-index progress with ETA and pause reason. The progress notification has exactly one action derived from the real state: **Pause** while running, **Resume** while user-paused, none while waiting/inactive/completed. It uses the same pause path as the in-app control and updates when paused/resumed elsewhere. Completion notification (first index, including resumed) has **no actions**, opens the app, is not ongoing and auto-dismisses after 6 seconds. Channels: `runtime-behaviour.md` §6.3.
 
 ### 4.7 Settings
 - Photo access: current state (All photos / N selected photos / No photos). The access level comes only from the system permission, never from exclusions or index counts. The permission result and every app resume re-check access app-wide (not only on Home), so a reselection made from Settings starts indexing while Settings is still visible and the row updates immediately. Tap opens the photo-access sheet:
@@ -179,7 +181,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
   - **PARTIAL:** the current selection, **Add or change selected photos** (requests `READ_MEDIA_VISUAL_USER_SELECTED` plus `READ_MEDIA_IMAGES`, showing the system multi-select), and **Allow access to all photos**, which first shows the explainer sheet and then opens the app's permission settings with "Choose Photos and videos → Allow all". Re-requesting the permission cannot show an allow-all dialog in this state.
   - **NONE:** the normal permission request; when permanently denied, the small allow-all explainer sheet instead.
   - In PARTIAL and NONE with permanent denial, **Allow all** first opens a small sheet with "Permissions → Photos and videos → Allow all", **Open settings** (`ACTION_APPLICATION_DETAILS_SETTINGS`) and Cancel. In NONE, not permanently denied, the normal system permission dialog is used with no sheet. The same rule applies from the Home intro card, zero-access state, the no-match state and the Settings sheet.
-- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The sheet opens at full height and its LazyColumn scrolls every folder, including 45+; each row shows the folder name and photo count.
+- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The row opens a dedicated **Excluded folders** screen (top app bar with back; no bottom sheet), a single LazyColumn with folder name, photo count, checkbox and whole-row toggle; 45+ folders scroll to the last row.
 - Search history: toggle, clear.
 - Storage used (model, index).
 - Retry skipped photos.
@@ -238,7 +240,7 @@ Scores are cosine similarities. Observed with 70 tokens on the private eval set:
 | Typical (most) | ~0.70 | Smooth slide (0.7x, 0.6x, 0.5x) |
 | Generic ("traffic") | 0.66–0.69 | Relevant results below 0.70 |
 
-Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much lower; below 0.60 it is irrelevant. Text search hides semantic results below **0.58** (`ScoringConfig.minScore`); if none remain, the no-match state is shown. The floor is part of the per-index-key config next to the model/quantization key and is not user-editable. Find similar does not apply it.
+Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much lower; below 0.60 it is irrelevant. Text search hides semantic results below **0.60** (`ScoringConfig.minScore`); if none remain, the no-match state is shown. The floor is part of the per-index-key config next to the model/quantization key and is not user-editable. Find similar does not apply it.
 
 - **Rule:** `divider = max(FLOOR, best − GAP)`. Starting values **FLOOR 0.64, GAP 0.09** (calibrate in 0.08–0.10).
   - Specific, best 0.82 → line near 0.73 (catches the cliff). Typical, best 0.70 → 0.64. Generic, best 0.69 → 0.64, so 0.66–0.69 stay above.

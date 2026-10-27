@@ -44,6 +44,31 @@ internal fun completionSummary(
         CompletionSummary.UpToDate(searchable = searchable)
     }
 
+/** The one notification action for a run state; the label must follow this, not toggle. */
+internal enum class NotificationAction(
+    val resume: Boolean,
+) {
+    PAUSE(resume = false),
+    RESUME(resume = true),
+}
+
+/**
+ * The notification action per run state (slice 9.5): running -> Pause; user-paused -> Resume;
+ * waiting/completed/stopped -> no action. The enum maps directly to the same
+ * `setUserPaused` path the in-app control uses.
+ */
+internal fun notificationAction(
+    active: Boolean,
+    waitingForCharger: Boolean,
+    userPaused: Boolean,
+    phase: IndexPhase?,
+): NotificationAction? {
+    if (!active || waitingForCharger || phase == IndexPhase.DONE || phase == IndexPhase.ABORTED) {
+        return null
+    }
+    return if (userPaused) NotificationAction.RESUME else NotificationAction.PAUSE
+}
+
 /** Channels and notification builders shared by `IndexingService` and `UpdateWorker`. */
 object IndexingNotifications {
     const val CHANNEL_INDEXING = "indexing"
@@ -51,6 +76,9 @@ object IndexingNotifications {
     const val PROGRESS_NOTIFICATION_ID = 1
     const val DONE_NOTIFICATION_ID = 2
     const val WORKER_NOTIFICATION_ID = 3
+
+    /** Completion is a short-lived heads-up; it auto-dismisses after this. */
+    private const val COMPLETION_TIMEOUT_MS = 6_000L
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -79,6 +107,8 @@ object IndexingNotifications {
         progress: IndexProgress?,
         pauseReasons: Set<PauseReason>,
         userPaused: Boolean,
+        active: Boolean,
+        waitingForCharger: Boolean,
     ): Notification {
         val reason = mostImportantPause(pauseReasons)
         val text =
@@ -110,17 +140,25 @@ object IndexingNotifications {
                 .setOnlyAlertOnce(true)
                 .setContentIntent(contentIntent(context))
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .addAction(
-                    0,
-                    context.getString(
-                        if (userPaused) {
-                            R.string.indexing_notification_resume_action
-                        } else {
-                            R.string.indexing_notification_pause_action
-                        },
-                    ),
-                    IndexingService.commandIntent(context, resume = userPaused),
-                )
+
+        notificationAction(
+            active = active,
+            waitingForCharger = waitingForCharger,
+            userPaused = userPaused,
+            phase = progress?.phase,
+        )?.let { action ->
+            builder.addAction(
+                0,
+                context.getString(
+                    if (action == NotificationAction.RESUME) {
+                        R.string.indexing_notification_resume_action
+                    } else {
+                        R.string.indexing_notification_pause_action
+                    },
+                ),
+                IndexingService.commandIntent(context, resume = action.resume),
+            )
+        }
 
         if (progress != null && progress.phase == IndexPhase.INDEXING && progress.total > 0) {
             builder.setProgress(progress.total, progress.done, false)
@@ -168,6 +206,7 @@ object IndexingNotifications {
             .setContentTitle(context.getString(R.string.indexing_done_title))
             .setContentText(text)
             .setAutoCancel(true)
+            .setTimeoutAfter(COMPLETION_TIMEOUT_MS)
             .setContentIntent(contentIntent(context))
             .build()
     }

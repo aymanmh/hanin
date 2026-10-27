@@ -26,6 +26,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 >
 > **Rev. 2.11 (2026-10-27, slice 9.2):** new `ChargingState` port (§1.5a) and pure `chargingDecision` / `CHARGING_THRESHOLD` (§1.8). Every indexing start goes through that policy in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. `PhotoAccess` is the system permission state only (`PhotoCatalog.accessLevel()`), never exclusions or counts. Advanced gains the read-only index status, model management and the charging toggle; Settings keeps photo access, folders, history, storage, retry, Advanced and About. Reconcile ignores photos in excluded folders when deciding `indexingNeeded`.
 >
+> **Rev. 2.14 (2026-10-27, slice 9.5):** completion notification has no actions and times out; the progress notification's Pause/Resume is derived from the real run state; Excluded folders is a screen; `minScore` becomes 0.60; `RecheckAccess` moves to the single activity-resume entry point (`ResumeRecheck`); `BackgroundIndexWait` gains a state and a merge rule (REINDEX > FIRST_INDEX > update, larger pending), RUNNING appends instead of replacing. The 9.4 `0.58` note remains historical; the current value is 0.60.
+>
 > **Rev. 2.13 (2026-10-27, slice 9.4):** `ScoringConfig` gains `minScore` (0.58); text search hides semantic results below it, find similar does not. `IndexPhase` gains `LOADING_MODEL`/`PREPARING_GPU`. New `IndexReconciler` seam and `RecheckAccess` use case. `BackgroundIndexWait` gains `continueAfterCurrent`; the one-shot worker runs every trigger locally (`runInWorker`) and appends a continuation before WorkManager's limit. The queued-line rule is a complete table in `runtime-behaviour.md`; the run scope is written at run start. `PhotoAccessSurfaces` no longer carries the top scope hint; the allow-all explainer sheet is a UI flow over `ACTION_APPLICATION_DETAILS_SETTINGS`.
 >
 > **Rev. 2.12 (2026-10-27, slice 9.3):** new pure `chargingWaitMode` (§1.8) and the `:data` wait ports `ForegroundState`, `BackgroundIndexWait`/`BackgroundWait` (§1.5b). A wait is in-process only with a visible foreground app; otherwise it is the unique charging-constrained `index_when_charging` one-shot and takes no run slot. `ServiceStarter.start` gains `forceNow` for **Index now** on a service trigger. `withIndexingStopped` cancels both wait kinds. Additive except the `ServiceStarter` defaulted parameter.
@@ -380,8 +382,14 @@ data class BackgroundWait(val trigger: IndexTrigger, val pendingCount: Int)
  * Charging-constrained one-shot carry. `pending` is non-null only while WorkManager reports the
  * unique `index_when_charging` work as ENQUEUED or BLOCKED, never while it is RUNNING.
  */
+enum class BackgroundWorkState { NONE, WAITING, RUNNING }
+
+/** REINDEX > FIRST_INDEX > update; equal ranks keep the larger pending scope. */
+fun mergeBackgroundWait(existing: BackgroundWait, incoming: BackgroundWait): BackgroundWait
+
 interface BackgroundIndexWait {
     val pending: StateFlow<BackgroundWait?>
+    val state: StateFlow<BackgroundWorkState>
     fun schedule(trigger: IndexTrigger, pendingCount: Int)
     fun cancel()
     /** Appends a continuation of the current worker run (same unique work/constraint). */
@@ -444,11 +452,11 @@ data class YearSuggestion(val year: Int, val queryWithoutYear: String)
 data class ScoringConfig(
     val floor: Float,          // 0.64
     val gap: Float,            // 0.09
-    val minScore: Float = 0.58f, // hide text search semantic results below this; find similar ignores it
+    val minScore: Float = 0.60f, // hide text search semantic results below this; find similar ignores it
     val topK: Int = 100,
     val nameMatchCap: Int = 20,
 ) {
-    companion object { val DEFAULT = ScoringConfig(floor = 0.64f, gap = 0.09f, minScore = 0.58f) }
+    companion object { val DEFAULT = ScoringConfig(floor = 0.64f, gap = 0.09f, minScore = 0.60f) }
 }
 
 /**

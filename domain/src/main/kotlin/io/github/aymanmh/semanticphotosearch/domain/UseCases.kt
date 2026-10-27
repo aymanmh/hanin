@@ -684,11 +684,15 @@ class RecheckAccess
     constructor(
         private val reconcile: IndexReconciler,
         private val indexing: IndexingControl,
+        private val settings: SettingsRepository,
+        private val modelFiles: ModelFiles,
     ) {
         private val mutex = Mutex()
 
         suspend operator fun invoke() {
             mutex.withLock {
+                if (!settings.settings.first().onboardingDone) return@withLock
+                if (modelFiles.status() != ModelStatus.READY) return@withLock
                 val result = reconcile()
                 if (result is ReconcileResult.Changed && result.indexingNeeded) {
                     indexing.request(IndexTrigger.APP_OPEN)

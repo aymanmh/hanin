@@ -174,6 +174,8 @@ internal class FakeForegroundState(
 internal class FakeBackgroundIndexWait : BackgroundIndexWait {
     private val mutable = MutableStateFlow<BackgroundWait?>(null)
     override val pending: StateFlow<BackgroundWait?> = mutable
+    private val mutableState = MutableStateFlow(BackgroundWorkState.NONE)
+    override val state: StateFlow<BackgroundWorkState> = mutableState
     val scheduled: MutableList<BackgroundWait> = mutableListOf()
     var cancelCalls: Int = 0
 
@@ -184,11 +186,13 @@ internal class FakeBackgroundIndexWait : BackgroundIndexWait {
         val wait = BackgroundWait(trigger, pendingCount)
         scheduled += wait
         mutable.value = wait
+        mutableState.value = BackgroundWorkState.WAITING
     }
 
     override fun cancel() {
         cancelCalls++
         mutable.value = null
+        mutableState.value = BackgroundWorkState.NONE
     }
 
     override fun continueAfterCurrent(
@@ -196,6 +200,10 @@ internal class FakeBackgroundIndexWait : BackgroundIndexWait {
         pendingCount: Int,
     ) {
         schedule(trigger, pendingCount)
+    }
+
+    fun setRunning() {
+        mutableState.value = BackgroundWorkState.RUNNING
     }
 }
 

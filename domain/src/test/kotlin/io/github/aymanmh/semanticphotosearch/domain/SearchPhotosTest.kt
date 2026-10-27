@@ -53,8 +53,8 @@ class SearchPhotosTest {
         runTest {
             val env = Environment()
             env.search.seed(photo(1, name = "sunset_1.jpg"), score = 0.90f)
-            env.search.seed(photo(2, name = "sunset_2.jpg"), score = 0.58f)
-            env.search.seed(photo(3, name = "sunset_3.jpg"), score = 0.57f)
+            env.search.seed(photo(2, name = "sunset_2.jpg"), score = 0.60f)
+            env.search.seed(photo(3, name = "sunset_3.jpg"), score = 0.5999f)
 
             val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
 

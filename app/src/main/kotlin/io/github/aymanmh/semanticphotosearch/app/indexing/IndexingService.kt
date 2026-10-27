@@ -212,6 +212,7 @@ class IndexingService : Service() {
                 failureVisibleInUi = appForeground.failureVisibleInUi(),
             )
         }
+        getSystemService(NotificationManager::class.java)?.cancel(IndexingNotifications.PROGRESS_NOTIFICATION_ID)
         Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
         ownsRun = false
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -226,6 +227,8 @@ class IndexingService : Service() {
                 progress = coordinator.progress.value,
                 pauseReasons = coordinator.pauseReasons.value,
                 userPaused = coordinator.userPaused.value,
+                active = coordinator.state.value.active,
+                waitingForCharger = coordinator.state.value.waitingForCharger,
             )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
@@ -245,6 +248,8 @@ class IndexingService : Service() {
                 progress = coordinator.progress.value,
                 pauseReasons = coordinator.pauseReasons.value,
                 userPaused = coordinator.userPaused.value,
+                active = coordinator.state.value.active,
+                waitingForCharger = coordinator.state.value.waitingForCharger,
             )
         getSystemService(NotificationManager::class.java)
             ?.notify(IndexingNotifications.PROGRESS_NOTIFICATION_ID, notification)
@@ -261,6 +266,7 @@ class IndexingService : Service() {
                 IndexingNotifications.DONE_NOTIFICATION_ID,
                 IndexingNotifications.completion(this, searchable = searchable, newPhotos = progress.total),
             )
+        getSystemService(NotificationManager::class.java)?.cancel(IndexingNotifications.PROGRESS_NOTIFICATION_ID)
     }
 
     @SuppressLint("WakelockTimeout")

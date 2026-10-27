@@ -46,12 +46,12 @@ data class YearSuggestion(
 data class ScoringConfig(
     val floor: Float, // 0.64
     val gap: Float, // 0.09
-    val minScore: Float = 0.58f, // hide text-search semantic results below this; find similar ignores it
+    val minScore: Float = 0.60f, // hide text-search semantic results below this; find similar ignores it
     val topK: Int = 100,
     val nameMatchCap: Int = 20,
 ) {
     companion object {
-        val DEFAULT: ScoringConfig = ScoringConfig(floor = 0.64f, gap = 0.09f, minScore = 0.58f)
+        val DEFAULT: ScoringConfig = ScoringConfig(floor = 0.64f, gap = 0.09f, minScore = 0.60f)
     }
 }
 

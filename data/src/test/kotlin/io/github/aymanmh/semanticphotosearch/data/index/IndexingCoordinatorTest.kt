@@ -23,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -910,6 +911,36 @@ class IndexingCoordinatorTest {
                     .pendingCount,
             )
             assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aTriggerDuringARunningWorkerContinuationIsDeferredNotCancelled() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            val started = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                started.complete(Unit)
+                suspended(call.backend)
+            }
+            val run =
+                launch {
+                    h.coordinator.requestAndAwait(
+                        IndexTrigger.APP_OPEN,
+                        fromBackgroundWait = true,
+                        runInWorker = true,
+                    )
+                }
+            h.coordinator.state.firstActive()
+            withTimeout(5_000) { started.await() }
+
+            h.coordinator.request(IndexTrigger.REINDEX)
+            runCurrent()
+
+            assertEquals(1, h.runner.calls.size)
+            assertEquals(IndexTrigger.REINDEX, h.coordinator.state.value.queuedTrigger)
+            h.coordinator.withIndexingStopped { }
+            run.cancel()
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)

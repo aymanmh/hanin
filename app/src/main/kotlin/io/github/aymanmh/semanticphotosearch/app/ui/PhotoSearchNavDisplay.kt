@@ -37,6 +37,9 @@ data object AdvancedSettings : NavKey
 data object About : NavKey
 
 @Serializable
+data object ExcludedFolders : NavKey
+
+@Serializable
 data object SkippedPhotos : NavKey
 
 @Serializable
@@ -91,6 +94,7 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
                         onOpenDeveloperOptions = { key: NavKey -> backStack.add(key) },
                         onOpenAdvanced = { backStack.add(AdvancedSettings) },
                         onOpenAbout = { backStack.add(About) },
+                        onOpenExcludedFolders = { backStack.add(ExcludedFolders) },
                     )
                 }
                 entry<AdvancedSettings> {
@@ -98,6 +102,9 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
                 }
                 entry<About> {
                     AboutScreen(onBack = { backStack.removeLastOrNull() })
+                }
+                entry<ExcludedFolders> {
+                    ExcludedFoldersScreen(onBack = { backStack.removeLastOrNull() })
                 }
                 entry<SkippedPhotos> {
                     SkippedPhotosScreen(onBack = { backStack.removeLastOrNull() })

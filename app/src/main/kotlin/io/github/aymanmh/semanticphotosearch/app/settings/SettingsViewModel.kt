@@ -112,7 +112,6 @@ class SettingsViewModel
 
         fun refresh() {
             scope.launch {
-                recheckAccess()
                 val access = catalog.accessLevel()
                 val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allPhotos() }.orEmpty()
                 val selected = if (access == PhotoAccess.PARTIAL) photos.size else 0
@@ -131,7 +130,12 @@ class SettingsViewModel
             }
         }
 
-        fun onPhotoAccessResult() = refresh()
+        fun onPhotoAccessResult() {
+            scope.launch {
+                recheckAccess()
+                refresh()
+            }
+        }
 
         fun setHistoryEnabled(enabled: Boolean) {
             scope.launch { quietly { settings.update { it.copy(historyEnabled = enabled) } } }

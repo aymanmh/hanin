@@ -14,7 +14,6 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
-import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
@@ -42,7 +41,6 @@ class IndexingAppStartup
         private val downloads: ModelDownloadScheduler,
         private val catalog: PhotoCatalog,
         private val reconcileIndex: ReconcileIndex,
-        private val recheckAccess: RecheckAccess,
         private val updateScheduler: UpdateScheduler,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -79,7 +77,9 @@ class IndexingAppStartup
                 }
                 when (val decision = coordinator.appOpenDecision()) {
                     is AppOpenDecision.ResumeService -> coordinator.request(decision.trigger)
-                    else -> recheckAccess()
+
+                    // No bulk run to resume: MainActivity.onResume owns the app-wide re-check.
+                    else -> Unit
                 }
             }
         }

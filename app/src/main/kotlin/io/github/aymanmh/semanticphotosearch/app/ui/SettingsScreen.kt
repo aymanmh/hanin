@@ -9,32 +9,25 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,7 +52,6 @@ import io.github.aymanmh.semanticphotosearch.app.settings.SettingsEffect
 import io.github.aymanmh.semanticphotosearch.app.settings.SettingsUiState
 import io.github.aymanmh.semanticphotosearch.app.settings.SettingsViewModel
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
-import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.photoAccessSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,6 +62,7 @@ fun SettingsScreen(
     onOpenDeveloperOptions: (NavKey) -> Unit,
     onOpenAdvanced: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenExcludedFolders: () -> Unit,
 ) {
     val viewModel: SettingsViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
@@ -77,7 +70,6 @@ fun SettingsScreen(
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoAccessResult() }
     var photoAccessOpen by remember { mutableStateOf(false) }
     var allowAllOpen by remember { mutableStateOf(false) }
-    var foldersOpen by remember { mutableStateOf(false) }
 
     val permissionState =
         rememberPhotoPermissionState(
@@ -147,7 +139,7 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_excluded_folders)) },
                 supportingContent = { Text(excludedFoldersSummary(state)) },
-                modifier = Modifier.clickable { foldersOpen = true },
+                modifier = Modifier.clickable(onClick = onOpenExcludedFolders),
             )
             HorizontalDivider()
 
@@ -224,14 +216,6 @@ fun SettingsScreen(
             onOpenSettings = { openAppSettings(context) },
         )
     }
-    if (foldersOpen) {
-        ExcludedFoldersSheet(
-            folders = state.folders,
-            excludedBucketIds = state.settings.excludedBucketIds,
-            onDismiss = { foldersOpen = false },
-            onToggle = viewModel::toggleExcludedFolder,
-        )
-    }
 }
 
 @Composable
@@ -261,71 +245,6 @@ private fun SettingsSection(
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         content()
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ExcludedFoldersSheet(
-    folders: List<Folder>,
-    excludedBucketIds: Set<Long>,
-    onDismiss: () -> Unit,
-    onToggle: (Long) -> Unit,
-) {
-    // Full-height sheet plus a weighted LazyColumn: the list gets a bounded height, so every row
-    // scrolls inside the sheet, and the sheet does not stop at a partial height (45+ folders).
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.9f)
-                    .padding(horizontal = 16.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.settings_excluded_folders),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                text = stringResource(R.string.settings_excluded_folders_body),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-            if (folders.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.settings_excluded_folders_empty),
-                    modifier = Modifier.padding(vertical = 16.dp),
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    items(folders, key = { it.bucketId }) { folder ->
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    folder.name.ifBlank { stringResource(R.string.settings_excluded_folders) },
-                                )
-                            },
-                            supportingContent = {
-                                Text(stringResource(R.string.search_folders_count, folder.photoCount))
-                            },
-                            trailingContent = {
-                                Checkbox(
-                                    checked = folder.bucketId in excludedBucketIds,
-                                    onCheckedChange = null,
-                                )
-                            },
-                            modifier = Modifier.clickable { onToggle(folder.bucketId) },
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

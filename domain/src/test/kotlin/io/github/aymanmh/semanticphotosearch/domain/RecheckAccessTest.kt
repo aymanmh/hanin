@@ -6,6 +6,8 @@
 package io.github.aymanmh.semanticphotosearch.domain
 
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeIndexingControl
+import io.github.aymanmh.semanticphotosearch.domain.fake.FakeModelFiles
+import io.github.aymanmh.semanticphotosearch.domain.fake.FakeSettingsRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,7 +26,12 @@ class RecheckAccessTest {
                 }
             val indexing = FakeIndexingControl()
 
-            RecheckAccess(reconcile = reconcile, indexing = indexing)()
+            RecheckAccess(
+                reconcile = reconcile,
+                indexing = indexing,
+                settings = FakeSettingsRepository(AppSettings(onboardingDone = true)),
+                modelFiles = FakeModelFiles(),
+            )()
 
             assertEquals(1, rechecks)
             assertEquals(listOf(IndexTrigger.APP_OPEN), indexing.requests)
@@ -36,7 +43,12 @@ class RecheckAccessTest {
             val reconcile = IndexReconciler { ReconcileResult.NoChange }
             val indexing = FakeIndexingControl()
 
-            RecheckAccess(reconcile = reconcile, indexing = indexing)()
+            RecheckAccess(
+                reconcile = reconcile,
+                indexing = indexing,
+                settings = FakeSettingsRepository(AppSettings(onboardingDone = true)),
+                modelFiles = FakeModelFiles(),
+            )()
 
             assertTrue(indexing.requests.isEmpty())
         }
@@ -47,7 +59,12 @@ class RecheckAccessTest {
             val reconcile = IndexReconciler { ReconcileResult.Unavailable }
             val indexing = FakeIndexingControl()
 
-            RecheckAccess(reconcile = reconcile, indexing = indexing)()
+            RecheckAccess(
+                reconcile = reconcile,
+                indexing = indexing,
+                settings = FakeSettingsRepository(AppSettings(onboardingDone = true)),
+                modelFiles = FakeModelFiles(),
+            )()
 
             assertTrue(indexing.requests.isEmpty())
         }
