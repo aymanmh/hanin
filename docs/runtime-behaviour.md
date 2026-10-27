@@ -46,9 +46,7 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > **Rev. 2.8 (2026-10-27, slice 9.1):**
 > - The queued line is a display decision, not the deferred-trigger flag: a deferred `FIRST_INDEX`/`REINDEX` always shows; a deferred update shows only while the active run's stored diff used a different access level or eligible count. A run that already picked up full access plus new exclusions no longer says "Full library queued" (§1, §7.2).
 >
-> **Rev. 2.9 (2026-10-27, slice 9.2):**
-> - One charging policy gates every indexing start in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. FIRST_INDEX/REINDEX wait while the setting is on and the device is unplugged; update triggers wait only above 100 pending photos. The waiting run holds the slot and shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it (§1, §2).
-> - Reconcile no longer treats photos in excluded folders as missing from the index, so a resume with exclusions does not start a no-op run (§7.2).
+> **Rev. 2.13 (2026-10-27, slice 9.6):** documented the LiteRT-LM per-backend cache, its model file name/size/mtime key, measured cold vs warm loads (GPU 10.6 s → 2.4–3.2 s; CPU 1.4 s → 0.6 s at 70 tokens), the no-automatic-cleanup decision and the App-info Clear-cache behaviour (§5.5).
 >
 > **Rev. 2.12 (2026-10-27, slice 9.5):** notification actions follow the real run state and completion has no actions; Excluded folders is a screen; minimum score 0.60; activity-resume re-check; background-wait merge rules.
 >
@@ -58,6 +56,11 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > - A wait is only kept in-process while the app is in the foreground. With no visible UI the coordinator takes no slot, ends the service/worker immediately and enqueues the unique `index_when_charging` one-shot (charging constraint, `REPLACE`). The one-shot re-enters the normal start path; when it fires the policy sees charging and runs. No foreground service or preparing notification stays up while waiting (§1, §2).
 > - Foreground transition: a pending background wait shows the in-app banner; **Index now** or an in-app plug-in/charging start cancels the one-shot and runs in the app. Going to the background during an in-app wait hands it to the one-shot and releases the slot.
 > - Turning the setting off and `withIndexingStopped` cancel the work; `ChangeModel`, Clear index and Delete model all go through `withIndexingStopped`. Unplugging after a run starts still does not stop it.
+>
+> **Rev. 2.9 (2026-10-27, slice 9.2):**
+> - One charging policy gates every indexing start in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. FIRST_INDEX/REINDEX wait while the setting is on and the device is unplugged; update triggers wait only above 100 pending photos. The waiting run holds the slot and shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it (§1, §2).
+> - Reconcile no longer treats photos in excluded folders as missing from the index, so a resume with exclusions does not start a no-op run (§7.2).
+>
 
 ---
 
@@ -268,7 +271,8 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 | `filesDir/models/embeddinggemma-2-text-vision-440m.litertlm` | The installed model. Internal storage: private, not backed up |
 | `filesDir/models/<file>.part` | Download in progress; the only file a `Range` resume reads |
 | `filesDir/models/<file>.import.part` | Import (or dev-tools external install) in progress; separate so an interrupted import is never resumed as a download |
-| `cacheDir/litert-gpu`, `cacheDir/litert-cpu` | Compiled-shader / engine caches. Safe to lose (next GPU load is slower) |
+| `cacheDir/litert-gpu` | ML Drift programs, ~15 MB. Safe to lose; next GPU load is cold |
+| `cacheDir/litert-cpu` | XNNPACK repacked weights, ~277 MB. Safe to lose; next CPU load is cold |
 
 ### 5.2 Download (`ModelDownloadWorker`)
 
@@ -296,6 +300,28 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 - Model present and size equals `SIZE_BYTES` → OK (`ModelFiles.status() == READY`). The full hash is not recomputed on every start (it was verified at install).
 - Missing or wrong size → model state `MISSING`; search and indexing are disabled with a "Download model" action. The index is **not** wiped (the same model re-downloaded matches it).
 - "Delete model" in Settings removes the file and leaves the index alone, for the same reason.
+
+### 5.5 LiteRT-LM cache
+
+LiteRT-LM keeps compiled artifacts in the app cache directory, per backend:
+
+| Directory | What is cached | Size |
+|---|---|---|
+| `cacheDir/litert-gpu` | ML Drift programs | ~15 MB |
+| `cacheDir/litert-cpu` | XNNPACK repacked weights | ~277 MB |
+
+Entries are keyed by the model file name, size and modification time, so a different model does not reuse a previous entry. The cache is evictable by Android and safe to lose: the next load is cold and rebuilds it.
+
+Measured on the S22 at **70 vision tokens**:
+
+| Backend | Cold model load | Warm model load |
+|---|---|---|
+| GPU | 10.6 s | 2.4–3.2 s |
+| CPU | 1.4 s | 0.6 s |
+
+140 tokens was not measured (Advanced setting).
+
+There is **no automatic cleanup per backend or per model**. A user who switches backends in Advanced can reclaim the other backend's cache with **Clear cache** in Android's App info. Verified on device: clearing the cache from App info while the app is running is safe; the next load is cold and rebuilds the cache.
 
 ---
 
