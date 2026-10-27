@@ -16,6 +16,15 @@ enum class ChargingDecision {
     WAIT_FOR_CHARGER,
 }
 
+/** Where a waiting run is carried (slice 9.3): visible app, or a charging-constrained one-shot. */
+enum class ChargingWaitMode {
+    IN_APP,
+    BACKGROUND,
+}
+
+/** The hand-off decision is only about visibility; the policy above still decides whether to wait. */
+fun chargingWaitMode(inForeground: Boolean): ChargingWaitMode = if (inForeground) ChargingWaitMode.IN_APP else ChargingWaitMode.BACKGROUND
+
 /**
  * The one charging policy for every indexing start (slice 9.2). Pure: the coordinator supplies the
  * trigger, its pending count, the setting and the current charging state.

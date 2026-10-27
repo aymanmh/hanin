@@ -101,6 +101,5 @@ internal suspend fun runUpdate(
     if (pending > UPDATE_FOREGROUND_THRESHOLD) {
         showForeground()
     }
-    runPeriodic()
-    return true
+    return runPeriodic()
 }

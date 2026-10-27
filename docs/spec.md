@@ -176,13 +176,13 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
   - **FULL:** "All photos are available to search." and at most a link to the app's system permission settings. No change-selection or allow-all action.
   - **PARTIAL:** the current selection, **Add or change selected photos** (requests `READ_MEDIA_VISUAL_USER_SELECTED` plus `READ_MEDIA_IMAGES`, showing the system multi-select), and **Allow access to all photos**, which always opens the app's permission settings with "Choose Photos and videos → Allow all". Re-requesting the permission cannot show an allow-all dialog in this state.
   - **NONE:** the normal permission request; when permanently denied, the app's system settings instead.
-- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan).
+- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The sheet opens at full height and its LazyColumn scrolls every folder, including 45+; each row shows the folder name and photo count.
 - Search history: toggle, clear.
 - Storage used (model, index).
 - Retry skipped photos.
 - **Advanced**, behind a clear warning:
   - **Index status** (read-only, all builds): photo access, photos in library, photos indexed, database rows, skipped, pending, current state, progress, backend and pause reason.
-  - **Index large batches only while charging** (default on): "Small updates still run right away". FIRST_INDEX and REINDEX wait for the charger; an incremental update waits only above 100 pending photos. At or below 100 it runs immediately. A waiting run shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it.
+  - **Index large batches only while charging** (default on): "Small updates still run right away". FIRST_INDEX and REINDEX wait for the charger; an incremental update waits only above 100 pending photos. At or below 100 it runs immediately. In the foreground the in-app banner shows "Waiting for charger · N photos" with **Index now**; plugging in starts it. With no visible UI the wait becomes a charging-constrained one-shot, so no service, worker or notification stays up; the banner reappears when the app is foreground. **Index now**, an in-app plug-in run, turning the setting off, `ChangeModel`, Clear index and Delete model cancel the pending wait. Unplugging after the run starts does not stop it.
   - Backend: Auto / GPU / CPU. Auto = GPU for the bulk index, CPU otherwise.
   - Quality: 70 / 140 vision tokens (default 70). Changing it wipes and rebuilds the index; 140 roughly doubles the time (~5 h per 10k photos on the S22, estimated from the measured ~2.5 h at 70) and helps with small text in scenes. The warning says so.
   - **Clear index**, with a confirmation. It is destructive, so it sits behind the same warning gate.

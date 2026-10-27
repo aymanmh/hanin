@@ -12,7 +12,10 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
  * The coordinator uses this for update escalation and after an interrupted service run.
  */
 interface ServiceStarter {
-    fun start(trigger: IndexTrigger)
+    fun start(
+        trigger: IndexTrigger,
+        forceNow: Boolean = false,
+    )
 
     /** True when the app may start a foreground service from the background (battery exemption). */
     fun canStartFromBackground(): Boolean

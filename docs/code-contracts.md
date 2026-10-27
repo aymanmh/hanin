@@ -25,6 +25,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.10 (2026-10-27, slice 9.1):** `AppSettings` gains `showMatchScores` (§1.6) and a new DataStore key `show_match_scores` (§4); the debug-only SharedPreferences score store is removed and this key is the only source. The results grid scrolls when `SearchUiState.appliedResultsRevision` changes (the `resultsRevision` request generation is committed on `SearchSucceeded`). The queued-run line is derived from the active run's stored access/eligible scope, not from the deferred-trigger flag alone. `Clear index` moves to Advanced; the excluded-folders subtitle is defined in §5.
 >
 > **Rev. 2.11 (2026-10-27, slice 9.2):** new `ChargingState` port (§1.5a) and pure `chargingDecision` / `CHARGING_THRESHOLD` (§1.8). Every indexing start goes through that policy in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. `PhotoAccess` is the system permission state only (`PhotoCatalog.accessLevel()`), never exclusions or counts. Advanced gains the read-only index status, model management and the charging toggle; Settings keeps photo access, folders, history, storage, retry, Advanced and About. Reconcile ignores photos in excluded folders when deciding `indexingNeeded`.
+>
+> **Rev. 2.12 (2026-10-27, slice 9.3):** new pure `chargingWaitMode` (§1.8) and the `:data` wait ports `ForegroundState`, `BackgroundIndexWait`/`BackgroundWait` (§1.5b). A wait is in-process only with a visible foreground app; otherwise it is the unique charging-constrained `index_when_charging` one-shot and takes no run slot. `ServiceStarter.start` gains `forceNow` for **Index now** on a service trigger. `withIndexingStopped` cancels both wait kinds. Additive except the `ServiceStarter` defaulted parameter.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -364,6 +366,30 @@ interface ModelDownloadPrefs {
 }
 ```
 
+### 1.5b Indexing wait ports (`:data`)
+
+```kotlin
+/** App visibility for the foreground/background wait hand-off. Implemented by the app lifecycle state. */
+interface ForegroundState { val foreground: StateFlow<Boolean> }
+
+data class BackgroundWait(val trigger: IndexTrigger, val pendingCount: Int)
+
+/**
+ * Charging-constrained one-shot carry. `pending` is non-null only while WorkManager reports the
+ * unique `index_when_charging` work as ENQUEUED or BLOCKED, never while it is RUNNING.
+ */
+interface BackgroundIndexWait {
+    val pending: StateFlow<BackgroundWait?>
+    fun schedule(trigger: IndexTrigger, pendingCount: Int)
+    fun cancel()
+}
+
+interface ServiceStarter {
+    fun start(trigger: IndexTrigger, forceNow: Boolean = false)
+    fun canStartFromBackground(): Boolean
+}
+```
+
 ### 1.6 Settings model
 
 ```kotlin
@@ -510,6 +536,10 @@ sealed interface Eta {
     data class Range(val minMs: Long, val maxMs: Long) : Eta
     data class Single(val ms: Long) : Eta
 }
+
+/** The hand-off decision for a waiting run (slice 9.3). */
+enum class ChargingWaitMode { IN_APP, BACKGROUND }
+fun chargingWaitMode(inForeground: Boolean): ChargingWaitMode
 
 /** The one charging policy for every indexing start (slice 9.2). */
 const val CHARGING_THRESHOLD = 100

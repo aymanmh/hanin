@@ -157,6 +157,38 @@ internal class FakeCoordinatorCharging(
     }
 }
 
+internal class FakeForegroundState(
+    initial: Boolean = true,
+) : ForegroundState {
+    private val mutable = MutableStateFlow(initial)
+    override val foreground: StateFlow<Boolean> = mutable
+
+    fun set(value: Boolean) {
+        mutable.value = value
+    }
+}
+
+internal class FakeBackgroundIndexWait : BackgroundIndexWait {
+    private val mutable = MutableStateFlow<BackgroundWait?>(null)
+    override val pending: StateFlow<BackgroundWait?> = mutable
+    val scheduled: MutableList<BackgroundWait> = mutableListOf()
+    var cancelCalls: Int = 0
+
+    override fun schedule(
+        trigger: IndexTrigger,
+        pendingCount: Int,
+    ) {
+        val wait = BackgroundWait(trigger, pendingCount)
+        scheduled += wait
+        mutable.value = wait
+    }
+
+    override fun cancel() {
+        cancelCalls++
+        mutable.value = null
+    }
+}
+
 internal class FakeCoordinatorSettings(
     initial: AppSettings = AppSettings(),
 ) : SettingsRepository {
@@ -222,10 +254,15 @@ internal class FakeCoordinatorEngine : ModelEngine {
 
 internal class FakeServiceStarter : ServiceStarter {
     val starts = MutableStateFlow<List<IndexTrigger>>(emptyList())
+    val forceNow = mutableListOf<Boolean>()
     var canStart = true
 
-    override fun start(trigger: IndexTrigger) {
+    override fun start(
+        trigger: IndexTrigger,
+        forceNow: Boolean,
+    ) {
         starts.update { it + trigger }
+        this.forceNow += forceNow
     }
 
     override fun canStartFromBackground(): Boolean = canStart

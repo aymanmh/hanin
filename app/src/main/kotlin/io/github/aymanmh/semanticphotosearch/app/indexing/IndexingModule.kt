@@ -13,6 +13,9 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import io.github.aymanmh.semanticphotosearch.app.AppForegroundState
+import io.github.aymanmh.semanticphotosearch.data.index.BackgroundIndexWait
+import io.github.aymanmh.semanticphotosearch.data.index.ForegroundState
 import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
 import io.github.aymanmh.semanticphotosearch.data.index.ServiceStarter
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
@@ -25,8 +28,14 @@ class AndroidServiceStarter
     constructor(
         @ApplicationContext private val context: Context,
     ) : ServiceStarter {
-        override fun start(trigger: IndexTrigger) {
-            ContextCompat.startForegroundService(context, IndexingService.startIntent(context, trigger))
+        override fun start(
+            trigger: IndexTrigger,
+            forceNow: Boolean,
+        ) {
+            ContextCompat.startForegroundService(
+                context,
+                IndexingService.startIntent(context, trigger, forceNow),
+            )
         }
 
         override fun canStartFromBackground(): Boolean {
@@ -45,4 +54,12 @@ abstract class IndexingModule {
     @Binds
     @Singleton
     abstract fun bindPauseSignalSource(impl: AndroidPauseSignalSource): PauseSignalSource
+
+    @Binds
+    @Singleton
+    abstract fun bindForegroundState(impl: AppForegroundState): ForegroundState
+
+    @Binds
+    @Singleton
+    abstract fun bindBackgroundIndexWait(impl: WorkManagerBackgroundIndexWait): BackgroundIndexWait
 }

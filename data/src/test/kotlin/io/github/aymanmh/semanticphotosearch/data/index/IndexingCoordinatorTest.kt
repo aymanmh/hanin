@@ -842,6 +842,153 @@ class IndexingCoordinatorTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aBackgroundWaitIsHandedToChargingWorkWithoutTakingTheSlot() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(false)
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+
+            assertEquals(listOf(IndexTrigger.APP_OPEN), h.backgroundWait.scheduled.map { it.trigger })
+            assertEquals(
+                101,
+                h.backgroundWait.scheduled
+                    .single()
+                    .pendingCount,
+            )
+            assertFalse(h.coordinator.state.value.active)
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+            assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aForegroundWaitKeepsTheSlotAndDoesNotScheduleWork() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(true)
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+
+            assertTrue(h.coordinator.state.value.active)
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+            assertTrue(h.backgroundWait.scheduled.isEmpty())
+            assertTrue(h.runner.calls.isEmpty())
+            h.coordinator.withIndexingStopped { }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun turningTheSettingOffCancelsTheBackgroundWait() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(false)
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+            assertTrue(h.backgroundWait.cancelCalls == 0)
+
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = false))
+            runCurrent()
+
+            assertEquals(1, h.backgroundWait.cancelCalls)
+            assertFalse(h.coordinator.state.value.waitingForCharger)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun withIndexingStoppedCancelsTheBackgroundWait() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(false)
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+
+            h.coordinator.withIndexingStopped { }
+            runCurrent()
+
+            assertEquals(1, h.backgroundWait.cancelCalls)
+            assertFalse(h.coordinator.state.value.waitingForCharger)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun indexNowCancelsTheBackgroundWaitAndRunsImmediately() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(false)
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+
+            h.coordinator.indexNow()
+            runCurrent()
+
+            assertEquals(1, h.backgroundWait.cancelCalls)
+            assertEquals(1, h.runner.calls.size)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun backgroundingAnInAppWaitHandsItToChargingWork() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(true)
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+            assertTrue(h.coordinator.state.value.active)
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+
+            h.foreground.set(false)
+            runCurrent()
+
+            assertEquals(listOf(IndexTrigger.APP_OPEN), h.backgroundWait.scheduled.map { it.trigger })
+            assertFalse(h.coordinator.state.value.active)
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun anInAppChargingStartCancelsTheBackgroundWait() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(false)
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+
+            h.foreground.set(true)
+            h.charging.set(true)
+            runCurrent()
+
+            assertEquals(1, h.backgroundWait.cancelCalls)
+            assertEquals(1, h.runner.calls.size)
+        }
+
     private class Harness(
         val runner: FakeIndexingRunner = FakeIndexingRunner(),
         val runStore: FakeIndexRunStore = FakeIndexRunStore(),
@@ -849,6 +996,8 @@ class IndexingCoordinatorTest {
         val engine: FakeCoordinatorEngine = FakeCoordinatorEngine(),
         val pauses: FakeCoordinatorPauses = FakeCoordinatorPauses(),
         val charging: FakeCoordinatorCharging = FakeCoordinatorCharging(),
+        val foreground: FakeForegroundState = FakeForegroundState(),
+        val backgroundWait: FakeBackgroundIndexWait = FakeBackgroundIndexWait(),
         val serviceStarter: FakeServiceStarter = FakeServiceStarter(),
         val diagnostics: FakeIndexDiagnostics = FakeIndexDiagnostics(),
         val clock: FakeCoordinatorClock = FakeCoordinatorClock(),
@@ -864,6 +1013,8 @@ class IndexingCoordinatorTest {
                 serviceStarter = serviceStarter,
                 diagnostics = diagnostics,
                 charging = charging,
+                foreground = foreground,
+                backgroundWait = backgroundWait,
                 clock = clock,
                 dispatcher = dispatcher,
             )

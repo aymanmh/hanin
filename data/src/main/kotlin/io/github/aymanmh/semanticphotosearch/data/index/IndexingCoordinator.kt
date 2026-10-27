@@ -10,6 +10,7 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.ChargingDecision
 import io.github.aymanmh.semanticphotosearch.domain.ChargingState
+import io.github.aymanmh.semanticphotosearch.domain.ChargingWaitMode
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
@@ -23,6 +24,7 @@ import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.chargingDecision
+import io.github.aymanmh.semanticphotosearch.domain.chargingWaitMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -105,6 +108,8 @@ class IndexingCoordinator
         private val diagnostics: IndexDiagnostics,
         private val stageStats: IndexStageStats = IndexStageStats(),
         private val charging: ChargingState,
+        private val foreground: ForegroundState,
+        private val backgroundWait: BackgroundIndexWait,
         private val clock: Clock,
         dispatcher: CoroutineDispatcher,
     ) : IndexingControl {
@@ -123,6 +128,8 @@ class IndexingCoordinator
             diagnostics: IndexDiagnostics,
             stageStats: IndexStageStats,
             charging: ChargingState,
+            foreground: ForegroundState,
+            backgroundWait: BackgroundIndexWait,
             clock: Clock,
         ) : this(
             runner = runner,
@@ -134,12 +141,15 @@ class IndexingCoordinator
             diagnostics = diagnostics,
             stageStats = stageStats,
             charging = charging,
+            foreground = foreground,
+            backgroundWait = backgroundWait,
             clock = clock,
             dispatcher = Dispatchers.Default,
         )
 
         internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatcher)
         private val controlMutex = Mutex()
+        private val backgroundStartMutex = Mutex()
         private val activeLock = Any()
 
         private var activeRun: ActiveRun? = null
@@ -169,6 +179,54 @@ class IndexingCoordinator
 
         private var lastDiagnosticsAtMs: Long? = null
 
+        init {
+            scope.launch {
+                backgroundWait.pending.collect { pending ->
+                    if (stopped) return@collect
+                    if (pending == null) {
+                        mutableState.update {
+                            if (it.active) it else it.copy(waitingForCharger = false, waitingTrigger = null, waitingPending = 0)
+                        }
+                    } else {
+                        mutableState.update {
+                            if (it.active) {
+                                it
+                            } else {
+                                it.copy(
+                                    waitingForCharger = true,
+                                    waitingTrigger = pending.trigger,
+                                    waitingPending = pending.pendingCount,
+                                )
+                            }
+                        }
+                        if (foreground.foreground.value && charging.charging.value) {
+                            runPendingInApp()
+                        }
+                    }
+                }
+            }
+            scope.launch {
+                foreground.foreground.collect { inForeground ->
+                    if (!inForeground) handOffWaitingRun()
+                }
+            }
+            scope.launch {
+                combine(foreground.foreground, charging.charging) { inForeground, charging -> inForeground && charging }
+                    .distinctUntilChanged()
+                    .collect { inAppCharging ->
+                        if (inAppCharging) runPendingInApp()
+                    }
+            }
+            scope.launch {
+                settings.settings
+                    .map { it.updatesOnlyWhileCharging }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        if (!enabled && backgroundWait.pending.value != null) cancelBackgroundWait()
+                    }
+            }
+        }
+
         override fun request(trigger: IndexTrigger) {
             if (stopped) {
                 Timber.i("Indexing trigger: trigger=%s source=coordinator", trigger)
@@ -194,8 +252,11 @@ class IndexingCoordinator
          * so WorkManager cancellation stops the run; a service escalation still returns without a
          * local run.
          */
-        suspend fun requestAndAwait(trigger: IndexTrigger): Boolean {
-            val job = dispatch(trigger, fromService = false) ?: return false
+        suspend fun requestAndAwait(
+            trigger: IndexTrigger,
+            fromBackgroundWait: Boolean = false,
+        ): Boolean {
+            val job = dispatch(trigger, fromService = false, fromBackgroundWait = fromBackgroundWait) ?: return false
             try {
                 job.join()
             } finally {
@@ -207,9 +268,13 @@ class IndexingCoordinator
         /**
          * Entry point for [IndexingService]. Service runs always use the GPU in AUTO mode, because
          * the service exists for bulk work (first index, reindex, or an escalated update).
-         * Returns false when another run is active or indexing is stopped.
+         * Returns false when another run is active, indexing is stopped, or the run was handed to
+         * the charging-constrained background work.
          */
-        suspend fun startServiceRun(trigger: IndexTrigger): Boolean = dispatch(trigger, fromService = true) != null
+        suspend fun startServiceRun(
+            trigger: IndexTrigger,
+            forceNow: Boolean = false,
+        ): Boolean = dispatch(trigger, fromService = true, forceNow = forceNow) != null
 
         /** User pause from the notification, banner or dev tools. Survives process death. */
         suspend fun setUserPaused(value: Boolean) {
@@ -226,7 +291,22 @@ class IndexingCoordinator
 
         /** Banner "Index now": start the waiting run immediately; the setting stays on. */
         fun indexNow() {
-            if (mutableState.value.waitingForCharger) indexNow.value = true
+            val pending = backgroundWait.pending.value
+            if (pending != null) {
+                scope.launch {
+                    backgroundStartMutex.withLock {
+                        if (backgroundWait.pending.value == null) return@withLock
+                        cancelBackgroundWait()
+                        dispatch(
+                            pending.trigger,
+                            fromService = false,
+                            forceNow = true,
+                        )
+                    }
+                }
+                return
+            }
+            if (mutableState.value.active && mutableState.value.waitingForCharger) indexNow.value = true
         }
 
         /** Stops the active run at its next checkpoint. Used when the service is destroyed. */
@@ -237,20 +317,91 @@ class IndexingCoordinator
         }
 
         override suspend fun <T> withIndexingStopped(block: suspend () -> T): T =
-            controlMutex.withLock {
-                stopped = true
-                synchronized(activeLock) { activeRun }?.job?.cancelAndJoin()
-                synchronized(activeLock) { activeRun = null }
-                try {
-                    block()
-                } finally {
-                    stopped = false
+            backgroundStartMutex.withLock {
+                controlMutex.withLock {
+                    stopped = true
+                    indexNow.value = false
+                    cancelBackgroundWait()
+                    synchronized(activeLock) { activeRun }?.job?.cancelAndJoin()
+                    synchronized(activeLock) { activeRun = null }
+                    try {
+                        block()
+                    } finally {
+                        stopped = false
+                    }
                 }
             }
+
+        private fun cancelBackgroundWait() {
+            backgroundWait.cancel()
+            mutableState.update {
+                if (it.active) {
+                    it
+                } else {
+                    it.copy(waitingForCharger = false, waitingTrigger = null, waitingPending = 0)
+                }
+            }
+        }
+
+        /**
+         * Slice 9.3: the app left the foreground while an in-app wait held the slot. Release the
+         * slot and hand the same trigger/pending scope to the charging-constrained one-shot.
+         */
+        private fun handOffWaitingRun() {
+            scope.launch {
+                controlMutex.withLock {
+                    val run = synchronized(activeLock) { activeRun } ?: return@withLock
+                    val snapshot = mutableState.value
+                    if (!snapshot.waitingForCharger) return@withLock
+                    val trigger = snapshot.waitingTrigger ?: return@withLock
+                    val pending = snapshot.waitingPending
+                    Timber.i(
+                        "Indexing wait handed to charging work: trigger=%s pending=%d",
+                        trigger,
+                        pending,
+                    )
+                    run.job.cancelAndJoin()
+                    synchronized(activeLock) { activeRun = null }
+                    indexNow.value = false
+                    mutableState.update {
+                        it.copy(
+                            active = false,
+                            trigger = null,
+                            backend = null,
+                            phase = null,
+                            waitingForCharger = false,
+                            waitingTrigger = null,
+                            waitingPending = 0,
+                        )
+                    }
+                    if (!stopped) backgroundWait.schedule(trigger, pending)
+                }
+            }
+        }
+
+        /**
+         * Slice 9.3: a pending background wait while the app is foreground and charging. Cancel
+         * the one-shot and run here, so the visible app owns the work and the banner shows progress.
+         */
+        private suspend fun runPendingInApp() {
+            backgroundStartMutex.withLock {
+                val pending = backgroundWait.pending.value ?: return@withLock
+                if (stopped || synchronized(activeLock) { activeRun } != null) return@withLock
+                cancelBackgroundWait()
+                Timber.i(
+                    "Indexing background wait resumed in app: trigger=%s pending=%d",
+                    pending.trigger,
+                    pending.pendingCount,
+                )
+                dispatch(pending.trigger, fromService = false)
+            }
+        }
 
         private suspend fun dispatch(
             trigger: IndexTrigger,
             fromService: Boolean,
+            forceNow: Boolean = false,
+            fromBackgroundWait: Boolean = false,
         ): Job? =
             controlMutex.withLock {
                 Timber.i("Indexing trigger: trigger=%s source=%s", trigger, if (fromService) "service" else "coordinator")
@@ -290,6 +441,12 @@ class IndexingCoordinator
                     synchronized(activeLock) { activeRun = null }
                 }
 
+                // Slice 9.3: an in-app run supersedes any charging one-shot. A run that is itself
+                // the background work (fromBackgroundWait) must not cancel its own WorkManager job.
+                if (!fromBackgroundWait && foreground.foreground.value && backgroundWait.pending.value != null) {
+                    cancelBackgroundWait()
+                }
+
                 var updatePending: Int? = null
                 if (fromService) {
                     runStore.setBulkIndexInProgress(true, trigger)
@@ -304,13 +461,13 @@ class IndexingCoordinator
                             resumeTrigger,
                         )
                         mutableState.update { it.copy(escalationPostponed = false) }
-                        startService(resumeTrigger)
+                        startService(resumeTrigger, forceNow)
                         return@withLock null
                     }
 
                     if (trigger in SERVICE_TRIGGERS) {
                         Timber.i("Indexing trigger skipped: trigger=%s reason=service_trigger", trigger)
-                        startService(trigger)
+                        startService(trigger, forceNow)
                         return@withLock null
                     }
 
@@ -332,7 +489,7 @@ class IndexingCoordinator
                                     pending,
                                 )
                                 mutableState.update { it.copy(escalationPostponed = false) }
-                                startService(trigger)
+                                startService(trigger, forceNow)
                             }
                             return@withLock null
                         }
@@ -355,9 +512,34 @@ class IndexingCoordinator
                         pendingCount = pendingForPolicy,
                         updatesOnlyWhileCharging = appSettings.updatesOnlyWhileCharging,
                         charging = charging.charging.value,
+                        indexNow = forceNow,
                     ) == ChargingDecision.WAIT_FOR_CHARGER
 
                 mutableState.update { it.copy(escalationPostponed = false, usingCpuFallback = false) }
+                if (waitForCharger &&
+                    chargingWaitMode(foreground.foreground.value) == ChargingWaitMode.BACKGROUND
+                ) {
+                    // Slice 9.3: no visible UI. Do not take the slot or keep the service/worker
+                    // alive; a charging-constrained one-shot re-enters through this same path.
+                    mutableState.update {
+                        it.copy(
+                            active = false,
+                            trigger = null,
+                            backend = null,
+                            phase = null,
+                            waitingForCharger = true,
+                            waitingTrigger = trigger,
+                            waitingPending = pendingForPolicy,
+                        )
+                    }
+                    backgroundWait.schedule(trigger, pendingForPolicy)
+                    Timber.i(
+                        "Indexing wait handed to charging work: trigger=%s pending=%d",
+                        trigger,
+                        pendingForPolicy,
+                    )
+                    return@withLock null
+                }
                 startRun(
                     trigger = trigger,
                     decision = backendFor(trigger, fromService),
@@ -367,9 +549,12 @@ class IndexingCoordinator
                 )
             }
 
-        private fun startService(trigger: IndexTrigger) {
+        private fun startService(
+            trigger: IndexTrigger,
+            forceNow: Boolean,
+        ) {
             try {
-                serviceStarter.start(trigger)
+                serviceStarter.start(trigger, forceNow)
             } catch (_: Exception) {
                 Timber.w("Indexing trigger skipped: trigger=%s reason=service_start_failed", trigger)
                 mutableState.update { it.copy(escalationPostponed = true) }

@@ -49,6 +49,11 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > **Rev. 2.9 (2026-10-27, slice 9.2):**
 > - One charging policy gates every indexing start in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. FIRST_INDEX/REINDEX wait while the setting is on and the device is unplugged; update triggers wait only above 100 pending photos. The waiting run holds the slot and shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it (§1, §2).
 > - Reconcile no longer treats photos in excluded folders as missing from the index, so a resume with exclusions does not start a no-op run (§7.2).
+>
+> **Rev. 2.10 (2026-10-27, slice 9.3):**
+> - A wait is only kept in-process while the app is in the foreground. With no visible UI the coordinator takes no slot, ends the service/worker immediately and enqueues the unique `index_when_charging` one-shot (charging constraint, `REPLACE`). The one-shot re-enters the normal start path; when it fires the policy sees charging and runs. No foreground service or preparing notification stays up while waiting (§1, §2).
+> - Foreground transition: a pending background wait shows the in-app banner; **Index now** or an in-app plug-in/charging start cancels the one-shot and runs in the app. Going to the background during an in-app wait hands it to the one-shot and releases the slot.
+> - Turning the setting off and `withIndexingStopped` cancel the work; `ChangeModel`, Clear index and Delete model all go through `withIndexingStopped`. Unplugging after a run starts still does not stop it.
 
 ---
 
@@ -62,7 +67,7 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 | `REINDEX` (token budget changed) | `IndexingService` | GPU | After `ChangeModel` has reset the index |
 | `RETRY_SKIPPED` | `IndexingService` if > 500 photos, else the worker path | GPU / CPU | |
 | `APP_OPEN` | Coroutine in the app's process scope (not a worker) | CPU | The coordinator calls `RunIndexing.pendingCount()` first; above 500 it requests `IndexingService` instead. Otherwise same rules as `PERIODIC`, except that it pauses in place (below) |
-| `PERIODIC` | `UpdateWorker` (WorkManager, every 6 h; charging + idle when `updatesOnlyWhileCharging`) | CPU | The coordinator calls `pendingCount()` first; above 500 it requests `IndexingService`. Otherwise the run is requested **even when the count is 0**, so plans that only remove photos (and the large-drop confirmation, §4.4) are applied. An empty plan ends at DONE without loading the engine. Calls `setForeground` if the plan has > 50 photos |
+| `PERIODIC` | `UpdateWorker` (WorkManager, every 6 h) | CPU | The coordinator calls `pendingCount()` first; above 500 it requests `IndexingService`. Otherwise the run is requested **even when the count is 0**, so plans that only remove photos (and the large-drop confirmation, §4.4) are applied. An empty plan ends at DONE without loading the engine. Calls `setForeground` if the plan has > 50 photos |
 
 **Escalation rule.** If any update plan (app open, periodic, retry) has **more than 500 photos to embed**, it does not run them on CPU (~5 s/photo on the S22, so > 40 min). It starts `IndexingService` with GPU instead. Typical cause: restored phone, newly mounted SD card, a big camera import.
 
@@ -70,16 +75,17 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 - A trigger that arrives while a run is active is **dropped**, not queued (the active run's diff already covers it, or the next trigger will). Exception (patches 8.2–8.3): a dropped trigger is remembered and replayed once that run ends — an update trigger (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED`) so an access change is not lost, and `FIRST_INDEX`/`REINDEX` so a first index requested during a run is not lost. A service trigger outranks a deferred update. The replay waits ~1 s so the finished run's notification is posted first. A deferred service trigger re-arms `bulk_index_in_progress` before the replay, so a process death in the window still resumes it on app start.
 - The queued banner line (`Full library queued…`) is not the presence of that deferred trigger. It is shown for a deferred service trigger, or for a deferred update only while the active run's stored diff scope (`last_access_level`, `last_eligible_count`) differs from the current access/eligible count. The replay itself is unchanged; this only stops a run that already picked up the new scope from claiming a second job is queued (slice 9.1).
 
-**Charging gate (slice 9.2).** Every start path goes through `IndexingCoordinator`: service FIRST_INDEX/REINDEX, app-open, periodic, retry, escalated updates and deferred replays. With "Index large batches only while charging" on and the device unplugged:
+**Charging gate (slice 9.2, hand-off slice 9.3).** Every start path goes through `IndexingCoordinator`: service FIRST_INDEX/REINDEX, app-open, periodic, retry, escalated updates and deferred replays. With "Index large batches only while charging" on and the device unplugged:
 - FIRST_INDEX and REINDEX wait.
 - An incremental update waits only when its pending count is above 100; at or below 100 it runs immediately.
-- The waiting run holds the active-run slot, so no second run can start. Its state carries `waitingForCharger`, `waitingTrigger` and `waitingPending`; the banner shows "Waiting for charger · N photos" with an **Index now** action.
-- Plugging in resumes it; **Index now** resumes it for that run only (the setting stays on); turning the setting off also resumes it.
+- **App in the foreground:** the wait keeps the active-run slot. Its state carries `waitingForCharger`, `waitingTrigger` and `waitingPending`; the banner shows "Waiting for charger · N photos" with an **Index now** action. Plugging in or **Index now** starts it; turning the setting off also lets it run.
+- **No visible UI (periodic worker, service, background start):** the coordinator takes no slot, returns immediately and enqueues the unique one-shot `index_when_charging` with `setRequiresCharging(true)`. `ExistingWorkPolicy.REPLACE` keeps one wait and the newest trigger/pending scope. The service/worker ends; no foreground service and no preparing notification stay up. The one-shot re-enters the normal start path; when it fires, the policy sees charging and runs.
+- **Foreground with a pending one-shot:** the coordinator exposes the waiting state, so the in-app banner appears with **Index now**. **Index now** cancels the work and forces that one trigger; an in-app plug-in/charging start cancels the work and runs in the app. If the app goes to the background during an in-app wait, the wait is handed to the one-shot and the slot is released.
 - Unplugging after the run has started does not stop it. Only the start is gated.
-- `UpdateScheduler` no longer adds a WorkManager charging constraint, so a small periodic update can run on battery; the coordinator makes the decision. If the process dies while waiting, the next app open/periodic run re-evaluates; a service run's bulk flag still resumes it on the next start.
+- `UpdateScheduler` adds no WorkManager charging constraint, so a small periodic update can run on battery; the coordinator makes the decision. If the process dies while waiting, WorkManager owns the wait; the next app open/periodic run re-evaluates.
+- Turning the setting off cancels pending `index_when_charging` work. `withIndexingStopped` (used by `ChangeModel`, Clear index and Delete model) cancels both the in-process wait and the unique work; every trigger is dropped while it runs.
 - Exception: `FIRST_INDEX`/`REINDEX` arriving while a CPU update run is active: the update run stops at the next batch boundary, then the service run starts.
 - `UpdateWorker` returns `Result.success()` immediately if a run is active.
-- While `IndexingControl.withIndexingStopped` is running (`ChangeModel`), every trigger is dropped.
 
 **Pausing by run type.**
 
@@ -123,7 +129,7 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
             └──► DONE  (plan is empty)
 ```
 
-- **Waiting for charger (slice 9.2).** Before DIFFING, a gated run holds the slot with `waitingForCharger=true`, no progress and no `IndexPhase`. It moves to DIFFING when the charger connects, **Index now** is tapped, or the setting is turned off. Cancelling it while waiting ends the run like any cancellation; a service run's bulk flag stays set. The banner line and an **Index now** action are driven by the coordinator state.
+- **Waiting for charger (slices 9.2/9.3).** Before DIFFING, a foreground wait holds the slot with `waitingForCharger=true`, no progress and no `IndexPhase`. It moves to DIFFING when the charger connects, **Index now** is tapped, or the setting is turned off. If the app leaves the foreground, the wait is cancelled and handed to the charging one-shot; no service or worker stays alive. A background wait has no slot; its state is mirrored from the one-shot and the banner is available when the app is back in the foreground. A service run's bulk flag stays set if its wait is cancelled. The banner line and **Index now** are driven by the coordinator state.
 - **DIFFING.** Check the model file and access level, read the catalog (§4), check the index metadata, compute `IndexDiff.plan`, apply removals (with the guards in §4.4), then go to INDEXING. A null index metadata row is initialised from the current descriptor; a different key aborts the run (INDEX_MISMATCH). Order of work: re-index edited photos first, then new photos, both newest first. Exact order of checks: `code-contracts.md` §1.9 `RunIndexing`. DIFFING also stores the eligible count, the excluded count (catalog photos in excluded folders) and the access level, which the banner reads.
 - **INDEXING.** Batches of 16. Per photo: read + preprocess → embed → collect. Per batch: one `upsert` transaction (the checkpoint), failures recorded, progress emitted. Cancellation and pause conditions are checked **between photos**. The ETA clock counts active time only. Progress carries the backend that actually embeds (`code-contracts.md` §1.9).
 - **PAUSED.** The run keeps its plan in memory and resumes from the next unprocessed photo. Conditions in §3. Worker-path runs stop instead of pausing (§1).

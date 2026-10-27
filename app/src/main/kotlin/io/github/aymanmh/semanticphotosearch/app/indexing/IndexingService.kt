@@ -101,10 +101,11 @@ class IndexingService : Service() {
 
         startInForeground()
         acquireWakeLock()
+        val forceNow = intent.getBooleanExtra(EXTRA_FORCE_NOW, false)
 
         if (runJob?.isActive != true) {
             val trigger = intent.trigger()
-            runJob = scope.launch { runUntilFinished(trigger) }
+            runJob = scope.launch { runUntilFinished(trigger, forceNow) }
         } else {
             val trigger = intent.trigger()
             Timber.i("Indexing service trigger: trigger=%s source=service", trigger)
@@ -153,8 +154,11 @@ class IndexingService : Service() {
         }
     }
 
-    private suspend fun runUntilFinished(trigger: IndexTrigger) {
-        if (!coordinator.startServiceRun(trigger)) {
+    private suspend fun runUntilFinished(
+        trigger: IndexTrigger,
+        forceNow: Boolean = false,
+    ) {
+        if (!coordinator.startServiceRun(trigger, forceNow)) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -299,11 +303,16 @@ class IndexingService : Service() {
         private const val ACTION_PAUSE = "io.github.aymanmh.semanticphotosearch.action.PAUSE_INDEXING"
         private const val ACTION_RESUME = "io.github.aymanmh.semanticphotosearch.action.RESUME_INDEXING"
         private const val EXTRA_TRIGGER = "trigger"
+        private const val EXTRA_FORCE_NOW = "force_now"
 
         fun startIntent(
             context: Context,
             trigger: IndexTrigger,
-        ): Intent = Intent(context, IndexingService::class.java).putExtra(EXTRA_TRIGGER, trigger.name)
+            forceNow: Boolean = false,
+        ): Intent =
+            Intent(context, IndexingService::class.java)
+                .putExtra(EXTRA_TRIGGER, trigger.name)
+                .putExtra(EXTRA_FORCE_NOW, forceNow)
 
         fun commandIntent(
             context: Context,

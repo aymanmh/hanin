@@ -81,4 +81,10 @@ class ChargingPolicyTest {
             )
         }
     }
+
+    @Test
+    fun theWaitStaysInAppOnlyWhenTheAppIsInTheForeground() {
+        assertEquals(ChargingWaitMode.IN_APP, chargingWaitMode(inForeground = true))
+        assertEquals(ChargingWaitMode.BACKGROUND, chargingWaitMode(inForeground = false))
+    }
 }

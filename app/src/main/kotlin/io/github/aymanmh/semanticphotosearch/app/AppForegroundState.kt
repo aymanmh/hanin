@@ -5,6 +5,9 @@
  */
 package io.github.aymanmh.semanticphotosearch.app
 
+import io.github.aymanmh.semanticphotosearch.data.index.ForegroundState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -17,17 +20,22 @@ import javax.inject.Singleton
 @Singleton
 class AppForegroundState
     @Inject
-    constructor() {
+    constructor() : ForegroundState {
+        private val mutableForeground = MutableStateFlow(false)
+        override val foreground: StateFlow<Boolean> = mutableForeground
+
         @Volatile
         var inForeground: Boolean = false
             private set
 
         fun onStart() {
             inForeground = true
+            mutableForeground.value = true
         }
 
         fun onStop() {
             inForeground = false
+            mutableForeground.value = false
             homeVisible = false
         }
 
