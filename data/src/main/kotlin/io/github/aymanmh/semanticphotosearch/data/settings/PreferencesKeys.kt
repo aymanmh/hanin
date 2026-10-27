@@ -19,6 +19,7 @@ internal object PreferencesKeys {
     val visionTokens = intPreferencesKey("vision_tokens")
     val onboardingDone = booleanPreferencesKey("onboarding_done")
     val batteryExemptionAsked = booleanPreferencesKey("battery_exemption_asked")
+    val photoPermissionAsked = booleanPreferencesKey("photo_permission_asked")
 
     val bulkIndexInProgress = booleanPreferencesKey("bulk_index_in_progress")
     val bulkIndexTrigger = stringPreferencesKey("bulk_index_trigger")

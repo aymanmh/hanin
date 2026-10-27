@@ -8,6 +8,8 @@ package io.github.aymanmh.semanticphotosearch.data.index
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
+import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.RunIndexing
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -20,6 +22,9 @@ import javax.inject.Singleton
 interface IndexingRunner {
     suspend fun pendingCount(): Int
 
+    /** Cheap permission check, used for the backend log line (patch 8.2, item E). */
+    fun accessLevel(): PhotoAccess
+
     fun run(
         trigger: IndexTrigger,
         backend: BackendKind,
@@ -31,8 +36,11 @@ class RunIndexingRunner
     @Inject
     constructor(
         private val runIndexing: RunIndexing,
+        private val catalog: PhotoCatalog,
     ) : IndexingRunner {
         override suspend fun pendingCount(): Int = runIndexing.pendingCount()
+
+        override fun accessLevel(): PhotoAccess = catalog.accessLevel()
 
         override fun run(
             trigger: IndexTrigger,

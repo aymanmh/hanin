@@ -14,11 +14,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.app.AppForegroundState
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
+import io.github.aymanmh.semanticphotosearch.app.model.downloadAction
 import io.github.aymanmh.semanticphotosearch.app.permissions.isBatteryOptimizationExempt
 import io.github.aymanmh.semanticphotosearch.app.viewer.ResultsSnapshotHolder
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinatorState
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
+import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
@@ -28,11 +31,12 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.Photo
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
+import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SearchInput
 import io.github.aymanmh.semanticphotosearch.domain.SearchPhotos
@@ -70,7 +74,7 @@ class SearchViewModel
         private val runStore: IndexRunStore,
         private val failureLog: FailureLog,
         private val searchHistory: SearchHistory,
-        private val modelFiles: ModelFiles,
+        private val modelFiles: ModelFilesImpl,
         private val coordinator: IndexingCoordinator,
         private val snapshots: ResultsSnapshotHolder,
         private val searchActions: SearchActions,
@@ -78,6 +82,7 @@ class SearchViewModel
         private val modelDownloadScheduler: ModelDownloadScheduler,
         private val modelImporter: ModelImporter,
         private val appForeground: AppForegroundState,
+        private val reconcileIndex: ReconcileIndex,
         @ApplicationContext context: Context,
     ) : ViewModel() {
         private val powerManager = context.getSystemService(PowerManager::class.java)
@@ -96,6 +101,7 @@ class SearchViewModel
 
         private var searchJob: Job? = null
         private var debounceJob: Job? = null
+        private var lastDownloadState: WorkInfo.State? = null
 
         @Volatile
         private var photosCache: Map<MediaId, Photo>? = null
@@ -112,8 +118,18 @@ class SearchViewModel
             }
         }
 
-        /** Re-checks photo access and the selected set on every resume; a change starts an `APP_OPEN` run. */
+        /** The Home/Results banner is on screen while this screen is resumed (patch 8.2, item I). */
+        fun onScreenPaused() {
+            appForeground.setHomeVisible(false)
+        }
+
+        /**
+         * Re-checks photo access and the selected set on every resume; a change starts an
+         * `APP_OPEN` run. Also reconciles the index with what MediaStore exposes (patch 8.2, item D):
+         * a revoke purges, a narrowed selection prunes, added photos ask for a run.
+         */
         fun onAppResumed() {
+            appForeground.setHomeVisible(true)
             scope.launch {
                 val previousAccess = mutableState.value.access
                 val access = catalog.accessLevel()
@@ -124,11 +140,21 @@ class SearchViewModel
                         access = access,
                         modelStatus = modelStatus,
                         batteryExempt = batteryExempt,
+                        modelDownloadAction = downloadAction(lastDownloadState, partBytes()),
                     )
                 }
                 val selectedSetChanged =
                     if (access == PhotoAccess.PARTIAL) reloadPhotosAndCheckChange() else false
-                if (previousAccess != access || selectedSetChanged) {
+                // A full revoke leaves rows the app can no longer open. Drop them from the grid
+                // before the purge finishes; the reconcile below decides the index itself.
+                if (access == PhotoAccess.NONE) {
+                    reduce(SearchEvent.PhotosReloaded(emptyMap()))
+                }
+                val reconciled = quietly { reconcileIndex() }
+                if (reconciled is ReconcileResult.Changed && reconciled.indexChanged) refreshCounts()
+                val indexingNeeded =
+                    (reconciled as? ReconcileResult.Changed)?.indexingNeeded == true
+                if (previousAccess != access || selectedSetChanged || indexingNeeded) {
                     refreshCounts()
                     if (access != PhotoAccess.NONE) {
                         coordinator.request(IndexTrigger.APP_OPEN)
@@ -265,12 +291,22 @@ class SearchViewModel
                         access = access,
                         modelStatus = modelFiles.status(),
                         batteryExempt = isBatteryOptimizationExempt(appContext),
+                        modelDownloadAction = downloadAction(lastDownloadState, partBytes()),
                     )
                 }
                 val selectedSetChanged =
                     if (access == PhotoAccess.PARTIAL) reloadPhotosAndCheckChange() else false
+                if (access == PhotoAccess.NONE) {
+                    reduce(SearchEvent.PhotosReloaded(emptyMap()))
+                }
+                val reconciled = quietly { reconcileIndex() }
+                if (reconciled is ReconcileResult.Changed && reconciled.indexChanged) refreshCounts()
+                val indexingNeeded =
+                    (reconciled as? ReconcileResult.Changed)?.indexingNeeded == true
                 refreshCounts()
-                if ((previousAccess != access || selectedSetChanged) && access != PhotoAccess.NONE) {
+                if ((previousAccess != access || selectedSetChanged || indexingNeeded) &&
+                    access != PhotoAccess.NONE
+                ) {
                     coordinator.request(IndexTrigger.APP_OPEN)
                 }
             }
@@ -389,13 +425,16 @@ class SearchViewModel
         private fun observeModelDownload() {
             scope.launch {
                 modelDownloadScheduler.workInfo.collect { info ->
+                    lastDownloadState = info?.state
                     val downloading =
                         info?.state == WorkInfo.State.ENQUEUED ||
                             info?.state == WorkInfo.State.RUNNING ||
                             info?.state == WorkInfo.State.BLOCKED
+                    val partBytes = partBytes()
                     mutableState.update {
                         it.copy(
                             modelDownloading = downloading,
+                            modelDownloadAction = downloadAction(info?.state, partBytes),
                             modelStatus =
                                 if (info?.state == WorkInfo.State.SUCCEEDED) {
                                     modelFiles.status()
@@ -407,6 +446,14 @@ class SearchViewModel
                 }
             }
         }
+
+        private fun partBytes(): Long =
+            try {
+                val part = modelFiles.partFile
+                if (part.isFile) part.length() else 0L
+            } catch (_: SecurityException) {
+                0L
+            }
 
         private fun applyCoordinatorState(state: IndexingCoordinatorState) {
             var runEnded = false
@@ -450,7 +497,7 @@ class SearchViewModel
                         context = appContext,
                         phase = progress?.phase,
                         abort = progress?.abort,
-                        appInForeground = appForeground.inForeground,
+                        failureVisibleInUi = appForeground.failureVisibleInUi(),
                     )
                 }
             }
@@ -546,8 +593,11 @@ class SearchViewModel
             val previous = photosCache?.keys
             val loaded = quietly { catalog.allPhotos() } ?: return false
             val ids = loaded.mapTo(LinkedHashSet()) { it.id }
-            photosCache = loaded.associateBy { it.id }
+            val byId = loaded.associateBy { it.id }
+            photosCache = byId
             mutableState.update { it.copy(folders = foldersOf(loaded), catalogCount = loaded.size) }
+            // Refresh the loaded grid and drop rows the catalog can no longer open (item D).
+            reduce(SearchEvent.PhotosReloaded(byId))
             return previous != null && previous != ids
         }
 

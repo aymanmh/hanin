@@ -265,6 +265,8 @@ private fun summary(banner: IndexingBannerState): String {
             }
         }
     }
+    // E: an idle banner with a pending count says why it is waiting instead of a bare percentage.
+    if (banner.pending > 0) return stringResource(R.string.banner_idle_pending, banner.pending)
     return stringResource(R.string.banner_percent, banner.percent)
 }
 

@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.data.model
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.os.Process
 import android.os.SystemClock
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -52,6 +54,12 @@ class ModelDownloadWorker
 
         override suspend fun doWork(): Result =
             withContext(Dispatchers.IO) {
+                // Item F: how long after the process started the worker actually began, to explain
+                // the "waiting for Wi-Fi" gap after a kill. No file data in the log.
+                Timber.i(
+                    "Model download worker start: sinceProcessStartMs=%d",
+                    SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime(),
+                )
                 if (modelFiles.status() == ModelStatus.READY) {
                     return@withContext Result.success()
                 }

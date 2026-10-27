@@ -17,11 +17,11 @@ import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingAppStartup
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
 import io.github.aymanmh.semanticphotosearch.app.logging.FileLogTree
 import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
+import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
-import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -51,7 +51,7 @@ class PhotoSearchApp :
     lateinit var engine: ModelEngine
 
     @Inject
-    lateinit var modelFiles: ModelFiles
+    lateinit var modelFiles: ModelFilesImpl
 
     @Inject
     lateinit var settings: SettingsRepository
@@ -72,6 +72,8 @@ class PhotoSearchApp :
         }
         Timber.plant(FileLogTree(File(filesDir, "logs/app.log")))
         IndexingNotifications.ensureChannels(this)
+        // Item I: an import cannot survive the process, so a leftover part is stale.
+        modelFiles.deleteStaleImportPart(importRunning = false)
         pauseSignals.start()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(
@@ -100,11 +102,14 @@ class PhotoSearchApp :
         scope.launch {
             try {
                 if (modelFiles.status() != ModelStatus.READY) return@launch
+                val mode = settings.settings.first().backendMode
                 val preferred =
-                    when (settings.settings.first().backendMode) {
+                    when (mode) {
                         BackendMode.GPU -> BackendKind.GPU
                         BackendMode.CPU, BackendMode.AUTO -> BackendKind.CPU
                     }
+                // E: the load path logs the backend it asked for; a failure is logged below.
+                Timber.i("UI model preload: mode=%s backend=%s", mode, preferred)
                 engine.use(Engine.UI, preferred) { }
             } catch (cancelled: CancellationException) {
                 throw cancelled

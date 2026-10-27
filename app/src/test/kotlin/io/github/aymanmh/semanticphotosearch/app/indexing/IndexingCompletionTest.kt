@@ -30,23 +30,36 @@ class IndexingCompletionTest {
 
     @Test
     fun modelMissingAndPermissionLostAbortsNeedTheFailureNotification() {
-        assertTrue(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.MODEL_MISSING, appInForeground = false))
-        assertTrue(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.NO_PERMISSION, appInForeground = false))
+        assertTrue(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.MODEL_MISSING, failureVisibleInUi = false))
+        assertTrue(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.NO_PERMISSION, failureVisibleInUi = false))
     }
 
     @Test
     fun otherAbortsAndPhasesDoNotRequestIt() {
-        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.ENGINE_FAILED, appInForeground = false))
-        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.INDEX_MISMATCH, appInForeground = false))
-        assertFalse(shouldNotifyFailure(IndexPhase.DONE, AbortReason.MODEL_MISSING, appInForeground = false))
-        assertFalse(shouldNotifyFailure(IndexPhase.INDEXING, null, appInForeground = false))
+        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.ENGINE_FAILED, failureVisibleInUi = false))
+        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.INDEX_MISMATCH, failureVisibleInUi = false))
+        assertFalse(shouldNotifyFailure(IndexPhase.DONE, AbortReason.MODEL_MISSING, failureVisibleInUi = false))
+        assertFalse(shouldNotifyFailure(IndexPhase.INDEXING, null, failureVisibleInUi = false))
     }
 
     @Test
     fun noFailureNotificationWhileTheBannerIsVisible() {
         // The app is in the foreground: the banner shows the same failure, so nothing is posted.
-        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.MODEL_MISSING, appInForeground = true))
-        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.NO_PERMISSION, appInForeground = true))
+        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.MODEL_MISSING, failureVisibleInUi = true))
+        assertFalse(shouldNotifyFailure(IndexPhase.ABORTED, AbortReason.NO_PERMISSION, failureVisibleInUi = true))
+    }
+
+    @Test
+    fun theCompletionMessageUsesTheSearchableTotalAndReportsUpToDate() {
+        // H: a run that indexed nothing on an already-built index is not "0 photos".
+        assertEquals(
+            CompletionSummary.UpToDate(searchable = 100),
+            completionSummary(searchable = 100, newPhotos = 0),
+        )
+        assertEquals(
+            CompletionSummary.NewPhotos(searchable = 100),
+            completionSummary(searchable = 100, newPhotos = 1),
+        )
     }
 
     @Test

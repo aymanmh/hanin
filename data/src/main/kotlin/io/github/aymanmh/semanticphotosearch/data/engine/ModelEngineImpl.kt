@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -132,6 +133,9 @@ class ModelEngineImpl
                 try {
                     factory.create(backend, visionTokens)
                 } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    // E: a model-load failure is the reason a GPU run may fall back; log it once.
+                    Timber.w(t, "Model engine create failed: backend=%s tokens=%d", backend, visionTokens)
                     mutableState.value = EngineState.Failed(backend, t)
                     throw t
                 }
@@ -143,6 +147,7 @@ class ModelEngineImpl
                 if (t is CancellationException) {
                     mutableState.value = EngineState.Unloaded
                 } else {
+                    Timber.w(t, "Model engine load failed: backend=%s tokens=%d", backend, visionTokens)
                     mutableState.value = EngineState.Failed(backend, t)
                 }
                 throw t

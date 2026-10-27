@@ -90,6 +90,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.app.search.DatePreset
@@ -140,7 +141,7 @@ fun SearchScreen(
 
     LifecycleResumeEffect(Unit) {
         viewModel.onAppResumed()
-        onPauseOrDispose { }
+        onPauseOrDispose { viewModel.onScreenPaused() }
     }
 
     BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
@@ -174,6 +175,7 @@ fun SearchScreen(
             if (state.modelStatus == ModelStatus.MISSING) {
                 ModelMissingBanner(
                     downloading = state.modelDownloading,
+                    resume = state.modelDownloadAction == DownloadAction.RESUME,
                     importResult = state.modelImportResult,
                     onDownload = viewModel::downloadModel,
                     onImport = onImportModel,
@@ -375,6 +377,7 @@ private fun PartialAccessBanner(
 @Composable
 private fun ModelMissingBanner(
     downloading: Boolean,
+    resume: Boolean,
     importResult: ModelImportResult?,
     onDownload: () -> Unit,
     onImport: () -> Unit,
@@ -399,7 +402,11 @@ private fun ModelMissingBanner(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onDownload, enabled = !downloading) {
-                    Text(stringResource(R.string.model_missing_download))
+                    Text(
+                        stringResource(
+                            if (resume) R.string.model_missing_resume else R.string.model_missing_download,
+                        ),
+                    )
                 }
                 TextButton(onClick = onImport) {
                     Text(stringResource(R.string.model_missing_import))
@@ -744,22 +751,33 @@ private fun PhotoCell(
                     onLongClick = onLongClick,
                 ),
     ) {
-        AsyncImage(
-            model = photoUri(item.photo, item.id),
-            contentDescription =
-                stringResource(
-                    if (loadFailed) {
-                        R.string.viewer_missing_photo
-                    } else {
-                        R.string.search_photo_content_description
-                    },
-                ),
-            error = painterResource(R.drawable.ic_broken_image),
-            onError = { loadFailed = true },
-            onSuccess = { loadFailed = false },
-            contentScale = if (loadFailed) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (item.photo == null) {
+            // The catalog does not know this row (revoked access, deleted file): never build a URI
+            // that cannot be opened; show the placeholder until the prune removes it (item D).
+            Icon(
+                painter = painterResource(R.drawable.ic_broken_image),
+                contentDescription = stringResource(R.string.viewer_missing_photo),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+            )
+        } else {
+            AsyncImage(
+                model = photoUri(item.photo, item.id),
+                contentDescription =
+                    stringResource(
+                        if (loadFailed) {
+                            R.string.viewer_missing_photo
+                        } else {
+                            R.string.search_photo_content_description
+                        },
+                    ),
+                error = painterResource(R.drawable.ic_broken_image),
+                onError = { loadFailed = true },
+                onSuccess = { loadFailed = false },
+                contentScale = if (loadFailed) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         if (showScore) {
             item.score?.let { score ->
                 Text(

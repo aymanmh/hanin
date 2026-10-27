@@ -15,6 +15,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.5 (2026-10-25, patch 5.3):** quantization is derived from the model file's SHA-256, so a new file gives a new index key.
 >
 > **Rev. 2.6 (2026-10-25, slice 7 planning):** `runtimeVersion` is not stored; the Viewer shows the runtime in use (§1.3). The Viewer's per-photo details come from a `:data`-only `MediaDetailsSource` (`slices/07-viewer.md`), which is not a contract and leaves `PhotoCatalog` unchanged.
+>
+> **Rev. 2.7 (2026-10-27, patch 8.2):** `AppSettings` gains `photoPermissionAsked` (§1.6) and a new DataStore key `photo_permission_asked` (§4), needed to tell "never asked" from "permanently denied" for the photo permission. New `ReconcileIndex` use case (§1.9). Nothing else changes; the backend choice stays internal to `:data`.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -365,6 +367,7 @@ data class AppSettings(
     val visionTokens: Int = 70,
     val onboardingDone: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
+    val photoPermissionAsked: Boolean = false,
 )
 enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU otherwise
 ```
@@ -602,6 +605,38 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
 `bulkIndexInProgress`, `bulkIndexTrigger` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
 
+#### `ReconcileIndex`
+
+Runs at app start and on every resume (patch 8.2, item D).
+
+```kotlin
+class ReconcileIndex @Inject constructor(
+    private val catalog: PhotoCatalog,
+    private val vectorIndex: VectorIndex,
+    private val embedderFactory: EmbedderFactory,
+    private val settings: SettingsRepository,
+    private val clock: Clock,
+) {
+    suspend operator fun invoke(): ReconcileResult
+}
+
+sealed interface ReconcileResult {
+    data object NoChange : ReconcileResult
+    /** The catalog could not be read; nothing was deleted. */
+    data object Unavailable : ReconcileResult
+    data class Changed(
+        val removed: Int,
+        val purged: Boolean,
+        val indexingNeeded: Boolean,   // added or edited photos: the caller requests APP_OPEN
+    ) : ReconcileResult
+}
+```
+
+- `NONE` access → purge: `vectorIndex.resetFor(IndexMetadata.from(descriptorFor(visionTokens), now))` removes every vector and failure row (the metadata row is rewritten).
+- Otherwise it compares both directions: indexed − exposed is pruned except vectors on an unmounted volume; exposed − indexed (or a changed generation) means `indexingNeeded`.
+- A failed catalog read returns `Unavailable` and deletes nothing.
+- `mountedVolumes()`/`indexedVolumes()` supply the unmounted-volume guard.
+
 #### `ChangeModel`
 
 ```kotlin
@@ -741,6 +776,7 @@ File: `settings.preferences_pb`.
 | `vision_tokens` | Int | 70 | `visionTokens` |
 | `onboarding_done` | Boolean | false | `onboardingDone` |
 | `battery_exemption_asked` | Boolean | false | `batteryExemptionAsked` |
+| `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog was shown at least once (permanent-denial inference) |
 | `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
 | `bulk_index_trigger` | String | "" | `IndexRunStore.bulkIndexTrigger`: an `IndexTrigger` name, written and cleared together with `bulk_index_in_progress` (patch 6.6) |
 | `user_paused` | Boolean | false | `IndexRunStore.userPaused`: survives process death |

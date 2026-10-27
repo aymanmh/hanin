@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.search
 
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
@@ -113,6 +114,7 @@ data class SearchUiState(
     val catalogCount: Int = 0,
     val batteryExempt: Boolean = false,
     val modelDownloading: Boolean = false,
+    val modelDownloadAction: DownloadAction = DownloadAction.DOWNLOAD,
     val modelImportResult: ModelImportResult? = null,
 ) {
     val isHome: Boolean get() = query.isBlank() && similarSource == null

@@ -102,9 +102,19 @@ class ModelFilesImpl
                     return@withContext false
                 }
                 if (!moveAtomically(part, modelFile)) return@withContext false
+                // The other temporary file is now stale: the model is installed (item I).
+                if (part == partFile) importPartFile.delete() else partFile.delete()
                 storeHash(hash)
                 true
             }
+
+        /**
+         * Deletes a stale import part. Safe at app start (an import cannot survive a process) and
+         * after any successful install; never while an import is running in this process.
+         */
+        fun deleteStaleImportPart(importRunning: Boolean) {
+            if (shouldDeleteStaleImportPart(importPartFile.isFile, importRunning)) importPartFile.delete()
+        }
 
         suspend fun installFromExternal(): ModelInstallResult =
             withContext(Dispatchers.IO) {
@@ -193,6 +203,12 @@ class ModelFilesImpl
                 false
             }
     }
+
+/** I: a stale import part is removed at app start and after a successful install. */
+internal fun shouldDeleteStaleImportPart(
+    importPartExists: Boolean,
+    importRunning: Boolean,
+): Boolean = importPartExists && !importRunning
 
 internal fun sha256Of(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")

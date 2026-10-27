@@ -20,7 +20,12 @@ import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
+import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
+import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +49,8 @@ class IndexingAppStartup
         private val settings: SettingsRepository,
         private val modelFiles: ModelFiles,
         private val downloads: ModelDownloadScheduler,
+        private val catalog: PhotoCatalog,
+        private val reconcileIndex: ReconcileIndex,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -53,6 +60,13 @@ class IndexingAppStartup
         fun onAppStart() {
             observeModelDownloads()
             scope.launch {
+                Timber.i(
+                    "App start: sinceProcessStartMs=%d",
+                    android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime(),
+                )
+                // Item D: reconcile the index with what MediaStore exposes before anything else,
+                // so a revoke purges even when the model or onboarding state would skip the run.
+                val reconciled = reconcile()
                 val appSettings = settings.settings.first()
                 if (!appSettings.onboardingDone) {
                     Timber.i("App-open indexing skipped: reason=onboarding")
@@ -63,6 +77,13 @@ class IndexingAppStartup
                     Timber.i("App-open indexing skipped: reason=model_missing")
                     return@launch
                 }
+                if (catalog.accessLevel() == PhotoAccess.NONE) {
+                    Timber.i("App-open indexing skipped: reason=no_permission")
+                    return@launch
+                }
+                if (reconciled == ReconcileResult.Unavailable) {
+                    Timber.w("App-start reconcile skipped: reason=catalog_unavailable")
+                }
                 val trigger =
                     when (val decision = coordinator.appOpenDecision()) {
                         is AppOpenDecision.ResumeService -> decision.trigger
@@ -71,6 +92,24 @@ class IndexingAppStartup
                 coordinator.request(trigger)
             }
         }
+
+        private suspend fun reconcile(): ReconcileResult =
+            try {
+                reconcileIndex().also { result ->
+                    if (result is ReconcileResult.Changed && result.indexChanged) {
+                        Timber.i(
+                            "App-start reconcile changed the index: removed=%d purged=%s",
+                            result.removed,
+                            result.purged,
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Timber.w(t, "App-start reconcile failed")
+                ReconcileResult.Unavailable
+            }
 
         /**
          * Starts the pending first index as soon as the download installs the model (patch 8.1).

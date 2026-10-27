@@ -39,6 +39,11 @@ sealed interface SearchEvent {
         val indexedIds: Set<MediaId>,
     ) : SearchEvent
 
+    /** The catalog reloaded on resume: refresh the photos and drop rows the user can no longer open. */
+    data class PhotosReloaded(
+        val photos: Map<MediaId, Photo>,
+    ) : SearchEvent
+
     data class SearchFailed(
         val error: SearchError,
     ) : SearchEvent
@@ -152,6 +157,10 @@ object SearchReducer {
                 SearchReduction(state.copy(searching = false, error = event.error))
             }
 
+            is SearchEvent.PhotosReloaded -> {
+                SearchReduction(photosReloaded(state, event.photos))
+            }
+
             SearchEvent.SearchSubmitted, SearchEvent.ResultOpened -> {
                 SearchReduction(state, historyEffects(state))
             }
@@ -239,27 +248,33 @@ object SearchReducer {
         event: SearchEvent.SearchSucceeded,
     ): SearchUiState {
         val result = event.result
+        // An index row the catalog cannot open (revoked access, narrowed selection, photo deleted)
+        // is never surfaced: no unreadable URI reaches the grid (patch 8.2, item D).
         val nameItems =
-            result.nameMatches.map { id ->
-                ResultItem(id = id, photo = event.photos[id], nameMatch = true, score = null, dimmed = false)
-            }
+            result.nameMatches
+                .filter { event.photos.containsKey(it) }
+                .map { id ->
+                    ResultItem(id = id, photo = event.photos[id], nameMatch = true, score = null, dimmed = false)
+                }
         val semanticItems =
-            result.semantic.mapIndexed { index, scored ->
-                ResultItem(
-                    id = scored.id,
-                    photo = event.photos[scored.id],
-                    nameMatch = false,
-                    score = scored.score,
-                    dimmed = result.dividerIndex?.let { index >= it } == true,
-                )
-            }
+            result.semantic
+                .filter { event.photos.containsKey(it.id) }
+                .mapIndexed { index, scored ->
+                    ResultItem(
+                        id = scored.id,
+                        photo = event.photos[scored.id],
+                        nameMatch = false,
+                        score = scored.score,
+                        dimmed = result.dividerIndex?.let { index >= it } == true,
+                    )
+                }
         return state.copy(
             searching = false,
             error = null,
             searched = true,
             nameMatches = nameItems,
             semantic = semanticItems,
-            dividerIndex = result.dividerIndex,
+            dividerIndex = dividerAfterFiltering(semanticItems),
             indexedFraction = result.indexedFraction,
             // U-UI 5 / B2: a year-only query ("2023") leaves nothing to search after the year is
             // removed, so it gets no chip.
@@ -267,6 +282,28 @@ object SearchReducer {
             indexedIds = event.indexedIds,
         )
     }
+
+    /** Keeps the loaded grid in step with a catalog reload and lazily prunes rows it can't open. */
+    private fun photosReloaded(
+        state: SearchUiState,
+        photos: Map<MediaId, Photo>,
+    ): SearchUiState {
+        val nameItems =
+            state.nameMatches.mapNotNull { item ->
+                photos[item.id]?.let { item.copy(photo = it) }
+            }
+        val semanticItems =
+            state.semantic.mapNotNull { item ->
+                photos[item.id]?.let { item.copy(photo = it) }
+            }
+        return state.copy(
+            nameMatches = nameItems,
+            semantic = semanticItems,
+            dividerIndex = dividerAfterFiltering(semanticItems),
+        )
+    }
+
+    private fun dividerAfterFiltering(semantic: List<ResultItem>): Int? = semantic.indexOfFirst { it.dimmed }.takeIf { it > 0 }
 
     private fun applyYearSuggestion(state: SearchUiState): SearchUiState {
         val suggestion = state.yearSuggestion ?: return state

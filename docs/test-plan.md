@@ -272,10 +272,31 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 4. Free space < size + 200 MB → fail before writing.
 5. Hash mismatch → delete `.part`, one automatic retry, then fail. The retry sends no `Range`.
 6. A mobile-data approval re-enqueues only a download still waiting for its network (`ENQUEUED`); a running, paused, failed or never-started one keeps its state (patch 8.1).
+7. A paused download with `.part` bytes offers Resume; a cancelled download with no bytes offers Download; running/waiting offer Pause; failed offers Retry (patch 8.2).
+8. An `ENQUEUED` download is labelled "waiting for Wi-Fi" only when no unmetered connection exists and mobile data is not allowed; with the constraint met it says "Resuming…" (patch 8.2).
 
 **U-MODEL: model state**
 1. File present with the right size → `READY`; missing or wrong size → `MISSING`; the index is never touched.
 2. An import writes its own `.import.part`, which the download path never installs or resumes; only the matching part installs (patch 8.1).
+3. A stale import part is removed at app start and after a successful install, never while an import runs (patch 8.2).
+
+**U-ONB: onboarding state (patch 8.2)**
+1. The step derives from persisted access/model plus the saved step: no permission → PHOTOS, model not READY → MODEL, otherwise the saved later step; a lost prerequisite moves back.
+2. The five permission states from (access, API level, asked-before, rationale, selected count); API 33 never reports PARTIAL*.
+3. A folder toggle persists and survives a reload.
+4. The completion message uses the searchable total and the up-to-date wording when nothing new was indexed.
+
+**U-REC: index reconcile (patch 8.2)**
+1. Removed photos are pruned; vectors on an unmounted volume are kept.
+2. Added or edited photos ask for a run.
+3. No change prunes nothing and asks for no run.
+4. A revoke purges every vector and failure row.
+5. A failed catalog read deletes nothing.
+
+**U-BE: backend choice (patch 8.2)**
+1. AUTO: `FIRST_INDEX`/`REINDEX`/service runs → GPU; `APP_OPEN`/`PERIODIC`/`RETRY_SKIPPED` → CPU; forced modes win.
+2. A GPU failure falls back to CPU with an explicit reason for that run only; a new run is recomputed from scratch.
+3. A result row the catalog cannot open is not surfaced; a reload refreshes rows and drops vanished ones.
 
 ### Settings (`:domain`, slice 9)
 

@@ -21,6 +21,29 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
 
+/** H: what the completion notification says, decided without Android resources. */
+internal sealed interface CompletionSummary {
+    /** The searchable total, honouring exclusions and access (patch 8.2, item H). */
+    data class NewPhotos(
+        val searchable: Int,
+    ) : CompletionSummary
+
+    data class UpToDate(
+        val searchable: Int,
+    ) : CompletionSummary
+}
+
+/** A run that indexed nothing reports the up-to-date wording instead of "0 photos". */
+internal fun completionSummary(
+    searchable: Int,
+    newPhotos: Int,
+): CompletionSummary =
+    if (newPhotos > 0) {
+        CompletionSummary.NewPhotos(searchable = searchable)
+    } else {
+        CompletionSummary.UpToDate(searchable = searchable)
+    }
+
 /** Channels and notification builders shared by `IndexingService` and `UpdateWorker`. */
 object IndexingNotifications {
     const val CHANNEL_INDEXING = "indexing"
@@ -118,16 +141,36 @@ object IndexingNotifications {
 
     fun completion(
         context: Context,
-        indexed: Int,
-    ): Notification =
-        NotificationCompat
+        searchable: Int,
+        newPhotos: Int,
+    ): Notification {
+        val text =
+            when (val summary = completionSummary(searchable = searchable, newPhotos = newPhotos)) {
+                is CompletionSummary.NewPhotos -> {
+                    context.resources.getQuantityString(
+                        R.plurals.indexing_done_text,
+                        summary.searchable,
+                        summary.searchable,
+                    )
+                }
+
+                is CompletionSummary.UpToDate -> {
+                    context.resources.getQuantityString(
+                        R.plurals.indexing_done_up_to_date,
+                        summary.searchable,
+                        summary.searchable,
+                    )
+                }
+            }
+        return NotificationCompat
             .Builder(context, CHANNEL_DONE)
             .setSmallIcon(R.drawable.ic_indexing)
             .setContentTitle(context.getString(R.string.indexing_done_title))
-            .setContentText(context.getString(R.string.indexing_done_text, indexed))
+            .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(contentIntent(context))
             .build()
+    }
 
     /** A failure the user must act on: photo permission lost or the model went missing. */
     fun failure(
@@ -156,16 +199,17 @@ object IndexingNotifications {
 
     /**
      * The one place a failure notification is decided and posted, shared by `IndexingService`, the
-     * worker path and the in-process `APP_OPEN` run (`runtime-behaviour.md` §6.3). [appInForeground]
-     * is false while the banner already shows the same failure.
+     * worker path and the in-process `APP_OPEN` run (`runtime-behaviour.md` §6.3).
+     * [failureVisibleInUi] is true while the banner already shows the same failure; the notification
+     * is then suppressed.
      */
     fun notifyFailureIfNeeded(
         context: Context,
         phase: IndexPhase?,
         abort: AbortReason?,
-        appInForeground: Boolean,
+        failureVisibleInUi: Boolean,
     ) {
-        if (!shouldNotifyFailure(phase, abort, appInForeground) || abort == null) return
+        if (!shouldNotifyFailure(phase, abort, failureVisibleInUi) || abort == null) return
         notifyFailure(context, abort)
     }
 

@@ -103,6 +103,31 @@ class ModelFilesTest {
             assertFalse(modelFiles.partFile.exists())
         }
 
+    @Test
+    fun iAStaleImportPartIsRemovedOnlyWhenNoImportIsRunning() {
+        assertFalse(shouldDeleteStaleImportPart(importPartExists = false, importRunning = false))
+        assertTrue(shouldDeleteStaleImportPart(importPartExists = true, importRunning = false))
+        assertFalse(shouldDeleteStaleImportPart(importPartExists = true, importRunning = true))
+
+        modelFiles.importPartFile.writeBytes(ByteArray(16))
+        modelFiles.deleteStaleImportPart(importRunning = true)
+        assertTrue(modelFiles.importPartFile.exists())
+        modelFiles.deleteStaleImportPart(importRunning = false)
+        assertFalse(modelFiles.importPartFile.exists())
+    }
+
+    @Test
+    fun iASuccessfulInstallRemovesTheOtherTemporaryFile() =
+        runTest {
+            modelFiles.partFile.writeBytes(ByteArray(16))
+            setLengthOf(modelFiles.importPartFile, ModelArtifact.SIZE_BYTES)
+
+            assertTrue(modelFiles.installVerifiedImport(ModelArtifact.SHA256))
+
+            assertFalse(modelFiles.importPartFile.exists())
+            assertFalse(modelFiles.partFile.exists())
+        }
+
     private fun setLength(bytes: Long) {
         setLengthOf(modelFile, bytes)
     }

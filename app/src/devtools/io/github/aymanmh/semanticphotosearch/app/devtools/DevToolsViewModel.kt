@@ -18,6 +18,7 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
+import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
@@ -122,6 +123,7 @@ class DevToolsViewModel
         private val preprocessor: ImagePreprocessor,
         private val settings: SettingsRepository,
         private val downloadPrefs: ModelDownloadPrefs,
+        private val runStore: IndexRunStore,
         @ApplicationContext private val context: Context,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(DevToolsUiState(modelStatus = modelFiles.status()))
@@ -150,6 +152,9 @@ class DevToolsViewModel
                 // The app switches to onboarding as soon as onboardingDone flips, so finish the
                 // other resets first: the reset must stay all-or-nothing from the user's view.
                 downloadPrefs.setMobileDataAllowed(false)
+                // Item I: drop the FIRST_INDEX that 8.1 recorded, so the reset does not leave a
+                // pending first index behind for the next app start.
+                runStore.setBulkIndexInProgress(false)
                 settings.update { it.copy(onboardingDone = false, batteryExemptionAsked = false) }
             }
         }

@@ -20,6 +20,15 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > - An import uses its own `.import.part` file, so an interrupted import is never resumed as a download; the dev-tools external install uses the same file (§5.1, §5.3).
 > - Onboarding records the pending first index in the bulk flag, and a completed model download starts it when it is still pending, so a process restart in between still runs it as `FIRST_INDEX` (§2, §5.2).
 > - Failure notifications are decided by one predicate that takes "the app is in the foreground", and are suppressed there (§6.3).
+>
+> **Rev. 2.5 (2026-10-27, patch 8.2, device QA):**
+> - The onboarding step is derived from persisted state and kept in `SavedStateHandle`, so a background/return or process death no longer restarts the flow at screen 1 (§7.1).
+> - The photo permission step has five states, including permanent denial (persisted "asked before" + no rationale) which offers **Open Settings**; a grant on resume advances the flow (§7.1).
+> - The Excluded Folders rows are clickable (they never were in the committed code) (§7.1).
+> - The index is reconciled with MediaStore on every app start and resume: a revoke purges, a narrowed selection prunes, added photos request a run; results never surface a row the catalog cannot open (§4.4, §7.2).
+> - The backend is a pure function of mode, trigger and the run's own GPU failure, recomputed at every run start and logged with job id, reason and access level; a GPU fallback logs its reason (§1).
+> - A dropped update trigger is replayed once the active run ends, instead of waiting for the next app open (§1).
+> - An `ENQUEUED` download is only labelled "waiting for Wi-Fi" when the constraint is actually unmet; a paused download with bytes offers Resume; the completion notification reports the searchable total; a stale `.import.part` is removed at app start and after an install; a failure notification is suppressed only while the banner is on screen (§5.2, §5.3, §6.3).
 
 ---
 
@@ -38,7 +47,7 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 **Escalation rule.** If any update plan (app open, periodic, retry) has **more than 500 photos to embed**, it does not run them on CPU (~5 s/photo on the S22, so > 40 min). It starts `IndexingService` with GPU instead. Typical cause: restored phone, newly mounted SD card, a big camera import.
 
 **Collision rules.**
-- A trigger that arrives while a run is active is **dropped**, not queued (the active run's diff already covers it, or the next trigger will).
+- A trigger that arrives while a run is active is **dropped**, not queued (the active run's diff already covers it, or the next trigger will). Exception (patch 8.2): a dropped update trigger (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED`) is remembered and replayed once that run ends, so an access change that arrives mid-run is not lost. The replay waits ~1 s so the finished run's notification is posted first.
 - Exception: `FIRST_INDEX`/`REINDEX` arriving while a CPU update run is active: the update run stops at the next batch boundary, then the service run starts.
 - `UpdateWorker` returns `Result.success()` immediately if a run is active.
 - While `IndexingControl.withIndexingStopped` is running (`ChangeModel`), every trigger is dropped.
@@ -54,6 +63,8 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 After a worker-path stop, the coordinator returns to idle: no active run, and phase, trigger, backend and progress cleared. The CPU-fallback, escalation-postponed and Samsung-hint flags are kept.
 
 **Backend modes.** `GPU` and `CPU` in Advanced force that backend for every run. In AUTO, if GPU fails to load (`EmbedderLoadException`, surfaced as ABORTED(ENGINE_FAILED)), the coordinator re-runs on CPU, logs it, and shows "Using CPU (slower)" in the banner. A forced mode also sets the backend of the UI engine preload (`GPU` → GPU, otherwise CPU). Until slice 9 adds Advanced, the dev-tools Index panel sets the mode through the same `SettingsRepository` path.
+
+**Backend choice (patch 8.2).** The AUTO rule is a pure function of the mode, the trigger and whether the GPU already failed in this run, recomputed at every run start. Every run start logs job id, trigger, backend, reason, access level and source; a GPU preparation failure and the AUTO GPU→CPU fallback log their reasons. Access level does not change the rule (bulk → GPU, update → CPU, >500 pending escalates); it is carried into the log so a device trace shows whether the run was full-library or limited access.
 
 **Engine at run start.** The UI may already hold a CPU engine when a GPU run starts (the app-start preload, `spec.md` §5.2), and `ModelEngine.use` serves whatever is loaded. So the coordinator switches the engine to GPU before each GPU attempt (`code-contracts.md` §1.4). UI queries then use the GPU for the rest of the run.
 
@@ -185,6 +196,7 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 2. **Empty result with PARTIAL access** → legitimate (the user selected nothing); removals go ahead, because vectors of no-longer-shared photos must go.
 3. **Unmounted volumes.** Only remove vectors whose `volume` is in `MediaStore.getExternalVolumeNames()`. Photos on a removed SD card keep their vectors; they come back without reindexing when it is re-inserted. Their thumbnails show the missing-file placeholder meanwhile.
 4. **Large-drop check.** If a diff would remove more than 30% of the index *and* more than 500 photos, skip the removals for this run and remember the count and time (`pending_mass_removal`, `pending_mass_removal_at_ms`). Apply them only if a later run, at least 10 minutes after the first sighting, computes a removal set of similar size (±10%). A run within 10 minutes with a similar count keeps the pending value; a run with a count outside ±10% replaces the pending value and starts a new confirmation; a run below the threshold clears it and applies its removals normally. This guards against a transient bad read; a real mass deletion is applied one run later. Exception: while access is PARTIAL the large-drop check is skipped entirely (the selection defines what is eligible, and narrowing it must apply at once).
+5. **Reconcile (patch 8.2).** `ReconcileIndex` is the other guarded bulk path: it prunes rows MediaStore no longer exposes (deleted photos, photos no longer selected) and, on `NONE` access, purges every vector and failure row (`resetFor`). It reads the catalog first, so a failed query deletes nothing, applies the unmounted-volume rule of point 3, and has no 10-minute confirmation because it compares against the current exposure rather than a diff. Every app start and resume runs it; added or edited photos request `APP_OPEN`, which the coordinator replays if a run holds the slot.
 
 ---
 
@@ -210,12 +222,13 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 4. **Progress.** Emitted as `WorkInfo` progress (bytes, total) for the onboarding screen.
 5. **Verify.** When `.part` reaches `SIZE_BYTES`, stream it through SHA-256 (≈ 1–2 s). Match → atomic rename to the final name, store `model_file_sha256`. Mismatch → delete `.part`, retry the whole download once automatically, then fail with "The download was corrupted. Try again."
 6. **Retries.** Network errors return `Result.retry()` with WorkManager's exponential backoff; the `.part` file is kept so the next attempt resumes.
+7. **Labels (patch 8.2).** `ENQUEUED` is shown as "Waiting for Wi-Fi" only when the network constraint is really unmet (no unmetered connection and mobile data not allowed), as "Waiting for a network" with no connection, and as "Resuming…" otherwise — right after a process kill the worker simply has not started yet. A cancelled download with bytes in `.part` shows **Resume**, not Download, on the onboarding step and the Home model card.
 
 ### 5.3 Import from a file
 
 - `ACTION_OPEN_DOCUMENT` (any MIME type). Copy the stream into `.import.part`, then the same size + SHA-256 check as the download. Only the pinned file is accepted; anything else is rejected with "This isn't the expected model file", and the part is deleted.
 - Same space check before copying.
-- The separate file name means an import killed by process death is never found by the download worker and never resumed with `Range`. A stale import part is deleted before the next import starts (and the dev-tools external install does the same).
+- The separate file name means an import killed by process death is never found by the download worker and never resumed with `Range`. A stale import part is deleted before the next import starts, at app start (an import cannot survive the process), and after any successful install (the dev-tools external install does the same).
 - The copy runs in the calling coroutine (`Dispatchers.IO`), not in a worker (patch 8.1). If it needs to survive the user leaving the app or process death, move it into a worker.
 
 ### 5.4 On app start
@@ -296,7 +309,9 @@ Not declared by `:app`: `RECEIVE_BOOT_COMPLETED`. WorkManager's own manifest add
 | `indexing` | Low (silent) | Bulk-index progress, pause reasons, large update batches, model download |
 | `indexing_done` | Default | First-index completion (also after a resumed first index), failures that need the user (model missing, permission lost). Failure notifications are implemented in slice 8, not slice 5. |
 
-One predicate decides a failure notification, and only when the app is **not** in the foreground: while it is, the banner already shows the same failure. The service, `UpdateWorker` and the in-process `APP_OPEN` run all post through the same notifier (patch 8.1). A single failure has one poster: service runs notify from the service, worker-path runs from `UpdateWorker`, and an in-process `APP_OPEN` run from the screen's ViewModel, which is the only site that sees that run end.
+One predicate decides a failure notification, and only when the failure is **not already on screen**: the app is in the foreground *and* the Home/Results surface (which shows the indexing banner) is resumed. On Settings or the Viewer the banner is not visible, so the notification is posted even in the foreground (patch 8.2). The service, `UpdateWorker` and the in-process `APP_OPEN` run all post through the same notifier. A single failure has one poster: service runs notify from the service, worker-path runs from `UpdateWorker`, and an in-process `APP_OPEN` run from the screen's ViewModel, which is the only site that sees that run end.
+
+The completion notification reports the **searchable total** (`vectorIndex.count()`, the same number the banner shows), not the run's new-photo delta, and honours exclusions and access because the index only holds eligible photos. A run that indexed nothing says "Index up to date, N photos searchable"; otherwise "N photos are searchable now" with correct singular/plural (patch 8.2).
 
 ### 6.4 R8 keep rules (`app/proguard-rules.pro`)
 
@@ -306,3 +321,30 @@ One predicate decides a failure notification, and only when the app is **not** i
 ```
 
 Room, Hilt, WorkManager, kotlinx-serialization (Navigation 3 keys) and OkHttp ship their own consumer rules. Release acceptance: the R8 build must load the model, embed one image and one query on the S22, and navigate every screen; any missing rule shows up there.
+
+---
+
+## 7. Onboarding and the index on resume (patch 8.2)
+
+### 7.1 Steps and permission states
+
+The visible step is a function of persisted state plus `SavedStateHandle`, not of ViewModel memory:
+
+| Persisted state | Step |
+|---|---|
+| no photo access | `PHOTOS` |
+| model not `READY` | `MODEL` (this is the "returned mid-download" case; the screen shows live `WorkInfo` progress) |
+| access + model `READY` | the saved step when it is `FOLDERS`/`NOTIFICATIONS`/`START`, otherwise `MODEL` |
+
+- The step is saved to `SavedStateHandle` on every navigation and on resume, so activity recreation ("Don't keep activities") and normal process death restore it. A cold start without saved state resumes at the first unmet prerequisite.
+- A prerequisite lost while away moves back (revoked permission → `PHOTOS`, model deleted → `MODEL`); Back still reaches `PHOTOS` because a clamp never moves forward.
+- A grant observed on resume advances from `PHOTOS` to `MODEL`.
+- The download is unique work (`REPLACE`), so a second Download tap cannot start a second download; its `.part` is resumed with `Range` (8.1 §5.2).
+- Photo permission states: `GRANTED_FULL`, `PARTIAL`, `PARTIAL_EMPTY` (API 34+ only), `DENIED_CAN_ASK`, `DENIED_PERMANENT`. Permanent denial requires a persisted "asked before" flag (`photo_permission_asked`) because the rationale flag is also false before the first ask. `DENIED_PERMANENT` replaces the primary button with **Open Settings** (application details) and a short explanation; re-checking on resume advances when the permission is granted. `PARTIAL_EMPTY` is a normal partial state: onboarding completes, and the always-visible limited-access notification is deferred to slice 9.
+- Excluded folders: every row toggles the bucket in `excluded_bucket_ids`, persisted immediately and applied by the next diff. Under limited access the list and the counts come from the selected photos only.
+
+### 7.2 Index reconcile and results
+
+- `ReconcileIndex` runs at app start (`IndexingAppStartup`) and on every resume (`SearchViewModel`), off the main thread.
+- It compares indexed IDs with the exposed catalog in both directions, prunes rows that are gone (unmounted volumes kept), purges the index on `NONE` access, and requests `APP_OPEN` when photos were added or edited. A trigger that arrives while a run is active is replayed (see §1).
+- The results grid only shows rows the loaded catalog knows; unknown rows are dropped by the reducer and, if one still reaches the layout, it renders the missing-photo placeholder without building a URI. A catalog reload refreshes the loaded rows and drops the vanished ones.

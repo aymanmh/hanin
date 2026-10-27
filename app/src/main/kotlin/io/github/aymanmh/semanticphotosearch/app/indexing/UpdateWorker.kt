@@ -59,7 +59,7 @@ class UpdateWorker
                     context = applicationContext,
                     phase = coordinator.progress.value?.phase,
                     abort = coordinator.progress.value?.abort,
-                    appInForeground = appForeground.inForeground,
+                    failureVisibleInUi = appForeground.failureVisibleInUi(),
                 )
             }
             Timber.i("Update worker finished: pending=%d", pending)

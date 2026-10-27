@@ -13,6 +13,7 @@ data class AppSettings(
     val visionTokens: Int = 70,
     val onboardingDone: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
+    val photoPermissionAsked: Boolean = false,
 )
 
 /** AUTO = GPU for bulk index, CPU otherwise. */

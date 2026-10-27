@@ -8,15 +8,25 @@ package io.github.aymanmh.semanticphotosearch.app.onboarding
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadWaiting
+import io.github.aymanmh.semanticphotosearch.app.model.downloadAction
+import io.github.aymanmh.semanticphotosearch.app.model.downloadWaiting
+import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.isBatteryOptimizationExempt
+import io.github.aymanmh.semanticphotosearch.app.permissions.photoPermissionState
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
+import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
 import io.github.aymanmh.semanticphotosearch.domain.Folder
@@ -24,7 +34,6 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
-import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
@@ -40,14 +49,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-
-enum class OnboardingStep {
-    PHOTOS,
-    MODEL,
-    FOLDERS,
-    NOTIFICATIONS,
-    START,
-}
 
 enum class DownloadStatus {
     IDLE,
@@ -69,9 +70,13 @@ data class OnboardingUiState(
     val onboardingDone: Boolean? = null,
     val step: OnboardingStep = OnboardingStep.PHOTOS,
     val access: PhotoAccess = PhotoAccess.NONE,
+    val permission: PhotoPermissionState? = null,
+    val askedPhotoPermission: Boolean = false,
     val modelStatus: ModelStatus = ModelStatus.MISSING,
     val mobileDataAllowed: Boolean = false,
     val download: ModelDownloadUiState = ModelDownloadUiState(),
+    val downloadAction: DownloadAction = DownloadAction.DOWNLOAD,
+    val downloadWaiting: DownloadWaiting? = null,
     val folders: List<Folder> = emptyList(),
     val excludedBucketIds: Set<Long> = emptySet(),
     val notificationsGranted: Boolean = false,
@@ -88,20 +93,35 @@ class OnboardingViewModel
         @ApplicationContext private val context: Context,
         private val settings: SettingsRepository,
         private val catalog: PhotoCatalog,
-        private val modelFiles: ModelFiles,
+        private val modelFiles: ModelFilesImpl,
         private val downloadPrefs: ModelDownloadPrefs,
         private val downloadScheduler: ModelDownloadScheduler,
         private val importer: ModelImporter,
         private val indexing: IndexingControl,
         private val runStore: IndexRunStore,
+        private val savedStateHandle: SavedStateHandle,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+        private val initialAccess = catalog.accessLevel()
+        private val initialModel = modelFiles.status()
+        private val initialPartBytes = partBytes()
+        private val initialStep =
+            deriveOnboardingStep(
+                access = initialAccess,
+                modelStatus = initialModel,
+                savedStep = savedStep(),
+            )
+
+        private var lastWorkState: WorkInfo.State? = null
 
         private val mutableState =
             MutableStateFlow(
                 OnboardingUiState(
-                    access = catalog.accessLevel(),
-                    modelStatus = modelFiles.status(),
+                    access = initialAccess,
+                    modelStatus = initialModel,
+                    step = initialStep,
+                    downloadAction = downloadAction(state = null, partBytes = initialPartBytes),
                     notificationsGranted = hasNotificationsPermission(),
                     batteryExempt = isBatteryOptimizationExempt(context),
                 ),
@@ -109,6 +129,7 @@ class OnboardingViewModel
         val state: StateFlow<OnboardingUiState> = mutableState.asStateFlow()
 
         init {
+            savedStateHandle[KEY_STEP] = initialStep.ordinal
             scope.launch {
                 settings.settings.collect { appSettings ->
                     mutableState.update { current ->
@@ -116,10 +137,12 @@ class OnboardingViewModel
                         // the dev-tools reset (onboardingDone true -> false) must restart the
                         // flow at the first step instead of leaving it where it finished.
                         val restart = current.onboardingDone == true && !appSettings.onboardingDone
+                        if (restart) savedStateHandle[KEY_STEP] = OnboardingStep.PHOTOS.ordinal
                         current.copy(
                             onboardingDone = appSettings.onboardingDone,
                             excludedBucketIds = appSettings.excludedBucketIds,
                             batteryExemptionAsked = appSettings.batteryExemptionAsked,
+                            askedPhotoPermission = appSettings.photoPermissionAsked,
                             step = if (restart) OnboardingStep.PHOTOS else current.step,
                             starting = if (restart) false else current.starting,
                         )
@@ -128,7 +151,12 @@ class OnboardingViewModel
             }
             scope.launch {
                 downloadPrefs.mobileDataAllowed.collect { allowed ->
-                    mutableState.update { it.copy(mobileDataAllowed = allowed) }
+                    mutableState.update {
+                        it.copy(
+                            mobileDataAllowed = allowed,
+                            downloadWaiting = waitingFor(allowed),
+                        )
+                    }
                 }
             }
             scope.launch {
@@ -137,16 +165,50 @@ class OnboardingViewModel
             scope.launch { loadFolders() }
         }
 
-        fun refresh() {
+        /**
+         * Re-checks the permission, the model and the download after a resume (patch 8.2). A grant
+         * that arrives while the app was away advances past the photo step, and a revoked or
+         * missing prerequisite moves back to the step that can fix it.
+         */
+        fun refresh(canAskAgain: Boolean) {
+            scope.launch { refreshNow(canAskAgain) }
+        }
+
+        private suspend fun refreshNow(canAskAgain: Boolean) {
+            val current = mutableState.value
+            val access = catalog.accessLevel()
+            val modelStatus = modelFiles.status()
+            val selectedCount = if (access == PhotoAccess.PARTIAL) selectedPhotoCount() else 0
+            val permission =
+                photoPermissionState(
+                    access = access,
+                    apiLevel = android.os.Build.VERSION.SDK_INT,
+                    askedBefore = current.askedPhotoPermission,
+                    canAskAgain = canAskAgain,
+                    selectedPhotoCount = selectedCount,
+                )
+            val clamped = clampOnboardingStep(current.step, access, modelStatus)
+            val step =
+                if (current.access == PhotoAccess.NONE && access != PhotoAccess.NONE) {
+                    OnboardingStep.MODEL
+                } else {
+                    clamped
+                }
+            val partBytes = partBytes()
             mutableState.update {
                 it.copy(
-                    access = catalog.accessLevel(),
-                    modelStatus = modelFiles.status(),
+                    access = access,
+                    permission = permission,
+                    modelStatus = modelStatus,
                     notificationsGranted = hasNotificationsPermission(),
                     batteryExempt = isBatteryOptimizationExempt(context),
+                    step = step,
+                    downloadAction = downloadAction(lastWorkState, partBytes),
+                    downloadWaiting = waitingFor(it.mobileDataAllowed),
                 )
             }
-            scope.launch { loadFolders() }
+            savedStateHandle[KEY_STEP] = step.ordinal
+            loadFolders()
         }
 
         fun next() {
@@ -189,14 +251,17 @@ class OnboardingViewModel
             goTo(previous)
         }
 
+        /** Remembers that the system permission dialog was shown (fine-grained denial state). */
+        fun onPhotoPermissionRequested() {
+            mutableState.update { it.copy(askedPhotoPermission = true) }
+            scope.launch {
+                quietly { settings.update { it.copy(photoPermissionAsked = true) } }
+            }
+        }
+
         fun toggleFolder(bucketId: Long) {
             val current = mutableState.value
-            val excluded =
-                if (bucketId in current.excludedBucketIds) {
-                    current.excludedBucketIds - bucketId
-                } else {
-                    current.excludedBucketIds + bucketId
-                }
+            val excluded = toggleExcluded(current.excludedBucketIds, bucketId)
             mutableState.update { it.copy(excludedBucketIds = excluded) }
             scope.launch {
                 quietly { settings.update { it.copy(excludedBucketIds = excluded) } }
@@ -234,7 +299,10 @@ class OnboardingViewModel
 
         fun download() {
             mutableState.update {
-                it.copy(download = it.download.copy(status = DownloadStatus.WAITING, error = null))
+                it.copy(
+                    download = it.download.copy(status = DownloadStatus.WAITING, error = null),
+                    downloadWaiting = waitingFor(it.mobileDataAllowed),
+                )
             }
             scope.launch {
                 try {
@@ -255,7 +323,15 @@ class OnboardingViewModel
 
         fun pauseDownload() {
             downloadScheduler.cancel()
-            mutableState.update { it.copy(download = it.download.copy(status = DownloadStatus.IDLE)) }
+            val partBytes = partBytes()
+            lastWorkState = WorkInfo.State.CANCELLED
+            mutableState.update {
+                it.copy(
+                    download = it.download.copy(status = DownloadStatus.IDLE),
+                    downloadAction = downloadAction(WorkInfo.State.CANCELLED, partBytes),
+                    downloadWaiting = null,
+                )
+            }
         }
 
         /**
@@ -315,6 +391,7 @@ class OnboardingViewModel
 
         private fun goTo(step: OnboardingStep) {
             mutableState.update { it.copy(step = step) }
+            savedStateHandle[KEY_STEP] = step.ordinal
         }
 
         private fun markBatteryExemptionAsked() {
@@ -331,8 +408,15 @@ class OnboardingViewModel
         }
 
         private fun applyWorkInfo(info: WorkInfo?) {
+            lastWorkState = info?.state
             if (info == null) {
-                mutableState.update { it.copy(download = it.download.copy(status = DownloadStatus.IDLE)) }
+                mutableState.update {
+                    it.copy(
+                        download = it.download.copy(status = DownloadStatus.IDLE),
+                        downloadAction = downloadAction(state = null, partBytes = partBytes()),
+                        downloadWaiting = null,
+                    )
+                }
                 return
             }
             val status =
@@ -363,6 +447,7 @@ class OnboardingViewModel
                 }
             val error = ModelDownloadWork.errorOf(info.outputData.getString(ModelDownloadWork.KEY_ERROR))
             val missingMb = info.outputData.getInt(ModelDownloadWork.KEY_MISSING_MB, 0)
+            val partBytes = partBytes()
             mutableState.update {
                 it.copy(
                     modelStatus = if (info.state == WorkInfo.State.SUCCEEDED) modelFiles.status() else it.modelStatus,
@@ -374,9 +459,48 @@ class OnboardingViewModel
                             error = error,
                             missingMb = missingMb.takeIf { value -> value > 0 },
                         ),
+                    downloadAction = downloadAction(info.state, partBytes),
+                    downloadWaiting = waitingFor(it.mobileDataAllowed),
                 )
             }
         }
+
+        private fun waitingFor(mobileDataAllowed: Boolean): DownloadWaiting? {
+            val (anyConnected, unmeteredConnected) = connectivity()
+            return downloadWaiting(
+                state = lastWorkState,
+                mobileDataAllowed = mobileDataAllowed,
+                unmeteredConnected = unmeteredConnected,
+                anyConnected = anyConnected,
+            )
+        }
+
+        private fun connectivity(): Pair<Boolean, Boolean> {
+            val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false to false
+            val capabilities =
+                manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+                    ?: return false to false
+            val any =
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            val unmetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            return any to unmetered
+        }
+
+        private fun partBytes(): Long =
+            try {
+                val part = modelFiles.partFile
+                if (part.isFile) part.length() else 0L
+            } catch (_: SecurityException) {
+                0L
+            }
+
+        private fun savedStep(): OnboardingStep? =
+            savedStateHandle.get<Int>(KEY_STEP)?.let { ordinal ->
+                OnboardingStep.entries.getOrNull(ordinal)
+            }
+
+        private suspend fun selectedPhotoCount(): Int = quietly { catalog.allPhotos().size } ?: 0
 
         private fun hasNotificationsPermission(): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -390,4 +514,23 @@ class OnboardingViewModel
             } catch (_: Exception) {
                 null
             }
+
+        private companion object {
+            const val KEY_STEP = "onboarding_step"
+        }
+    }
+
+/**
+ * Moves a step back to the prerequisite it no longer satisfies; never moves it forward, so Back
+ * still reaches the photo step.
+ */
+internal fun clampOnboardingStep(
+    step: OnboardingStep,
+    access: PhotoAccess,
+    modelStatus: ModelStatus,
+): OnboardingStep =
+    when {
+        access == PhotoAccess.NONE && step.ordinal > OnboardingStep.PHOTOS.ordinal -> OnboardingStep.PHOTOS
+        modelStatus != ModelStatus.READY && step.ordinal > OnboardingStep.MODEL.ordinal -> OnboardingStep.MODEL
+        else -> step
     }

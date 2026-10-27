@@ -6,8 +6,13 @@
 package io.github.aymanmh.semanticphotosearch.app.onboarding
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,10 +45,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
+import io.github.aymanmh.semanticphotosearch.app.model.DownloadWaiting
+import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
@@ -57,7 +67,17 @@ private const val STEP_COUNT = 5
 @Composable
 fun OnboardingScreen(viewModel: OnboardingViewModel) {
     val state by viewModel.state.collectAsState()
-    val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.refresh() }
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val canAskAgain = {
+        activity?.let {
+            ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.READ_MEDIA_IMAGES)
+        } ?: true
+    }
+    val requestPhotoAccess =
+        rememberPhotoPermissionLauncher {
+            viewModel.refresh(canAskAgain())
+        }
     val requestNotifications =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             viewModel.onNotificationsPermissionResult(granted)
@@ -68,9 +88,23 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
             if (uri != null) viewModel.importModel(uri)
         }
     var mobileDataDialog by rememberSaveable { mutableStateOf(false) }
+    val openAppSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}"),
+                ),
+            )
+        }
+    }
+    val requestPermission: () -> Unit = {
+        viewModel.onPhotoPermissionRequested()
+        requestPhotoAccess()
+    }
 
     LifecycleResumeEffect(Unit) {
-        viewModel.refresh()
+        viewModel.refresh(canAskAgain())
         onPauseOrDispose { }
     }
 
@@ -86,7 +120,8 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
                 onBack = viewModel::back,
                 onNext = viewModel::next,
                 onSkip = viewModel::skipFolders,
-                onRequestPhotoAccess = requestPhotoAccess,
+                onRequestPhotoAccess = requestPermission,
+                onOpenAppSettings = openAppSettings,
             )
         },
     ) { innerPadding ->
@@ -110,7 +145,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
             )
             when (state.step) {
                 OnboardingStep.PHOTOS -> {
-                    PhotosStep(state = state, onChangeSelection = requestPhotoAccess)
+                    PhotosStep(state = state, onChangeSelection = requestPermission)
                 }
 
                 OnboardingStep.MODEL -> {
@@ -198,6 +233,12 @@ private fun PhotosStep(
             Text(stringResource(R.string.onboarding_photos_select_more))
         }
     }
+    if (state.access == PhotoAccess.NONE && state.permission == PhotoPermissionState.DENIED_PERMANENT) {
+        Text(
+            stringResource(R.string.onboarding_photos_denied_permanent),
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
 }
 
 @Composable
@@ -247,10 +288,10 @@ private fun ModelStep(
             DownloadStatus.WAITING -> {
                 Text(
                     stringResource(
-                        if (state.mobileDataAllowed) {
-                            R.string.onboarding_model_waiting_network
-                        } else {
-                            R.string.onboarding_model_waiting_wifi
+                        when (state.downloadWaiting) {
+                            DownloadWaiting.WAITING_FOR_WIFI -> R.string.onboarding_model_waiting_wifi
+                            DownloadWaiting.WAITING_FOR_NETWORK -> R.string.onboarding_model_waiting_network
+                            DownloadWaiting.RESUMING, null -> R.string.onboarding_model_resuming
                         },
                     ),
                 )
@@ -278,7 +319,15 @@ private fun ModelStep(
 
             DownloadStatus.IDLE -> {
                 Button(onClick = onDownload) {
-                    Text(stringResource(R.string.onboarding_model_download))
+                    Text(
+                        stringResource(
+                            if (state.downloadAction == DownloadAction.RESUME) {
+                                R.string.onboarding_model_resume
+                            } else {
+                                R.string.onboarding_model_download
+                            },
+                        ),
+                    )
                 }
             }
         }
@@ -337,12 +386,13 @@ private fun FoldersStep(
                     trailingContent = {
                         Checkbox(
                             checked = folder.bucketId in state.excludedBucketIds,
-                            onCheckedChange = null,
+                            onCheckedChange = { onToggle(folder.bucketId) },
                         )
                     },
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .clickable { onToggle(folder.bucketId) }
                             .padding(vertical = 2.dp),
                 )
             }
@@ -413,7 +463,12 @@ private fun OnboardingActions(
     onNext: () -> Unit,
     onSkip: () -> Unit,
     onRequestPhotoAccess: () -> Unit,
+    onOpenAppSettings: () -> Unit,
 ) {
+    val deniedPermanently =
+        state.step == OnboardingStep.PHOTOS &&
+            state.access == PhotoAccess.NONE &&
+            state.permission == PhotoPermissionState.DENIED_PERMANENT
     // The Scaffold places the bottom bar against the window edge, so the system navigation inset
     // belongs here: the bar's measured height (insets included) is what the content padding uses.
     Row(
@@ -437,10 +492,10 @@ private fun OnboardingActions(
         }
         Button(
             onClick =
-                if (state.step == OnboardingStep.PHOTOS && state.access == PhotoAccess.NONE) {
-                    onRequestPhotoAccess
-                } else {
-                    onNext
+                when {
+                    deniedPermanently -> onOpenAppSettings
+                    state.step == OnboardingStep.PHOTOS && state.access == PhotoAccess.NONE -> onRequestPhotoAccess
+                    else -> onNext
                 },
             modifier = Modifier.weight(1f),
             enabled =
@@ -454,6 +509,10 @@ private fun OnboardingActions(
             Text(
                 stringResource(
                     when {
+                        deniedPermanently -> {
+                            R.string.onboarding_photos_open_settings
+                        }
+
                         state.step == OnboardingStep.PHOTOS && state.access == PhotoAccess.NONE -> {
                             R.string.onboarding_photos_grant
                         }

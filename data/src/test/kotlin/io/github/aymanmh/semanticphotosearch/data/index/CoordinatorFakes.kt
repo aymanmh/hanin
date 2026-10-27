@@ -40,6 +40,7 @@ internal class FakeIndexingRunner : IndexingRunner {
     var pending: Int = 0
     var pendingFailure: Throwable? = null
     var pendingCalls: Int = 0
+    var access: PhotoAccess = PhotoAccess.FULL
     val calls: MutableList<RunCall> = mutableListOf()
     var runFactory: (RunCall) -> Flow<IndexProgress> = { flowOf(done(it.backend)) }
 
@@ -48,6 +49,8 @@ internal class FakeIndexingRunner : IndexingRunner {
         pendingFailure?.let { throw it }
         return pending
     }
+
+    override fun accessLevel(): PhotoAccess = access
 
     override fun run(
         trigger: IndexTrigger,

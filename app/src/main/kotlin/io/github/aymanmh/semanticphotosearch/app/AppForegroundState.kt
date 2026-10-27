@@ -28,5 +28,21 @@ class AppForegroundState
 
         fun onStop() {
             inForeground = false
+            homeVisible = false
         }
+
+        @Volatile
+        private var homeVisible: Boolean = false
+
+        /** The Home/Results surface is resumed and its indexing banner is on screen. */
+        fun setHomeVisible(value: Boolean) {
+            homeVisible = value
+        }
+
+        /**
+         * True when the failure is already visible in the UI: the app is in the foreground and the
+         * screen that shows the indexing banner owns the window. On Settings or the Viewer the
+         * banner is not on screen, so the failure notification is posted instead (patch 8.2, item I).
+         */
+        fun failureVisibleInUi(): Boolean = inForeground && homeVisible
     }

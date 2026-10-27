@@ -29,6 +29,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -129,6 +132,11 @@ class IndexingCoordinator
 
         @Volatile
         private var stopped = false
+
+        /** A trigger dropped because a run was active, replayed when that run ends (patch 8.2). */
+        private var replayTrigger: IndexTrigger? = null
+
+        private var runSequence = 0L
 
         private val mutableProgress = MutableStateFlow<IndexProgress?>(null)
         val progress: StateFlow<IndexProgress?> = mutableProgress.asStateFlow()
@@ -232,6 +240,16 @@ class IndexingCoordinator
                 val current = synchronized(activeLock) { activeRun }
                 if (current != null) {
                     if (!preempts(trigger, current)) {
+                        if (trigger in UPDATE_TRIGGERS) {
+                            // E: an access change that arrives while a run holds the slot is not
+                            // lost; it is replayed once that run ends.
+                            replayTrigger = trigger
+                            Timber.i(
+                                "Indexing trigger deferred: trigger=%s reason=run_active active=%s",
+                                trigger,
+                                current.trigger,
+                            )
+                        }
                         Timber.i(
                             "Indexing trigger dropped: trigger=%s reason=run_active active=%s",
                             trigger,
@@ -354,26 +372,22 @@ class IndexingCoordinator
         private suspend fun backendFor(
             trigger: IndexTrigger,
             fromService: Boolean,
-        ): BackendKind =
-            when (settings.settings.first().backendMode) {
-                BackendMode.GPU -> {
-                    BackendKind.GPU
-                }
-
-                BackendMode.CPU -> {
-                    BackendKind.CPU
-                }
-
-                BackendMode.AUTO -> {
-                    if (fromService || trigger in SERVICE_TRIGGERS) BackendKind.GPU else BackendKind.CPU
-                }
-            }
+        ): BackendDecision =
+            backendDecision(
+                mode = settings.settings.first().backendMode,
+                trigger = trigger,
+                fromService = fromService,
+                access = runner.accessLevel(),
+                gpuFailedBefore = false,
+            )
 
         private fun startRun(
             trigger: IndexTrigger,
-            backend: BackendKind,
+            decision: BackendDecision,
             fromService: Boolean,
         ): Job {
+            val backend = decision.backend
+            val jobId = ++runSequence
             val job =
                 scope.launch(start = CoroutineStart.LAZY) {
                     val pauseJob = launch { observePauses() }
@@ -396,9 +410,12 @@ class IndexingCoordinator
                 )
             }
             Timber.i(
-                "Indexing run start: trigger=%s backend=%s source=%s",
+                "Indexing run start: job=%d trigger=%s backend=%s reason=%s access=%s source=%s",
+                jobId,
                 trigger,
                 backend,
+                decision.reason,
+                runner.accessLevel(),
                 if (fromService) "service" else "coordinator",
             )
             job.start()
@@ -446,7 +463,21 @@ class IndexingCoordinator
                             currentBackend == BackendKind.GPU &&
                             isAutoMode()
                         ) {
-                            currentBackend = BackendKind.CPU
+                            val fallback =
+                                backendDecision(
+                                    mode = BackendMode.AUTO,
+                                    trigger = trigger,
+                                    fromService = fromService,
+                                    access = runner.accessLevel(),
+                                    gpuFailedBefore = true,
+                                )
+                            Timber.w(
+                                "Indexing backend fallback: trigger=%s backend=%s reason=%s",
+                                trigger,
+                                fallback.backend,
+                                fallback.reason,
+                            )
+                            currentBackend = fallback.backend
                             mutableState.update { it.copy(usingCpuFallback = true) }
                             continue
                         }
@@ -491,6 +522,20 @@ class IndexingCoordinator
                 } else {
                     mutableState.update { it.copy(active = false) }
                 }
+                val replay =
+                    if (currentCoroutineContext().isActive && !stopped) {
+                        replayTrigger?.also { replayTrigger = null }
+                    } else {
+                        null
+                    }
+                if (replay != null) {
+                    // Give the service/worker/ViewModel a moment to read the finished run's final
+                    // progress and post its notification before the replayed run starts.
+                    scope.launch {
+                        delay(REPLAY_DELAY_MS)
+                        if (!stopped) dispatch(replay, fromService = false)
+                    }
+                }
             }
         }
 
@@ -510,8 +555,9 @@ class IndexingCoordinator
                 engine.switchTo(BackendKind.GPU)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // The run attempt reports ENGINE_FAILED; AUTO switches to the CPU retry.
+                Timber.w(e, "Indexing GPU preparation failed: reason=%s", e.javaClass.simpleName)
             }
         }
 
@@ -583,6 +629,7 @@ class IndexingCoordinator
         private companion object {
             const val ESCALATION_THRESHOLD = 500
             const val DIAGNOSTICS_INTERVAL_MS = 60_000L
+            const val REPLAY_DELAY_MS = 1_000L
             const val SAMSUNG_HINT_MS = 48 * 60 * 60 * 1000L
             val SERVICE_TRIGGERS = setOf(IndexTrigger.FIRST_INDEX, IndexTrigger.REINDEX)
             val WORKER_TRIGGERS = setOf(IndexTrigger.PERIODIC, IndexTrigger.RETRY_SKIPPED)

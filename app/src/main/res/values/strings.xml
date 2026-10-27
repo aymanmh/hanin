@@ -161,7 +161,14 @@
     <string name="indexing_notification_pause_action">Pause</string>
     <string name="indexing_notification_resume_action">Resume</string>
     <string name="indexing_done_title">Indexing complete</string>
-    <string name="indexing_done_text">%1$d photos are searchable now.</string>
+    <plurals name="indexing_done_text">
+        <item quantity="one">%1$d photo is searchable now.</item>
+        <item quantity="other">%1$d photos are searchable now.</item>
+    </plurals>
+    <plurals name="indexing_done_up_to_date">
+        <item quantity="one">Index up to date, %1$d photo searchable.</item>
+        <item quantity="other">Index up to date, %1$d photos searchable.</item>
+    </plurals>
     <string name="indexing_worker_title">Updating photo index</string>
     <string name="indexing_worker_text">Preparing to index new photos</string>
 
@@ -223,6 +230,7 @@
     <string name="banner_eta_range">About %1$s–%2$s left</string>
     <string name="banner_paused">Paused: %1$s</string>
     <string name="banner_percent">%1$d%% indexed</string>
+    <string name="banner_idle_pending">Pending %1$d · waiting for the next indexing run</string>
     <string name="banner_counts">Indexed %1$d · Pending %2$d · Skipped %3$d · Excluded %4$d</string>
     <string name="banner_backend">Backend: %1$s</string>
     <string name="banner_speed">%1$.1f ms/photo</string>
@@ -302,18 +310,22 @@
     <string name="onboarding_photos_none">Photo access is needed to index and search your photos.</string>
     <string name="onboarding_photos_grant">Allow photo access</string>
     <string name="onboarding_photos_select_more">Select more photos</string>
+    <string name="onboarding_photos_denied_permanent">Photo access is denied permanently. Open Settings, allow Photos, then come back.</string>
+    <string name="onboarding_photos_open_settings">Open Settings</string>
 
     <string name="onboarding_model_title">Download the model</string>
     <string name="onboarding_model_body">The embedding model is 388 MB and comes from Hugging Face. This is the only time the app uses the internet.</string>
     <string name="onboarding_model_ready">The model is ready.</string>
     <string name="onboarding_model_missing">The model is not on this device yet.</string>
     <string name="onboarding_model_download">Download (388 MB)</string>
+    <string name="onboarding_model_resume">Resume download</string>
     <string name="onboarding_model_import">Import from file</string>
     <string name="onboarding_model_progress">Downloaded %1$d of %2$d MB</string>
     <string name="onboarding_model_pause">Pause download</string>
     <string name="onboarding_model_retry">Try again</string>
     <string name="onboarding_model_waiting_wifi">Waiting for Wi-Fi…</string>
     <string name="onboarding_model_waiting_network">Waiting for a network…</string>
+    <string name="onboarding_model_resuming">Resuming…</string>
     <string name="onboarding_model_use_mobile">Download over mobile data</string>
     <string name="onboarding_model_mobile_title">Use mobile data?</string>
     <string name="onboarding_model_mobile_text">The model is 388 MB. Downloading it over mobile data may use a large amount of your data plan.</string>
@@ -356,6 +368,7 @@
     <string name="model_missing_banner">The model is missing. Search and indexing are turned off.</string>
     <string name="model_missing_downloading">Downloading the model…</string>
     <string name="model_missing_download">Download model</string>
+    <string name="model_missing_resume">Resume download</string>
     <string name="model_missing_import">Import from file</string>
     <string name="banner_ask_battery_exemption">Allow background indexing</string>
 

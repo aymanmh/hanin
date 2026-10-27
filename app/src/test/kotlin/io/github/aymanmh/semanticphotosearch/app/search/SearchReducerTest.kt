@@ -7,6 +7,8 @@ package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
 import io.github.aymanmh.semanticphotosearch.domain.YearSuggestion
@@ -188,6 +190,71 @@ class SearchReducerTest {
             assertEquals("$event changed the results revision", 3L, reduce(start, event).resultsRevision)
         }
     }
+
+    @Test
+    fun aResultRowTheCatalogCannotOpenIsNeverSurfaced() {
+        val photos = mapOf(MediaId(1) to photo(1))
+        val result =
+            SearchResult(
+                nameMatches = listOf(MediaId(1), MediaId(2)),
+                semantic = listOf(ScoredPhoto(MediaId(2), 0.9f), ScoredPhoto(MediaId(1), 0.5f)),
+                dividerIndex = null,
+                yearSuggestion = null,
+                indexedFraction = 1f,
+            )
+
+        val state = reduce(SearchUiState(query = "beach"), SearchEvent.SearchSucceeded(result, photos, photos.keys))
+
+        assertEquals(listOf(MediaId(1)), state.nameMatches.map { it.id })
+        assertEquals(listOf(MediaId(1)), state.semantic.map { it.id })
+    }
+
+    @Test
+    fun aCatalogReloadRefreshesTheLoadedRowsAndDropsVanishedOnes() {
+        val state =
+            SearchUiState(
+                query = "beach",
+                nameMatches =
+                    listOf(
+                        ResultItem(MediaId(1), photo(1), nameMatch = true, score = null, dimmed = false),
+                        ResultItem(MediaId(2), photo(2), nameMatch = true, score = null, dimmed = false),
+                    ),
+                semantic = listOf(ResultItem(MediaId(3), photo(3), nameMatch = false, score = 0.5f, dimmed = false)),
+            )
+
+        val reloaded =
+            reduce(
+                state,
+                SearchEvent.PhotosReloaded(mapOf(MediaId(1) to photo(1, volume = "other"))),
+            )
+
+        assertEquals(listOf(MediaId(1)), reloaded.nameMatches.map { it.id })
+        assertEquals(
+            "other",
+            reloaded.nameMatches
+                .single()
+                .photo
+                ?.volume,
+        )
+        assertTrue(reloaded.semantic.isEmpty())
+    }
+
+    private fun photo(
+        id: Long,
+        volume: String = "external_primary",
+    ) = Photo(
+        id = MediaId(id),
+        volume = volume,
+        displayName = "photo_$id.jpg",
+        bucketId = 1,
+        bucketName = "Camera",
+        dateTakenMs = id * 1000,
+        generationModified = 1,
+        mimeType = "image/jpeg",
+        sizeBytes = 100,
+        width = 100,
+        height = 100,
+    )
 
     private fun emptyResult(): SearchResult =
         SearchResult(

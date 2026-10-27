@@ -24,6 +24,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,9 @@ class IndexingService : Service() {
 
     @Inject
     lateinit var appForeground: AppForegroundState
+
+    @Inject
+    lateinit var vectorIndex: VectorIndex
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
@@ -184,7 +188,7 @@ class IndexingService : Service() {
                 context = this,
                 phase = final.phase,
                 abort = final.abort,
-                appInForeground = appForeground.inForeground,
+                failureVisibleInUi = appForeground.failureVisibleInUi(),
             )
         }
         Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
@@ -225,11 +229,13 @@ class IndexingService : Service() {
             ?.notify(IndexingNotifications.PROGRESS_NOTIFICATION_ID, notification)
     }
 
-    private fun notifyCompletion(progress: IndexProgress) {
+    private suspend fun notifyCompletion(progress: IndexProgress) {
+        // H: the same searchable total the in-app banner shows, not this run's new-photo delta.
+        val searchable = runCatching { vectorIndex.count() }.getOrDefault(progress.total)
         getSystemService(NotificationManager::class.java)
             ?.notify(
                 IndexingNotifications.DONE_NOTIFICATION_ID,
-                IndexingNotifications.completion(this, progress.total),
+                IndexingNotifications.completion(this, searchable = searchable, newPhotos = progress.total),
             )
     }
 
@@ -308,8 +314,8 @@ internal fun shouldNotifyCompletion(
 internal fun shouldNotifyFailure(
     phase: IndexPhase?,
     abort: AbortReason?,
-    appInForeground: Boolean,
+    failureVisibleInUi: Boolean,
 ): Boolean =
-    !appInForeground &&
+    !failureVisibleInUi &&
         phase == IndexPhase.ABORTED &&
         (abort == AbortReason.MODEL_MISSING || abort == AbortReason.NO_PERMISSION)

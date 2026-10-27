@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -739,6 +740,48 @@ class IndexingCoordinatorTest {
 
             assertTrue(h.runStore.bulkIndexInProgress.first())
             assertEquals(IndexTrigger.FIRST_INDEX.name, h.runStore.bulkIndexTrigger.first())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aDeferredAppOpenIsReplayedWhenTheActiveRunEnds() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            val firstRunStarted = CompletableDeferred<Unit>()
+            val finishFirst = CompletableDeferred<Unit>()
+            var runs = 0
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    runs++
+                    if (runs == 1) {
+                        firstRunStarted.complete(Unit)
+                        finishFirst.await()
+                    }
+                    emit(done(call.backend))
+                }
+            }
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            h.coordinator.state.firstActive()
+            withTimeout(5_000) { firstRunStarted.await() }
+
+            // The access change arrives while the run holds the slot: deferred, not lost.
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+            assertEquals(1, h.runner.calls.size)
+
+            finishFirst.complete(Unit)
+            h.coordinator.state.firstIdle()
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(2, h.runner.calls.size)
+            assertEquals(
+                listOf(IndexTrigger.APP_OPEN, IndexTrigger.APP_OPEN),
+                h.runner.calls.map { it.trigger },
+            )
+            h.coordinator.scope.cancel()
         }
 
     private class RecordingTree(
