@@ -62,6 +62,17 @@ class ModelFilesImpl
                 ModelStatus.MISSING
             }
 
+        /**
+         * "Delete model" (`slices/09-settings-release.md`): removes the installed file and any
+         * partial copies. The photo index is deliberately left alone.
+         */
+        suspend fun deleteModel(): Boolean =
+            withContext(Dispatchers.IO) {
+                partFile.delete()
+                importPartFile.delete()
+                !modelFile.exists() || modelFile.delete()
+            }
+
         override suspend fun verify(): Boolean =
             withContext(Dispatchers.IO) {
                 if (!modelFile.isFile || modelFile.length() != ModelArtifact.SIZE_BYTES) {

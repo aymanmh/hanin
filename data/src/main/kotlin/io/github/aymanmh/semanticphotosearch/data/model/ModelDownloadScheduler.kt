@@ -13,6 +13,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import kotlinx.coroutines.flow.Flow
@@ -43,9 +44,12 @@ class ModelDownloadScheduler
                 .map { it.firstOrNull() }
         }
 
-        suspend fun enqueue() {
+        suspend fun enqueue(replace: Boolean = false) {
             val allowed = prefs.mobileDataAllowed.first()
-            ModelDownloadPhases.log("enqueue", "constraint=${if (allowed) "connected" else "unmetered"}")
+            ModelDownloadPhases.log(
+                "enqueue",
+                "constraint=${if (allowed) "connected" else "unmetered"} replace=$replace",
+            )
             val request =
                 OneTimeWorkRequestBuilder<ModelDownloadWorker>()
                     .setConstraints(
@@ -54,7 +58,7 @@ class ModelDownloadScheduler
                             .setRequiredNetworkType(
                                 if (allowed) NetworkType.CONNECTED else NetworkType.UNMETERED,
                             ).build(),
-                    )
+                    ).setInputData(workDataOf(ModelDownloadWork.KEY_REPLACE to replace))
                     // B: a foreground, user-initiated download does not need WorkManager's default
                     // 30 s first backoff; 10 s keeps a network blip from looking like a hang.
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)

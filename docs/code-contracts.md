@@ -19,6 +19,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.7 (2026-10-27, patch 8.2):** `AppSettings` gains `photoPermissionAsked` (§1.6) and a new DataStore key `photo_permission_asked` (§4), needed to tell "never asked" from "permanently denied" for the photo permission. New `ReconcileIndex` use case (§1.9). Nothing else changes; the backend choice stays internal to `:data`.
 >
 > **Rev. 2.8 (2026-10-27, patch 8.3):** `AppSettings` gains `onboardingStep` (§1.6) and a new DataStore key `onboarding_step` (§4), so a swipe-away resumes at the furthest-reached onboarding stage instead of the first unmet prerequisite. New `SearchableCount` use case (§1.9), shared by the banner and the completion notification.
+>
+> **Rev. 2.9 (2026-10-27, slice 9):** `AppSettings` gains `partialAccessIntroDismissed` (§1.6) and a new DataStore key `partial_access_intro_dismissed` (§4), so the limited-access intro card can be dismissed and reset. Additive; no existing signature changes.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -372,6 +374,8 @@ data class AppSettings(
     val photoPermissionAsked: Boolean = false,
     /** Furthest-reached onboarding step ordinal (`OnboardingStep` in :app); 0 = PHOTOS. */
     val onboardingStep: Int = 0,
+    /** Slice 9: the limited-access intro card was dismissed or acted on; cleared for FULL/NONE/0 selected. */
+    val partialAccessIntroDismissed: Boolean = false,
 )
 enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU otherwise
 ```
@@ -800,6 +804,7 @@ File: `settings.preferences_pb`.
 | `battery_exemption_asked` | Boolean | false | `batteryExemptionAsked` |
 | `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog returned at least once (permanent-denial inference) |
 | `onboarding_step` | Int | 0 | `AppSettings.onboardingStep`: furthest-reached onboarding step ordinal; cleared on completion and by reset-onboarding |
+| `partial_access_intro_dismissed` | Boolean | false | `AppSettings.partialAccessIntroDismissed`: the limited-access intro card was dismissed or acted on; reset to false when access is FULL, NONE or PARTIAL with 0 selected |
 | `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
 | `bulk_index_trigger` | String | "" | `IndexRunStore.bulkIndexTrigger`: an `IndexTrigger` name, written and cleared together with `bulk_index_in_progress` (patch 6.6) |
 | `user_paused` | Boolean | false | `IndexRunStore.userPaused`: survives process death |

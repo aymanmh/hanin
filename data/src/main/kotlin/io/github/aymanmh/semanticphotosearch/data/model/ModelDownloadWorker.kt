@@ -54,7 +54,10 @@ class ModelDownloadWorker
             withContext(Dispatchers.IO) {
                 // 8.3 item B: one tag, two clocks, every phase from here to the first byte.
                 ModelDownloadPhases.log("worker_start")
-                if (modelFiles.status() == ModelStatus.READY) {
+                // Settings "Replace model" asks for a fresh download even when a READY model is
+                // installed; the verified .part is moved over the existing file atomically.
+                val replace = inputData.getBoolean(ModelDownloadWork.KEY_REPLACE, false)
+                if (!replace && modelFiles.status() == ModelStatus.READY) {
                     return@withContext Result.success()
                 }
 

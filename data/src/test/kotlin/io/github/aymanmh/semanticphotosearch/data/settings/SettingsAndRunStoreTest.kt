@@ -77,6 +77,7 @@ class SettingsAndRunStoreTest {
                     batteryExemptionAsked = true,
                     photoPermissionAsked = true,
                     onboardingStep = 4,
+                    partialAccessIntroDismissed = true,
                 )
 
             settings.update { expected }

@@ -8,8 +8,6 @@ package io.github.aymanmh.semanticphotosearch.app.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -90,7 +88,9 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
 import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
+import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.app.search.DatePreset
@@ -99,45 +99,54 @@ import io.github.aymanmh.semanticphotosearch.app.search.SearchError
 import io.github.aymanmh.semanticphotosearch.app.search.SearchReducer
 import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
+import io.github.aymanmh.semanticphotosearch.app.search.debugScoreLabel
+import io.github.aymanmh.semanticphotosearch.app.search.scoreOverlayVisible
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
-import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccessSurfaces
+import io.github.aymanmh.semanticphotosearch.domain.photoAccessSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
+    developerOptions: DeveloperOptions,
     onOpenSettings: () -> Unit,
     onOpenSkippedPhotos: () -> Unit,
     onOpenViewer: (Long, MediaId) -> Unit,
-    showScores: Boolean,
 ) {
     val viewModel: SearchViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
-    val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.refresh() }
+    val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoPermissionResult() }
     val requestBatteryExemption = rememberBatteryExemptionRequester { viewModel.onBatteryExemptionResult() }
     val importModel =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) viewModel.importModel(uri)
         }
-    val rebuildMessage = stringResource(R.string.search_rebuild_coming)
+    val overlayEnabled by developerOptions.scoreOverlay.collectAsState()
+    val showScores = scoreOverlayVisible(developerOptions.isAvailable, overlayEnabled)
+    val permissionState =
+        rememberPhotoPermissionState(
+            access = state.access,
+            askedBefore = state.askedPhotoPermission,
+            selectedPhotoCount = state.selectedPhotoCount,
+        )
+    val permanentlyDenied = permissionState == PhotoPermissionState.DENIED_PERMANENT
+    val onAllowAll: () -> Unit = {
+        if (permanentlyDenied) openAppSettings(context) else requestPhotoAccess()
+    }
+    val surfaces =
+        photoAccessSurfaces(
+            access = state.access,
+            selectedPhotoCount = state.selectedPhotoCount,
+            introDismissed = state.partialAccessIntroDismissed,
+            resultCount = if (state.isHome) null else state.allItems.size,
+        )
     var foldersOpen by remember { mutableStateOf(false) }
     var customRangeOpen by remember { mutableStateOf(false) }
-    val onRebuildStub: () -> Unit = {
-        Toast.makeText(context, rebuildMessage, Toast.LENGTH_SHORT).show()
-    }
+    var photoAccessOpen by remember { mutableStateOf(false) }
     val onImportModel: () -> Unit = { importModel.launch(arrayOf("*/*")) }
-    val onGrantFullAccess: () -> Unit = {
-        runCatching {
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:${context.packageName}"),
-                ),
-            )
-        }
-    }
 
     LifecycleResumeEffect(Unit) {
         viewModel.onAppResumed()
@@ -159,17 +168,27 @@ fun SearchScreen(
                     onOpenWith = { selected.firstOrNull()?.let { openWith(context, it) } },
                 )
             } else {
-                HomeTopBar(onOpenSettings = onOpenSettings)
+                HomeTopBar(developerOptions = developerOptions, onOpenSettings = onOpenSettings)
             }
         },
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            SearchField(state = state, viewModel = viewModel)
-            if (state.access == PhotoAccess.PARTIAL) {
-                PartialAccessBanner(
-                    count = state.searchableCount,
-                    onSelectMore = requestPhotoAccess,
-                    onGrantFullAccess = onGrantFullAccess,
+            SearchField(
+                state = state,
+                viewModel = viewModel,
+                placeholder =
+                    if (state.isHome && surfaces.scopeHint) {
+                        stringResource(R.string.partial_scope_home, state.selectedPhotoCount)
+                    } else {
+                        stringResource(R.string.home_hint)
+                    },
+            )
+            if (state.isHome && state.photosLoaded && surfaces.introCard) {
+                PartialAccessIntroCard(
+                    count = state.selectedPhotoCount,
+                    onAddPhotos = requestPhotoAccess,
+                    onAllowAll = onAllowAll,
+                    onDismiss = viewModel::dismissPartialAccessIntro,
                 )
             }
             if (state.modelStatus == ModelStatus.MISSING) {
@@ -182,38 +201,70 @@ fun SearchScreen(
                     onDismissImportResult = viewModel::clearModelImportResult,
                 )
             }
-            if (state.isHome) {
-                HomeContent(
-                    state = state,
-                    viewModel = viewModel,
-                    onGrantPermission = requestPhotoAccess,
-                    onRebuildIndex = onRebuildStub,
-                    onOpenSkipped = onOpenSkippedPhotos,
-                    onDownloadModel = viewModel::downloadModel,
-                    onImportModel = onImportModel,
-                    onRequestBatteryExemption = {
-                        viewModel.onBatteryExemptionRequested()
-                        requestBatteryExemption()
-                    },
-                )
-            } else {
-                FilterChips(
-                    state = state,
-                    viewModel = viewModel,
-                    onOpenFolders = { foldersOpen = true },
-                    onOpenCustomRange = { customRangeOpen = true },
-                )
-                ResultsContent(
-                    state = state,
-                    viewModel = viewModel,
-                    onRebuildIndex = onRebuildStub,
-                    onOpenViewer = onOpenViewer,
-                    showScores = showScores,
-                )
+            val zeroAccess = state.isHome && state.photosLoaded && surfaces.zeroAccess
+            when {
+                zeroAccess -> {
+                    ZeroAccessContent(
+                        onChoosePhotos = requestPhotoAccess,
+                        onAllowAll = onAllowAll,
+                    )
+                }
+
+                state.isHome -> {
+                    HomeContent(
+                        state = state,
+                        viewModel = viewModel,
+                        onGrantPermission = requestPhotoAccess,
+                        onOpenSkipped = onOpenSkippedPhotos,
+                        onDownloadModel = viewModel::downloadModel,
+                        onImportModel = onImportModel,
+                        onRequestBatteryExemption = {
+                            viewModel.onBatteryExemptionRequested()
+                            requestBatteryExemption()
+                        },
+                    )
+                }
+
+                else -> {
+                    if (surfaces.scopeHint) {
+                        ResultsScopeHint(
+                            count = state.selectedPhotoCount,
+                            onManage = { photoAccessOpen = true },
+                        )
+                    }
+                    FilterChips(
+                        state = state,
+                        viewModel = viewModel,
+                        onOpenFolders = { foldersOpen = true },
+                        onOpenCustomRange = { customRangeOpen = true },
+                    )
+                    ResultsContent(
+                        state = state,
+                        viewModel = viewModel,
+                        surfaces = surfaces,
+                        onOpenViewer = onOpenViewer,
+                        onAddPhotos = requestPhotoAccess,
+                        onAllowAll = onAllowAll,
+                        showScores = showScores,
+                    )
+                }
             }
         }
     }
 
+    if (photoAccessOpen) {
+        PhotoAccessSheet(
+            access = state.access,
+            selectedPhotoCount = state.selectedPhotoCount,
+            permanentlyDenied = permanentlyDenied,
+            onDismiss = { photoAccessOpen = false },
+            onRequestSelection = {
+                photoAccessOpen = false
+                requestPhotoAccess()
+            },
+            onAllowAll = requestPhotoAccess,
+        )
+    }
     if (foldersOpen) {
         FoldersSheet(
             state = state,
@@ -235,10 +286,14 @@ fun SearchScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeTopBar(onOpenSettings: () -> Unit) {
+private fun HomeTopBar(
+    developerOptions: DeveloperOptions,
+    onOpenSettings: () -> Unit,
+) {
     TopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
+            developerOptions.ScoreOverlayAction()
             IconButton(onClick = onOpenSettings) {
                 Icon(
                     painter = painterResource(R.drawable.ic_settings),
@@ -247,6 +302,152 @@ private fun HomeTopBar(onOpenSettings: () -> Unit) {
             }
         },
     )
+}
+
+@Composable
+private fun PartialAccessIntroCard(
+    count: Int,
+    onAddPhotos: () -> Unit,
+    onAllowAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.partial_intro_title, count),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.partial_intro_close),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.partial_intro_body),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onAddPhotos) {
+                    Text(stringResource(R.string.partial_intro_add))
+                }
+                TextButton(onClick = onAllowAll) {
+                    Text(stringResource(R.string.partial_intro_allow_all))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultsScopeHint(
+    count: Int,
+    onManage: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.partial_scope_results, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = stringResource(R.string.partial_scope_separator),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = onManage) {
+            Text(stringResource(R.string.partial_manage))
+        }
+    }
+}
+
+@Composable
+private fun PartialAccessFooter(
+    count: Int,
+    onAddPhotos: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.partial_footer, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = onAddPhotos) {
+            Text(stringResource(R.string.partial_intro_add))
+        }
+    }
+}
+
+@Composable
+private fun PartialAccessEmptyState(
+    count: Int,
+    onAddPhotos: () -> Unit,
+    onAllowAll: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.partial_empty, count),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAddPhotos) {
+                Text(stringResource(R.string.partial_intro_add))
+            }
+            TextButton(onClick = onAllowAll) {
+                Text(stringResource(R.string.partial_zero_allow_all))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZeroAccessContent(
+    onChoosePhotos: () -> Unit,
+    onAllowAll: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.partial_zero_title),
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            text = stringResource(R.string.partial_zero_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onChoosePhotos) {
+                Text(stringResource(R.string.partial_zero_choose))
+            }
+            TextButton(onClick = onAllowAll) {
+                Text(stringResource(R.string.partial_zero_allow_all))
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -283,6 +484,7 @@ private fun SelectionTopBar(
 private fun SearchField(
     state: SearchUiState,
     viewModel: SearchViewModel,
+    placeholder: String,
 ) {
     val focusManager = LocalFocusManager.current
     Column(
@@ -316,7 +518,7 @@ private fun SearchField(
             value = state.query,
             onValueChange = viewModel::onQueryChange,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(stringResource(R.string.home_hint)) },
+            placeholder = { Text(placeholder) },
             leadingIcon = {
                 Icon(
                     painter = painterResource(R.drawable.ic_search),
@@ -343,34 +545,6 @@ private fun SearchField(
                     },
                 ),
         )
-    }
-}
-
-@Composable
-private fun PartialAccessBanner(
-    count: Int,
-    onSelectMore: () -> Unit,
-    onGrantFullAccess: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(
-                text = stringResource(R.string.partial_access_banner, count),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onSelectMore) {
-                    Text(stringResource(R.string.partial_access_select_more))
-                }
-                TextButton(onClick = onGrantFullAccess) {
-                    Text(stringResource(R.string.partial_access_grant_full))
-                }
-            }
-        }
     }
 }
 
@@ -451,7 +625,6 @@ private fun HomeContent(
     state: SearchUiState,
     viewModel: SearchViewModel,
     onGrantPermission: () -> Unit,
-    onRebuildIndex: () -> Unit,
     onOpenSkipped: () -> Unit,
     onDownloadModel: () -> Unit,
     onImportModel: () -> Unit,
@@ -465,7 +638,7 @@ private fun HomeContent(
             onResume = viewModel::resumeIndexing,
             onGrantPermission = onGrantPermission,
             onRetry = viewModel::retryIndexing,
-            onRebuildIndex = onRebuildIndex,
+            onRebuildIndex = viewModel::rebuildIndex,
             onOpenSkipped = onOpenSkipped,
             onDownloadModel = onDownloadModel,
             onImportModel = onImportModel,
@@ -616,8 +789,10 @@ private fun FilterChips(
 private fun ResultsContent(
     state: SearchUiState,
     viewModel: SearchViewModel,
-    onRebuildIndex: () -> Unit,
+    surfaces: PhotoAccessSurfaces,
     onOpenViewer: (Long, MediaId) -> Unit,
+    onAddPhotos: () -> Unit,
+    onAllowAll: () -> Unit,
     showScores: Boolean,
 ) {
     val gridState = rememberLazyGridState()
@@ -646,11 +821,19 @@ private fun ResultsContent(
         val error = state.error
         when {
             error != null -> {
-                SearchErrorPanel(error = error, onRebuildIndex = onRebuildIndex)
+                SearchErrorPanel(error = error, onRebuildIndex = viewModel::rebuildIndex)
             }
 
             state.searching && state.allItems.isEmpty() -> {
                 CenteredMessage(stringResource(R.string.search_results_searching))
+            }
+
+            state.searched && state.allItems.isEmpty() && surfaces.resultsEmpty -> {
+                PartialAccessEmptyState(
+                    count = state.selectedPhotoCount,
+                    onAddPhotos = onAddPhotos,
+                    onAllowAll = onAllowAll,
+                )
             }
 
             state.searched && state.allItems.isEmpty() -> {
@@ -712,6 +895,14 @@ private fun ResultsContent(
                                     onFindSimilar = { viewModel.onFindSimilar(item.id) },
                                 )
                             }
+                        }
+                    }
+                    if (surfaces.resultsFooter) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "partial-footer") {
+                            PartialAccessFooter(
+                                count = state.selectedPhotoCount,
+                                onAddPhotos = onAddPhotos,
+                            )
                         }
                     }
                 }
@@ -779,9 +970,9 @@ private fun PhotoCell(
             )
         }
         if (showScore) {
-            item.score?.let { score ->
+            debugScoreLabel(item.score, overlayEnabled = true)?.let { label ->
                 Text(
-                    text = stringResource(R.string.search_debug_score, score),
+                    text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier =

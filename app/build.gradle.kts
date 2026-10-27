@@ -37,6 +37,39 @@ val releaseSigningConfigured =
         it.isPresent
     }
 
+/**
+ * Slice 9: the version comes from the latest `vX.Y.Z` tag. A build without a tag (or without a
+ * git checkout) is a development build. `scripts/release.sh` passes the version being released
+ * through `-Psps.versionName` / `-Psps.versionCode`, because it creates the tag only after the
+ * build succeeded.
+ */
+fun latestTagVersion(): Pair<String, Int>? {
+    val process =
+        try {
+            ProcessBuilder("git", "describe", "--tags", "--abbrev=0")
+                .directory(rootDir)
+                .redirectErrorStream(true)
+                .start()
+        } catch (_: Exception) {
+            return null
+        }
+    val output =
+        process.inputStream
+            .bufferedReader()
+            .use { it.readText() }
+            .trim()
+    if (process.waitFor() != 0) return null
+    val match = Regex("^v(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(output) ?: return null
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    val patch = match.groupValues[3].toIntOrNull() ?: return null
+    return "$major.$minor.$patch" to (major * 10_000 + minor * 100 + patch)
+}
+
+val tagVersion = latestTagVersion()
+val versionNameOverride = providers.gradleProperty("sps.versionName")
+val versionCodeOverride = providers.gradleProperty("sps.versionCode")
+
 android {
     namespace = "io.github.aymanmh.semanticphotosearch"
     compileSdk {
@@ -65,8 +98,14 @@ android {
         applicationId = "io.github.aymanmh.semanticphotosearch"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.0-dev"
+        versionCode =
+            versionCodeOverride.orNull?.trim()?.toIntOrNull()
+                ?: tagVersion?.second
+                ?: 1
+        versionName =
+            versionNameOverride.orNull?.trim()?.takeIf { it.isNotEmpty() }
+                ?: tagVersion?.first
+                ?: "0.0.0-dev"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -105,6 +144,8 @@ android {
     sourceSets {
         getByName("debug").kotlin.directories.add(file("src/devtools").path)
         getByName("benchmark").kotlin.directories.add(file("src/devtools").path)
+        getByName("debug").res.directories.add(file("src/devtools/res").path)
+        getByName("benchmark").res.directories.add(file("src/devtools/res").path)
     }
 
     compileOptions {
@@ -121,6 +162,21 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+tasks.register("checkReleaseSigning") {
+    group = "verification"
+    description = "Fails when the SPS_RELEASE_* signing properties are missing."
+    doLast {
+        if (!releaseSigningConfigured) {
+            throw GradleException(
+                "Release signing is not configured: set SPS_RELEASE_STORE_FILE, " +
+                    "SPS_RELEASE_STORE_PASSWORD, SPS_RELEASE_KEY_ALIAS and " +
+                    "SPS_RELEASE_KEY_PASSWORD in ~/.gradle/gradle.properties " +
+                    "(see docs/slices/01a-release-signing.md).",
+            )
+        }
     }
 }
 

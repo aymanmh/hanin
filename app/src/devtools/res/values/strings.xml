@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="devtools_score_overlay_title">Debug overlays</string>
+    <string name="devtools_score_overlay">Show similarity scores</string>
+    <string name="devtools_score_overlay_body">Draws each result\'s cosine score on its thumbnail. Debug and benchmark builds only.</string>
+    <string name="devtools_score_overlay_show">Show similarity scores</string>
+    <string name="devtools_score_overlay_hide">Hide similarity scores</string>
+    <string name="devtools_score_overlay_menu">Debug display options</string>
+</resources>

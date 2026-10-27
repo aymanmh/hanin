@@ -113,9 +113,14 @@ data class SearchUiState(
     val yearSuggestion: YearSuggestion? = null,
     val banner: IndexingBannerState = IndexingBannerState(),
     val access: PhotoAccess = PhotoAccess.NONE,
+    /** Selected photos under partial access; the app never learns the device total. */
+    val selectedPhotoCount: Int = 0,
+    /** The catalog was read at least once, so the zero-access state is not a first-frame guess. */
+    val photosLoaded: Boolean = false,
+    val partialAccessIntroDismissed: Boolean = false,
+    val askedPhotoPermission: Boolean = false,
+    val rebuildingIndex: Boolean = false,
     val modelStatus: ModelStatus = ModelStatus.MISSING,
-    /** The limited-access banner's figure: indexed ∩ eligible, like the notification (8.4). */
-    val searchableCount: Int = 0,
     val batteryExempt: Boolean = false,
     val modelDownloading: Boolean = false,
     val modelDownloadAction: DownloadAction = DownloadAction.DOWNLOAD,

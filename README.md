@@ -15,3 +15,10 @@ it checks the signing certificate first and refuses rather than requiring an uni
 wrapper pins the toolchain, so no global Gradle install is needed. The model file is not committed
 and is not bundled in the APK: it is downloaded at runtime on first use, so the build works without
 it and no model ever enters the repository.
+
+Release builds take `versionName`/`versionCode` from the latest `vX.Y.Z` Git tag. A checkout without
+tags (including a shallow clone whose tags were not fetched, or a source tarball with no `.git`)
+builds as `0.0.0-dev` with `versionCode 1`; such a development build cannot install over a release
+build, so use the debug or benchmark variant on a phone that already has a release. To build and
+publish a release, run `./scripts/release.sh X.Y.Z` with the `SPS_RELEASE_*` properties configured.
+

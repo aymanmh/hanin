@@ -5,22 +5,64 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation3.runtime.NavKey
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
+import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
+import io.github.aymanmh.semanticphotosearch.app.settings.SettingsEffect
+import io.github.aymanmh.semanticphotosearch.app.settings.SettingsUiState
+import io.github.aymanmh.semanticphotosearch.app.settings.SettingsViewModel
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
+import io.github.aymanmh.semanticphotosearch.domain.Folder
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.photoAccessSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,7 +70,57 @@ fun SettingsScreen(
     developerOptions: DeveloperOptions,
     onBack: () -> Unit,
     onOpenDeveloperOptions: (NavKey) -> Unit,
+    onOpenAdvanced: () -> Unit,
+    onOpenAbout: () -> Unit,
 ) {
+    val viewModel: SettingsViewModel = hiltViewModel()
+    val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoAccessResult() }
+    val importModel =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) viewModel.importModel(uri)
+        }
+    var photoAccessOpen by remember { mutableStateOf(false) }
+    var foldersOpen by remember { mutableStateOf(false) }
+    var confirmClearIndex by rememberSaveable { mutableStateOf(false) }
+    var confirmDeleteModel by rememberSaveable { mutableStateOf(false) }
+
+    val permissionState =
+        rememberPhotoPermissionState(
+            access = state.access,
+            askedBefore = state.settings.photoPermissionAsked,
+            selectedPhotoCount = state.selectedPhotoCount,
+        )
+    val permanentlyDenied = permissionState == PhotoPermissionState.DENIED_PERMANENT
+    val surfaces =
+        photoAccessSurfaces(
+            access = state.access,
+            selectedPhotoCount = state.selectedPhotoCount,
+            introDismissed = state.settings.partialAccessIntroDismissed,
+            resultCount = null,
+        )
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.refresh()
+        onPauseOrDispose { }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.effects.collect { effect ->
+            val message =
+                when (effect) {
+                    SettingsEffect.ModelVerificationFailed -> R.string.settings_model_verification_failed
+                    SettingsEffect.ChangeFailed -> R.string.settings_change_failed
+                    SettingsEffect.IndexCleared -> R.string.settings_index_cleared
+                    SettingsEffect.ModelDeleted -> R.string.settings_model_deleted
+                    SettingsEffect.SkippedCleared -> R.string.settings_skipped_cleared
+                    is SettingsEffect.ImportFinished -> importResultMessage(effect.result)
+                }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -44,10 +136,293 @@ fun SettingsScreen(
             )
         },
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
+        ) {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_photo_access)) },
+                supportingContent = {
+                    Text(photoAccessSubtitle(surfaces.settingsSubtitle, state.selectedPhotoCount))
+                },
+                modifier = Modifier.clickable { photoAccessOpen = true },
+            )
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_excluded_folders)) },
+                supportingContent = { Text(stringResource(R.string.settings_excluded_folders_body)) },
+                modifier = Modifier.clickable { foldersOpen = true },
+            )
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_search_history)) },
+                supportingContent = { Text(stringResource(R.string.settings_search_history_toggle)) },
+                trailingContent = {
+                    Switch(
+                        checked = state.settings.historyEnabled,
+                        onCheckedChange = viewModel::setHistoryEnabled,
+                    )
+                },
+            )
+            TextButton(
+                onClick = viewModel::clearHistory,
+                enabled = state.recentSearches.isNotEmpty(),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) {
+                Text(stringResource(R.string.settings_search_history_clear))
+            }
+            HorizontalDivider()
+
+            SettingsSection(title = stringResource(R.string.settings_storage)) {
+                Text(
+                    stringResource(R.string.settings_storage_model, state.modelSizeBytes / MEGABYTE),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    stringResource(R.string.settings_storage_database, state.databaseSizeBytes / MEGABYTE),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            HorizontalDivider()
+
+            SettingsSection(title = stringResource(R.string.settings_index)) {
+                OutlinedButton(
+                    onClick = { confirmClearIndex = true },
+                    enabled = !state.busy,
+                ) {
+                    Text(stringResource(R.string.settings_clear_index))
+                }
+            }
+            HorizontalDivider()
+
+            ModelSection(
+                state = state,
+                onDownload = { viewModel.downloadModel(replace = state.modelStatus == ModelStatus.READY) },
+                onImport = { importModel.launch(arrayOf("*/*")) },
+                onDelete = { confirmDeleteModel = true },
+            )
+            HorizontalDivider()
+
+            SettingsSection(title = stringResource(R.string.settings_retry_skipped)) {
+                OutlinedButton(onClick = viewModel::retrySkipped, enabled = !state.busy) {
+                    Text(stringResource(R.string.settings_retry_skipped))
+                }
+            }
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_advanced)) },
+                supportingContent = { Text(stringResource(R.string.settings_advanced_body)) },
+                modifier = Modifier.clickable(onClick = onOpenAdvanced),
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_about)) },
+                modifier = Modifier.clickable(onClick = onOpenAbout),
+            )
             if (developerOptions.isAvailable) {
                 developerOptions.DeveloperEntry(onOpen = onOpenDeveloperOptions)
             }
         }
     }
+
+    if (photoAccessOpen) {
+        PhotoAccessSheet(
+            access = state.access,
+            selectedPhotoCount = state.selectedPhotoCount,
+            permanentlyDenied = permanentlyDenied,
+            onDismiss = { photoAccessOpen = false },
+            onRequestSelection = {
+                photoAccessOpen = false
+                requestPhotoAccess()
+            },
+            onAllowAll = requestPhotoAccess,
+        )
+    }
+    if (foldersOpen) {
+        ExcludedFoldersSheet(
+            folders = state.folders,
+            excludedBucketIds = state.settings.excludedBucketIds,
+            onDismiss = { foldersOpen = false },
+            onToggle = viewModel::toggleExcludedFolder,
+        )
+    }
+    if (confirmClearIndex) {
+        ConfirmDialog(
+            title = stringResource(R.string.settings_clear_index_confirm_title),
+            text = stringResource(R.string.settings_clear_index_confirm_text),
+            confirm = stringResource(R.string.settings_clear_index_confirm),
+            onDismiss = { confirmClearIndex = false },
+            onConfirm = {
+                confirmClearIndex = false
+                viewModel.clearIndex()
+            },
+        )
+    }
+    if (confirmDeleteModel) {
+        ConfirmDialog(
+            title = stringResource(R.string.settings_model_delete_confirm_title),
+            text = stringResource(R.string.settings_model_delete_confirm_text),
+            confirm = stringResource(R.string.settings_model_delete_confirm),
+            onDismiss = { confirmDeleteModel = false },
+            onConfirm = {
+                confirmDeleteModel = false
+                viewModel.deleteModel()
+            },
+        )
+    }
 }
+
+@Composable
+private fun ModelSection(
+    state: SettingsUiState,
+    onDownload: () -> Unit,
+    onImport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    SettingsSection(title = stringResource(R.string.settings_model)) {
+        Text(
+            text =
+                stringResource(
+                    if (state.modelStatus == ModelStatus.READY) {
+                        R.string.settings_model_installed
+                    } else {
+                        R.string.settings_model_missing
+                    },
+                ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (state.downloading) {
+            Text(stringResource(R.string.settings_model_downloading), style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onDownload, enabled = !state.busy && !state.downloading) {
+                Text(
+                    stringResource(
+                        if (state.modelStatus == ModelStatus.READY) {
+                            R.string.settings_model_replace
+                        } else {
+                            R.string.settings_model_download
+                        },
+                    ),
+                )
+            }
+            OutlinedButton(onClick = onImport, enabled = !state.busy) {
+                Text(stringResource(R.string.settings_model_import))
+            }
+        }
+        if (state.modelStatus == ModelStatus.READY) {
+            OutlinedButton(onClick = onDelete, enabled = !state.busy) {
+                Text(stringResource(R.string.settings_model_delete))
+            }
+        }
+        state.importResult?.let { result ->
+            if (result != ModelImportResult.INSTALLED) {
+                Text(
+                    text = stringResource(importResultMessage(result)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        content()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExcludedFoldersSheet(
+    folders: List<Folder>,
+    excludedBucketIds: Set<Long>,
+    onDismiss: () -> Unit,
+    onToggle: (Long) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text(
+                text = stringResource(R.string.settings_excluded_folders),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                text = stringResource(R.string.settings_excluded_folders_body),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+            if (folders.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_excluded_folders_empty),
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                    items(folders, key = { it.bucketId }) { folder ->
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    folder.name.ifBlank { stringResource(R.string.settings_excluded_folders) },
+                                )
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.search_folders_count, folder.photoCount))
+                            },
+                            trailingContent = {
+                                Checkbox(
+                                    checked = folder.bucketId in excludedBucketIds,
+                                    onCheckedChange = null,
+                                )
+                            },
+                            modifier = Modifier.clickable { onToggle(folder.bucketId) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirm: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(confirm) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.onboarding_cancel)) }
+        },
+    )
+}
+
+private fun importResultMessage(result: ModelImportResult): Int =
+    when (result) {
+        ModelImportResult.INSTALLED -> R.string.onboarding_model_import_ok
+        ModelImportResult.SIZE_MISMATCH, ModelImportResult.HASH_MISMATCH -> R.string.onboarding_model_import_bad
+        ModelImportResult.NO_SPACE -> R.string.onboarding_model_import_space
+        ModelImportResult.IO_ERROR -> R.string.onboarding_model_import_io
+    }
+
+private const val MEGABYTE = 1024.0 * 1024.0

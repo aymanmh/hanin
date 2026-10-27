@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Runtime dependencies from gradle/libs.versions.toml. Keep this list in step with it. -->
+    <string-array name="about_third_party_licenses">
+        <item>AndroidX Compose (UI, Foundation, Material 3) — Apache-2.0 — https://developer.android.com/jetpack/androidx</item>
+        <item>AndroidX Core, Activity, Lifecycle and Navigation 3 — Apache-2.0 — https://developer.android.com/jetpack/androidx</item>
+        <item>AndroidX Room — Apache-2.0 — https://developer.android.com/training/data-storage/room</item>
+        <item>AndroidX DataStore — Apache-2.0 — https://developer.android.com/topic/libraries/architecture/datastore</item>
+        <item>AndroidX WorkManager — Apache-2.0 — https://developer.android.com/topic/libraries/architecture/workmanager</item>
+        <item>AndroidX Hilt — Apache-2.0 — https://developer.android.com/training/dependency-injection/hilt-android</item>
+        <item>Hilt and Dagger — Apache-2.0 — https://dagger.dev/</item>
+        <item>Kotlin, Kotlin Coroutines — Apache-2.0 — https://kotlinlang.org/</item>
+        <item>kotlinx.serialization — Apache-2.0 — https://github.com/Kotlin/kotlinx.serialization</item>
+        <item>OkHttp — Apache-2.0 — https://square.github.io/okhttp/</item>
+        <item>Coil — Apache-2.0 — https://coil-kt.github.io/coil/</item>
+        <item>Telephoto — Apache-2.0 — https://github.com/saket/telephoto</item>
+        <item>Timber — Apache-2.0 — https://github.com/JakeWharton/timber</item>
+        <item>LiteRT-LM — Apache-2.0 — https://github.com/google-ai-edge/LiteRT-LM</item>
+        <item>EmbeddingGemma 2 model by Google — Apache-2.0 — https://huggingface.co/google/embeddinggemma-2</item>
+    </string-array>
+</resources>

@@ -21,6 +21,7 @@ internal object PreferencesKeys {
     val batteryExemptionAsked = booleanPreferencesKey("battery_exemption_asked")
     val photoPermissionAsked = booleanPreferencesKey("photo_permission_asked")
     val onboardingStep = intPreferencesKey("onboarding_step")
+    val partialAccessIntroDismissed = booleanPreferencesKey("partial_access_intro_dismissed")
 
     val bulkIndexInProgress = booleanPreferencesKey("bulk_index_in_progress")
     val bulkIndexTrigger = stringPreferencesKey("bulk_index_trigger")

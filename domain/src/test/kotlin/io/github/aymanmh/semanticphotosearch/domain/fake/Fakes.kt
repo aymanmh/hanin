@@ -22,6 +22,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexedPhoto
+import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
@@ -107,6 +108,12 @@ class FakeVectorIndex : VectorIndex {
     val resetCalls: MutableList<IndexMetadata> = mutableListOf()
     private val changesFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
 
+    /** Optional shared event log used to assert use-case ordering (U-CHANGE). */
+    var events: MutableList<String>? = null
+
+    /** Invoked at the start of [resetFor]; lets a test observe the surrounding state. */
+    var onResetFor: (() -> Unit)? = null
+
     fun seed(photo: IndexedPhoto) {
         rows[photo.id] = photo
     }
@@ -114,6 +121,8 @@ class FakeVectorIndex : VectorIndex {
     override suspend fun metadata(): IndexMetadata? = metadataValue
 
     override suspend fun resetFor(new: IndexMetadata) {
+        onResetFor?.invoke()
+        events?.add("reset")
         resetCalls += new
         rows.clear()
         metadataValue = new
@@ -320,6 +329,9 @@ class FakeModelEngine(
     val released: MutableList<Engine> = mutableListOf()
     val switchToCalls: MutableList<BackendKind> = mutableListOf()
 
+    /** Optional shared event log used to assert use-case ordering (U-CHANGE). */
+    var events: MutableList<String>? = null
+
     override suspend fun <T> use(
         who: Engine,
         preferred: BackendKind,
@@ -340,7 +352,33 @@ class FakeModelEngine(
     }
 
     override suspend fun unload() {
+        events?.add("unload")
         mutableState.value = EngineState.Unloaded
+    }
+}
+
+class FakeIndexingControl(
+    /** Optional shared event log used to assert use-case ordering (U-CHANGE). */
+    val events: MutableList<String> = mutableListOf(),
+) : IndexingControl {
+    val requests: MutableList<IndexTrigger> = mutableListOf()
+    var stopDepth: Int = 0
+        private set
+
+    override fun request(trigger: IndexTrigger) {
+        requests += trigger
+        events += "request:${trigger.name}"
+    }
+
+    override suspend fun <T> withIndexingStopped(block: suspend () -> T): T {
+        stopDepth++
+        events += "stop:start"
+        try {
+            return block()
+        } finally {
+            stopDepth--
+            events += "stop:end"
+        }
     }
 }
 

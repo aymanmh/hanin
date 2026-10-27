@@ -643,7 +643,20 @@ class ChangeModel
         private val clock: Clock,
     ) {
         /** Throws [ModelVerificationException] if the model file fails verification; nothing is changed then. */
-        suspend operator fun invoke(newVisionTokens: Int): Unit = TODO("slice 9")
+        suspend operator fun invoke(newVisionTokens: Int) {
+            if (!modelFiles.verify()) throw ModelVerificationException()
+            indexing.withIndexingStopped {
+                vectorIndex.resetFor(
+                    IndexMetadata.from(
+                        embedderFactory.descriptorFor(newVisionTokens),
+                        clock.nowMs(),
+                    ),
+                )
+                settings.update { it.copy(visionTokens = newVisionTokens) }
+                engine.unload()
+            }
+            indexing.request(IndexTrigger.REINDEX)
+        }
     }
 
 class ModelVerificationException : Exception()

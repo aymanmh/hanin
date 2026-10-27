@@ -16,6 +16,9 @@ object ModelDownloadWork {
     const val KEY_ERROR = "error"
     const val KEY_MISSING_MB = "missing_mb"
 
+    /** Re-download even when a READY model is installed (Settings "Replace model"). */
+    const val KEY_REPLACE = "replace"
+
     /** `WorkInfo.outputData[KEY_ERROR]`, one of [Error]. */
     enum class Error {
         SPACE,

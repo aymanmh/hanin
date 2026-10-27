@@ -29,3 +29,6 @@ keystore.properties
 
 # OS
 .DS_Store
+
+# Release artifacts (uploaded, never committed)
+dist/

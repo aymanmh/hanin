@@ -5,18 +5,10 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.indexing
 
-import android.annotation.SuppressLint
-import android.content.Context
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
-import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
@@ -32,7 +24,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,13 +35,13 @@ import javax.inject.Singleton
 class IndexingAppStartup
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
         private val coordinator: IndexingCoordinator,
         private val settings: SettingsRepository,
         private val modelFiles: ModelFiles,
         private val downloads: ModelDownloadScheduler,
         private val catalog: PhotoCatalog,
         private val reconcileIndex: ReconcileIndex,
+        private val updateScheduler: UpdateScheduler,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -72,7 +63,7 @@ class IndexingAppStartup
                     Timber.i("App-open indexing skipped: reason=onboarding")
                     return@launch
                 }
-                scheduleUpdates(appSettings)
+                scheduleUpdates(appSettings.updatesOnlyWhileCharging)
                 if (modelFiles.status() != ModelStatus.READY) {
                     Timber.i("App-open indexing skipped: reason=model_missing")
                     return@launch
@@ -118,9 +109,7 @@ class IndexingAppStartup
                             Timber.w("App-start reconcile skipped: reason=catalog_unavailable")
                         }
 
-                        ReconcileResult.NoChange -> {
-                            Unit
-                        }
+                        ReconcileResult.NoChange -> {}
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -156,33 +145,11 @@ class IndexingAppStartup
             }
         }
 
-        @SuppressLint("IdleBatteryChargingConstraints")
-        private suspend fun scheduleUpdates(appSettings: AppSettings) {
-            try {
-                val constraints =
-                    Constraints
-                        .Builder()
-                        .apply {
-                            if (appSettings.updatesOnlyWhileCharging) {
-                                setRequiresCharging(true)
-                                setRequiresDeviceIdle(true)
-                            }
-                        }.build()
-                val request =
-                    PeriodicWorkRequestBuilder<UpdateWorker>(UPDATE_INTERVAL_HOURS, TimeUnit.HOURS)
-                        .setConstraints(constraints)
-                        .build()
-                WorkManager
-                    .getInstance(context)
-                    .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
-            } catch (t: Throwable) {
-                Timber.w(t, "Could not schedule the index update worker")
-            }
-        }
-
-        private companion object {
-            const val WORK_NAME = "index-updates"
-            const val UPDATE_INTERVAL_HOURS = 6L
+        private fun scheduleUpdates(updatesOnlyWhileCharging: Boolean) {
+            updateScheduler.schedule(
+                previousCharging = null,
+                updatesOnlyWhileCharging = updatesOnlyWhileCharging,
+            )
         }
     }
 

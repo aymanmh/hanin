@@ -116,7 +116,8 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Both orientations, adaptive grid columns.
 - English only, all strings in resources (translation-ready). Material accessibility defaults.
 - Search works on a partial index (including during the first bulk index) with an "X% indexed" notice. Indexing runs newest first, so recent photos become searchable first.
-- Android 14+ "selected photos only": persistent banner "Only N photos are searchable" with **Select more** / **Grant full access**.
+- Android 14+ "selected photos only": lighter surfaces instead of a warning banner. Copy always says "selected photos" and never "N of M": a neutral intro card on Home (dismissible), a scope hint on Home and Results, an end-of-results nudge, and a zero-access state. The Settings row always shows the current state. See §4.3, §4.4 and §4.7.
+- Model missing: search and indexing are disabled with a **Download model** / **Import from file** action; the index is kept (`runtime-behaviour.md` §5.4). A search returns the model-missing state, never an empty result that looks like "no matches".
 
 ### 4.2 Onboarding
 1. Photo permission.
@@ -131,6 +132,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Home and Results are **one screen**. With no query, no find-similar source and no filter it shows the Home state (hint, recent searches, banner); otherwise it shows results. System back from results clears the search (query, filters, find-similar source) and returns to the Home state; a second back leaves the app.
 - Search bar with search-as-you-type.
 - Hint text ("Describe a photo…") plus recent text searches (newest first, max 20). Delete one, or clear all. "Find similar" searches are not stored. History on by default, toggle in Settings.
+- **Partial access:** with at least one selected photo, a neutral intro card below the search bar ("You've shared N photos", **Add photos** / **Allow all**, ×) appears until dismissed or acted on, and the search-bar placeholder says "Search your N selected photos". With no access or no selected photos, a zero-access state replaces the Home content: "No photos to search yet" / "Choose which photos to search, or allow access to all of them." with **Choose photos** / **Allow all**. The intro flag is cleared when access becomes full or none, so a later downgrade shows the card once more.
 - **No photo grid on Home.** (The original plan had a "recent grid"; dropped for the search-centric shell. The system gallery already does that.)
 - Collapsible indexing banner: progress, ETA or pause reason. Expanded, it shows the status details (there is no separate Status screen):
   - indexed / pending / skipped / excluded counts. *Excluded* is the number of photos in excluded folders at the last diff. *Pending* is total − done while a run is active, otherwise eligible − indexed − skipped, never below 0
@@ -151,6 +153,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Long-press enters multi-select: Share (any number of photos), Open with (one photo only; `ACTION_VIEW` takes a single item).
 - "Find similar" in each photo's menu reuses this screen, with the source photo as a thumbnail chip in the search bar; filters apply. Disabled for photos not yet indexed.
 - **Filter persistence**: filters stay while the user edits or retypes the query. They reset on: back to Home, clearing with ×, tapping a recent search, or starting "find similar".
+- **Partial access:** a header line "Searching N selected photos · **Manage**" (Manage opens the photo-access sheet). With results, a footnote after the last item: "Not finding it? You're searching N selected photos." with **Add photos**. With no results: "No matches in your N selected photos." with **Add photos** / **Allow all**. Never dismissible.
 
 ### 4.5 Viewer
 - Swipe through the current result list. Zoom (subsampled), Share, Open with, Find similar.
@@ -164,6 +167,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes, including a first index that was interrupted and resumed (§6.5). Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
 
 ### 4.7 Settings
+- Photo access: current state (All photos / N selected photos / No photos). Tap opens the photo-access sheet: the state in one sentence, **Add or change selected photos**, **Allow access to all photos** (the app's system settings when permanently denied), and "Photos never leave your device."
 - Excluded folders.
 - Search history: toggle, clear.
 - Storage used (model, index).
@@ -307,7 +311,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Variants:
   - **debug**.
   - **release**: R8 code and resource shrinking; keep rules for LiteRT-LM.
-  - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release.
+  - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release; includes the dev tools, so the debug score overlay can be exercised here as well as in debug.
 - Libraries: Hilt, Navigation 3, Room (platform SQLite), DataStore, WorkManager, Coil 3, Telephoto, OkHttp, Coroutines/Flow, LiteRT-LM, Timber. Nothing else without a spec change.
 
 ### 8.2 Quality
@@ -318,6 +322,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 ### 8.3 Release
 - Local script, in order: `check` → `assembleRelease` → sign with the local keystore → `apksigner verify` → tag `vX.Y.Z` and push → `gh release create` with a **stable APK asset name** plus its SHA-256. The tag comes last.
 - `versionName` from the tag; `versionCode` computed and always increasing.
+- The release script takes `X.Y.Z` and passes it to Gradle, because the tag is created only after a successful build; ordinary builds read the latest tag. Builds without a tag — including a shallow clone whose tags were not fetched and a source tarball with no `.git` — fall back to `0.0.0-dev` / `versionCode 1`. Those development builds cannot install over a release build, which is intentional.
 - Same signing key forever. **The keystore is backed up offline**; losing it means Obtainium users can never update.
 - The signing properties are trimmed when read, so stray whitespace in `~/.gradle/gradle.properties` does not break the build (patch 6.5).
 - Dependencies updated manually.

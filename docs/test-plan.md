@@ -329,6 +329,14 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 1. `updatesOnlyWhileCharging = true` → constraints charging + idle; `false` → no charging/idle requirement.
 2. A change of the setting yields a re-enqueue with `ExistingPeriodicWorkPolicy.UPDATE`; an unchanged setting does not.
 
+**U-PA: limited-access presentation** (slice 9, `:domain`, pure function)
+1. `PARTIAL`, N ≥ 1, not dismissed → intro card and scope hint.
+2. `PARTIAL`, N ≥ 1, dismissed → scope hint only.
+3. `PARTIAL` on Results: 0 results → empty variant; results → footer.
+4. `NONE`, or `PARTIAL` with 0 selected → zero-access state; A–C hidden.
+5. `FULL` → no limited-access surfaces.
+6. Reset rule: `FULL` or `NONE` (and `PARTIAL` with 0 selected) clears the flag; the next `PARTIAL` shows the intro card again.
+
 ### Debug tools (`:app`, slice 9)
 
 **U-DBG: similarity score overlay** (debug and benchmark builds)
@@ -387,4 +395,5 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-12 | 8 | Android 14+ partial access: select 10 photos, then select more, then narrow | Index follows the selection |
 | D-13 | 9 | Change tokens 70 → 140 → 70 | Index wiped and rebuilt each time; search works meanwhile |
 | D-14 | 9 | **Release build check**: R8 build loads the model, embeds a photo and a query, every screen opens | No crash, no missing-class errors |
+| D-15 | 9 | **Limited access** (Android 14+): with 5 photos selected, open the app. Then dismiss the intro card (×) and restart; run a query with no match; tap **Add photos** in the footer; deselect everything; allow all; downgrade to selected photos again; check the Settings row in each state; with full access permanently denied, tap **Allow all** | Intro card; × survives a restart and the placeholder shows the count; "No matches in your 5 selected photos"; **Add photos** updates the count and the index; zero-access state; no limited-access UI after allowing all; the intro card returns after a downgrade; the Settings subtitle is right in each state; **Allow all** opens the app's system settings when permanently denied |
 | D-16 | 9 | **Debug score overlay** (debug or benchmark build): turn the toggle on from the dev tools and from the results screen, run a search, `adb shell am kill`, reopen | Every result thumbnail shows its score (two decimals), highest first within the strong group; file-name-only rows show none; the toggle state survives the kill; the release build has no toggle |

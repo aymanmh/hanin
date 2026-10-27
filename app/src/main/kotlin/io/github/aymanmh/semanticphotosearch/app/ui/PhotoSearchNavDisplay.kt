@@ -27,6 +27,12 @@ data object Home : NavKey
 data object Settings : NavKey
 
 @Serializable
+data object AdvancedSettings : NavKey
+
+@Serializable
+data object About : NavKey
+
+@Serializable
 data object SkippedPhotos : NavKey
 
 @Serializable
@@ -57,12 +63,12 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
             entryProvider<NavKey> {
                 entry<Home> {
                     SearchScreen(
+                        developerOptions = developerOptions,
                         onOpenSettings = { backStack.add(Settings) },
                         onOpenSkippedPhotos = { backStack.add(SkippedPhotos) },
                         onOpenViewer = { snapshotToken, id ->
                             backStack.add(Viewer(snapshotToken = snapshotToken, startId = id.value))
                         },
-                        showScores = developerOptions.isAvailable,
                     )
                 }
                 entry<Settings> {
@@ -70,7 +76,15 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
                         developerOptions = developerOptions,
                         onBack = { backStack.removeLastOrNull() },
                         onOpenDeveloperOptions = { key: NavKey -> backStack.add(key) },
+                        onOpenAdvanced = { backStack.add(AdvancedSettings) },
+                        onOpenAbout = { backStack.add(About) },
                     )
+                }
+                entry<AdvancedSettings> {
+                    AdvancedSettingsScreen(onBack = { backStack.removeLastOrNull() })
+                }
+                entry<About> {
+                    AboutScreen(onBack = { backStack.removeLastOrNull() })
                 }
                 entry<SkippedPhotos> {
                     SkippedPhotosScreen(onBack = { backStack.removeLastOrNull() })

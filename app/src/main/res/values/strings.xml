@@ -205,7 +205,6 @@
     <string name="search_error_model_missing">The model is missing.</string>
     <string name="search_error_generic">Search failed. Try again.</string>
     <string name="search_rebuild_index">Rebuild index</string>
-    <string name="search_rebuild_coming">Coming in Settings</string>
     <string name="search_selection_count">%1$d selected</string>
     <string name="search_selection_close">Clear selection</string>
     <string name="search_selection_share">Share</string>
@@ -218,7 +217,6 @@
     <string name="search_similar_source">Similar photo</string>
     <string name="search_similar_clear">Stop finding similar photos</string>
     <string name="search_photo_content_description">Photo</string>
-    <string name="search_debug_score">%1$.3f</string>
 
     <string name="banner_details_show">Details</string>
     <string name="banner_details_hide">Hide details</string>
@@ -362,10 +360,6 @@
     <string name="onboarding_starting">Starting…</string>
     <string name="onboarding_start_no_exemption">Without the battery exemption, Android may delay the index while the app is in the background.</string>
 
-    <string name="partial_access_banner">Only %1$d photos are searchable</string>
-    <string name="partial_access_select_more">Select more</string>
-    <string name="partial_access_grant_full">Grant full access</string>
-
     <string name="model_missing_banner">The model is missing. Search and indexing are turned off.</string>
     <string name="model_missing_downloading">Downloading the model…</string>
     <string name="model_missing_download">Download model</string>
@@ -377,4 +371,106 @@
     <string name="indexing_failed_permission_text">Photo access is off. Grant it to continue indexing.</string>
     <string name="indexing_failed_model_title">Indexing stopped</string>
     <string name="indexing_failed_model_text">The model is missing. Download it to continue indexing.</string>
+
+    <!-- Slice 9: limited photo access surfaces (selected photos only, never N of M). -->
+    <string name="partial_intro_title">You\'ve shared %1$d photos</string>
+    <string name="partial_intro_body">Search looks only through photos you choose. You can add more anytime.</string>
+    <string name="partial_intro_add">Add photos</string>
+    <string name="partial_intro_allow_all">Allow all</string>
+    <string name="partial_intro_close">Dismiss</string>
+    <string name="partial_scope_home">Search your %1$d selected photos</string>
+    <string name="partial_scope_results">Searching %1$d selected photos</string>
+    <string name="partial_scope_separator">·</string>
+    <string name="partial_manage">Manage</string>
+    <string name="partial_footer">Not finding it? You\'re searching %1$d selected photos.</string>
+    <string name="partial_empty">No matches in your %1$d selected photos.</string>
+    <string name="partial_zero_title">No photos to search yet</string>
+    <string name="partial_zero_body">Choose which photos to search, or allow access to all of them.</string>
+    <string name="partial_zero_choose">Choose photos</string>
+    <string name="partial_zero_allow_all">Allow all</string>
+    <string name="partial_sheet_title">Photo access</string>
+    <string name="partial_sheet_state_full">All photos are available to search.</string>
+    <string name="partial_sheet_state_selected">You\'ve shared %1$d photos.</string>
+    <string name="partial_sheet_state_none">No photos are available to search yet.</string>
+    <string name="partial_sheet_add">Add or change selected photos</string>
+    <string name="partial_sheet_allow_all">Allow access to all photos</string>
+    <string name="partial_sheet_privacy">Photos never leave your device.</string>
+    <string name="photo_access_subtitle_all">All photos</string>
+    <string name="photo_access_subtitle_selected">%1$d selected photos</string>
+    <string name="photo_access_subtitle_none">No photos</string>
+
+    <!-- Slice 9: Settings. -->
+    <string name="settings_photo_access">Photo access</string>
+    <string name="settings_excluded_folders">Excluded folders</string>
+    <string name="settings_excluded_folders_body">Choose folders to leave out of the index. Changes apply on the next indexing run.</string>
+    <string name="settings_excluded_folders_empty">No folders to show.</string>
+    <string name="settings_search_history">Search history</string>
+    <string name="settings_search_history_toggle">Save search history</string>
+    <string name="settings_search_history_clear">Clear search history</string>
+    <string name="settings_storage">Storage used</string>
+    <string name="settings_storage_model">Model: %1$.1f MB</string>
+    <string name="settings_storage_database">Index database: %1$.1f MB</string>
+    <string name="settings_index">Index</string>
+    <string name="settings_clear_index">Clear index</string>
+    <string name="settings_clear_index_confirm_title">Clear the index?</string>
+    <string name="settings_clear_index_confirm_text">Every photo will be embedded again. Search works on the partial index meanwhile. The model is kept.</string>
+    <string name="settings_clear_index_confirm">Clear</string>
+    <string name="settings_model">Model</string>
+    <string name="settings_model_installed">Installed</string>
+    <string name="settings_model_missing">Not installed</string>
+    <string name="settings_model_download">Download model</string>
+    <string name="settings_model_replace">Download again</string>
+    <string name="settings_model_import">Import from file</string>
+    <string name="settings_model_delete">Delete model</string>
+    <string name="settings_model_delete_confirm_title">Delete the model?</string>
+    <string name="settings_model_delete_confirm_text">Search and indexing stop until the model is downloaded again. The index is kept.</string>
+    <string name="settings_model_delete_confirm">Delete</string>
+    <string name="settings_model_downloading">Downloading…</string>
+    <string name="settings_retry_skipped">Retry skipped photos</string>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_advanced_body">Charging, backend and quality.</string>
+    <string name="settings_about">About</string>
+    <string name="settings_index_cleared">Index cleared; rebuilding starts now.</string>
+    <string name="settings_model_deleted">Model deleted. The index is kept.</string>
+    <string name="settings_skipped_cleared">Skipped photos will be tried again.</string>
+    <string name="settings_model_verification_failed">The model file could not be verified. Nothing was changed.</string>
+    <string name="settings_change_failed">That change could not be applied.</string>
+
+    <!-- Slice 9: Advanced, behind its warning. -->
+    <string name="settings_advanced_warning_title">Advanced settings</string>
+    <string name="settings_advanced_warning_text">These settings change how every photo is indexed. A quality change wipes the index and indexes the whole library again; on a large library this can take hours. The model must be installed and verified first.</string>
+    <string name="settings_advanced_warning_continue">I understand</string>
+    <string name="settings_advanced_charging">Updates only while charging</string>
+    <string name="settings_advanced_charging_body">When off, the periodic update may run on battery. The first index and manual runs are not affected.</string>
+    <string name="settings_advanced_backend">Backend</string>
+    <string name="settings_advanced_backend_auto">Auto</string>
+    <string name="settings_advanced_backend_gpu">GPU</string>
+    <string name="settings_advanced_backend_cpu">CPU</string>
+    <string name="settings_advanced_backend_body">Auto uses the GPU for the first index and the CPU otherwise. Forcing GPU can fail on devices without it.</string>
+    <string name="settings_advanced_quality">Quality</string>
+    <string name="settings_advanced_quality_70">70 tokens</string>
+    <string name="settings_advanced_quality_140">140 tokens</string>
+    <string name="settings_advanced_quality_warning">140 tokens roughly doubles indexing time (about 5 h per 10,000 photos on an S22) and helps with small text in scenes. Changing the quality wipes the index and rebuilds it. Search works on the partial index meanwhile.</string>
+    <string name="settings_advanced_busy">Rebuilding the index…</string>
+
+    <!-- Slice 9: About and log export. -->
+    <string name="about_title">About</string>
+    <string name="about_version">Version %1$s (%2$d)</string>
+    <string name="about_license_title">License</string>
+    <string name="about_gpl_notice">Semantic Photo Search is free software, licensed under the GNU General Public License v3.0 or later.</string>
+    <string name="about_gpl_link">Read the GNU GPL v3.0</string>
+    <string name="about_source">Source code on GitHub</string>
+    <string name="about_model_license_title">Model license</string>
+    <string name="about_model_license_notice">EmbeddingGemma 2 by Google, licensed under the Apache License 2.0.</string>
+    <string name="about_model_license_show">Read the Apache License 2.0</string>
+    <string name="about_model_license_dialog_title">Apache License 2.0</string>
+    <string name="about_third_party_title">Third-party licenses</string>
+    <string name="about_export_logs">Export logs</string>
+    <string name="about_exporting_logs">Preparing the log archive…</string>
+    <string name="about_export_empty">There are no logs to export yet.</string>
+    <string name="about_export_failed">The log archive could not be created.</string>
+    <string name="about_share_logs_title">Share logs</string>
+    <string name="about_close">Close</string>
+    <string name="about_github_url" translatable="false">https://github.com/aymanmh/semantic-photo-search</string>
+    <string name="about_gpl_url" translatable="false">https://www.gnu.org/licenses/gpl-3.0.html</string>
 </resources>
