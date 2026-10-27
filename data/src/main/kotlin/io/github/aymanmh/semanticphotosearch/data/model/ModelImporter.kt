@@ -38,7 +38,10 @@ class ModelImporter
                     return@withContext ModelImportResult.NO_SPACE
                 }
 
-                val part = modelFiles.partFile
+                val part = modelFiles.importPartFile
+                // Start clean: a stale import left by a killed process must be overwritten, and it
+                // is never the download's `.part`, so it cannot be resumed as a download.
+                part.delete()
                 try {
                     val input =
                         context.contentResolver.openInputStream(uri)
@@ -76,7 +79,7 @@ class ModelImporter
                     return@withContext ModelImportResult.HASH_MISMATCH
                 }
 
-                if (!modelFiles.installVerifiedPart(hash)) {
+                if (!modelFiles.installVerifiedImport(hash)) {
                     part.delete()
                     return@withContext ModelImportResult.IO_ERROR
                 }

@@ -154,6 +154,21 @@ object IndexingNotifications {
             .build()
     }
 
+    /**
+     * The one place a failure notification is decided and posted, shared by `IndexingService`, the
+     * worker path and the in-process `APP_OPEN` run (`runtime-behaviour.md` §6.3). [appInForeground]
+     * is false while the banner already shows the same failure.
+     */
+    fun notifyFailureIfNeeded(
+        context: Context,
+        phase: IndexPhase?,
+        abort: AbortReason?,
+        appInForeground: Boolean,
+    ) {
+        if (!shouldNotifyFailure(phase, abort, appInForeground) || abort == null) return
+        notifyFailure(context, abort)
+    }
+
     fun notifyFailure(
         context: Context,
         abort: AbortReason,

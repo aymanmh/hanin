@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.aymanmh.semanticphotosearch.app.AppForegroundState
 import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
@@ -41,6 +42,9 @@ import javax.inject.Inject
 class IndexingService : Service() {
     @Inject
     lateinit var coordinator: IndexingCoordinator
+
+    @Inject
+    lateinit var appForeground: AppForegroundState
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
@@ -175,8 +179,13 @@ class IndexingService : Service() {
         val final = coordinator.progress.value
         if (final != null && shouldNotifyCompletion(trigger, final.phase)) {
             notifyCompletion(final)
-        } else if (final != null && shouldNotifyFailure(final.phase, final.abort)) {
-            IndexingNotifications.notifyFailure(this, final.abort ?: AbortReason.MODEL_MISSING)
+        } else if (final != null) {
+            IndexingNotifications.notifyFailureIfNeeded(
+                context = this,
+                phase = final.phase,
+                abort = final.abort,
+                appInForeground = appForeground.inForeground,
+            )
         }
         Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
         ownsRun = false
@@ -292,10 +301,15 @@ internal fun shouldNotifyCompletion(
     phase: IndexPhase?,
 ): Boolean = trigger == IndexTrigger.FIRST_INDEX && phase == IndexPhase.DONE
 
-/** Model-missing and permission-lost aborts need the user (`runtime-behaviour.md` §6.3). */
+/**
+ * Model-missing and permission-lost aborts need the user (`runtime-behaviour.md` §6.3). Nothing is
+ * posted while the app is in the foreground: the banner already shows the failure.
+ */
 internal fun shouldNotifyFailure(
     phase: IndexPhase?,
     abort: AbortReason?,
+    appInForeground: Boolean,
 ): Boolean =
-    phase == IndexPhase.ABORTED &&
+    !appInForeground &&
+        phase == IndexPhase.ABORTED &&
         (abort == AbortReason.MODEL_MISSING || abort == AbortReason.NO_PERMISSION)

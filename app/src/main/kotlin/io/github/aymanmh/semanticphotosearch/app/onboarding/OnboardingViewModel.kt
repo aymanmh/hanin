@@ -20,6 +20,7 @@ import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
 import io.github.aymanmh.semanticphotosearch.domain.Folder
+import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
@@ -92,6 +93,7 @@ class OnboardingViewModel
         private val downloadScheduler: ModelDownloadScheduler,
         private val importer: ModelImporter,
         private val indexing: IndexingControl,
+        private val runStore: IndexRunStore,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -256,10 +258,19 @@ class OnboardingViewModel
             mutableState.update { it.copy(download = it.download.copy(status = DownloadStatus.IDLE)) }
         }
 
+        /**
+         * Stores the choice, then applies it to a download that is already waiting for a network
+         * (`runtime-behaviour.md` §5.2). A paused, failed or never-started download keeps its state
+         * and picks the preference up from the next Download/Retry tap.
+         */
         fun allowMobileData() {
             scope.launch {
-                downloadPrefs.setMobileDataAllowed(true)
-                download()
+                try {
+                    downloadPrefs.setMobileDataAllowed(true)
+                    downloadScheduler.reenqueueIfWaiting()
+                } catch (_: Exception) {
+                    // The preference is stored by DataStore; the next Download/Retry applies it.
+                }
             }
         }
 
@@ -287,8 +298,18 @@ class OnboardingViewModel
             if (mutableState.value.starting) return
             mutableState.update { it.copy(starting = true) }
             scope.launch {
+                // Record the pending first index in the same persisted flag patch 6.6 resumes, so a
+                // process death or a failed service start between here and the run still ends in a
+                // FIRST_INDEX (and its completion notification) on the next app start.
+                quietly { runStore.setBulkIndexInProgress(true, IndexTrigger.FIRST_INDEX) }
                 quietly { settings.update { it.copy(onboardingDone = true) } }
-                indexing.request(IndexTrigger.FIRST_INDEX)
+                // The UI only reaches this step with a READY model. If the model is not there yet
+                // (for example an install that races the step), the request would abort with
+                // MODEL_MISSING and clear the flag, so leave it pending: `IndexingAppStartup`
+                // starts it as FIRST_INDEX once the download installs the model.
+                if (modelFiles.status() == ModelStatus.READY) {
+                    indexing.request(IndexTrigger.FIRST_INDEX)
+                }
             }
         }
 

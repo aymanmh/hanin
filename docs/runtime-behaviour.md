@@ -14,6 +14,12 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > - Every trigger, drop and pause change is logged (§1).
 > - `bulk_index_trigger` is persisted next to the bulk flag, and a null-intent restart uses the app-open decision (§2).
 > - The periodic worker also runs plans that only remove photos (§1).
+>
+> **Rev. 2.4 (2026-10-27, patch 8.1, slice 8 follow-ups):**
+> - A mobile-data approval re-enqueues only a download that is still waiting for its network; a running, paused, failed or never-started one keeps its state (§5.2).
+> - An import uses its own `.import.part` file, so an interrupted import is never resumed as a download; the dev-tools external install uses the same file (§5.1, §5.3).
+> - Onboarding records the pending first index in the bulk flag, and a completed model download starts it when it is still pending, so a process restart in between still runs it as `FIRST_INDEX` (§2, §5.2).
+> - Failure notifications are decided by one predicate that takes "the app is in the foreground", and are suppressed there (§6.3).
 
 ---
 
@@ -87,13 +93,14 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
 
 **Persisted state** (DataStore, through `IndexRunStore`, from `code-contracts.md` §4):
 - `bulk_index_in_progress`: set when a service run starts, cleared at DONE or ABORTED. It is never cleared by cancellation (service teardown, scope cancellation, `onDestroy`, `cancelActive()` or process stop), so the next app open restarts the interrupted run. An update run (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED` on the worker path) that is preempted or stopped for a pause never touches the flag. If true on app open and no run is active, the app restarts the service (the plan is recomputed; writes are idempotent, so nothing is lost but the current batch).
+  - Onboarding also writes it, with `FIRST_INDEX`, just before it requests the first index (patch 8.1), and only dispatches that request when the model is `READY`. A process death or a failed service start between that step and the run therefore still ends in a `FIRST_INDEX` on the next app start, with its completion notification. A model that is not `READY` keeps the flag pending, and a completed model download starts it as `FIRST_INDEX` (§5.2).
 - `bulk_index_trigger`: the `IndexTrigger` of the service run that set the flag.
   - It is written in the same DataStore edit as `bulk_index_in_progress = true`, and cleared in the same edit when the flag is cleared. Cancellation leaves both.
   - A restarted run uses it, so an interrupted `FIRST_INDEX` resumes as `FIRST_INDEX`.
   - An empty or unknown value with the flag set falls back to `APP_OPEN` as a service run, and this is logged.
 - `user_paused`: survives process death. A restarted service with `user_paused = true` goes straight to PAUSED(USER).
 
-**App-open decision.** One decision (`IndexingCoordinator.appOpenDecision()`) serves both the app-open check and a restarted service:
+**App-open decision.** One decision (`IndexingCoordinator.appOpenDecision()`) serves the app-open check, a restarted service and the "model became `READY`" check (patch 8.1):
 - indexing stopped → nothing;
 - a run is active → nothing (a trigger would be dropped);
 - `bulk_index_in_progress` true → resume the service run with the persisted trigger;
@@ -188,13 +195,14 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 | Path | Purpose |
 |---|---|
 | `filesDir/models/embeddinggemma-2-text-vision-440m.litertlm` | The installed model. Internal storage: private, not backed up |
-| `filesDir/models/<file>.part` | Download or import in progress |
+| `filesDir/models/<file>.part` | Download in progress; the only file a `Range` resume reads |
+| `filesDir/models/<file>.import.part` | Import (or dev-tools external install) in progress; separate so an interrupted import is never resumed as a download |
 | `cacheDir/litert-gpu`, `cacheDir/litert-cpu` | Compiled-shader / engine caches. Safe to lose (next GPU load is slower) |
 
 ### 5.2 Download (`ModelDownloadWorker`)
 
 1. **Space check.** Need `SIZE_BYTES + 200 MB` free (`StorageManager.getAllocatableBytes`). If not, fail with "Free up N MB", no partial file written.
-2. **Network constraint.** `UNMETERED` by default. The user's "use mobile data" choice re-enqueues with `CONNECTED`. The worker runs long, so it calls `setForeground` (type `dataSync`) with a progress notification.
+2. **Network constraint.** `UNMETERED` by default. The user's "use mobile data" choice re-enqueues with `CONNECTED` while the work is still waiting for its network (`ENQUEUED`); a running download is not restarted, and a paused, failed or never-started one keeps its state and picks the choice up from the next Download/Retry tap (patch 8.1). The worker runs long, so it calls `setForeground` (type `dataSync`) with a progress notification.
 3. **Request.** `GET ModelArtifact.URL` with OkHttp, following redirects (Hugging Face redirects to its CDN). If `.part` exists, send `Range: bytes=<partSize>-`.
    - `206` → append.
    - `200` → the server ignored the range; truncate `.part` and start over.
@@ -205,8 +213,10 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 
 ### 5.3 Import from a file
 
-- `ACTION_OPEN_DOCUMENT` (any MIME type). Copy the stream into `.part`, then the same size + SHA-256 check as the download. Only the pinned file is accepted; anything else is rejected with "This isn't the expected model file", and `.part` is deleted.
+- `ACTION_OPEN_DOCUMENT` (any MIME type). Copy the stream into `.import.part`, then the same size + SHA-256 check as the download. Only the pinned file is accepted; anything else is rejected with "This isn't the expected model file", and the part is deleted.
 - Same space check before copying.
+- The separate file name means an import killed by process death is never found by the download worker and never resumed with `Range`. A stale import part is deleted before the next import starts (and the dev-tools external install does the same).
+- The copy runs in the calling coroutine (`Dispatchers.IO`), not in a worker (patch 8.1). If it needs to survive the user leaving the app or process death, move it into a worker.
 
 ### 5.4 On app start
 
@@ -233,7 +243,7 @@ These are in addition to "abort on missing permission or a failed query" (`Photo
 | `WAKE_LOCK` | Bulk index with the screen off |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Onboarding asks for the exemption directly (the app is not on Google Play, so the Play policy on this permission does not apply) |
 
-Not declared: `RECEIVE_BOOT_COMPLETED` (an interrupted bulk index resumes on the next app open; WorkManager re-schedules its own periodic work).
+Not declared by `:app`: `RECEIVE_BOOT_COMPLETED`. WorkManager's own manifest adds it (for `RescheduleReceiver`), so it appears in the merged manifest and the APK; the app itself declares nothing for boot. An interrupted bulk index resumes on the next app open, and WorkManager re-schedules its own periodic work.
 
 ### 6.2 Components
 
@@ -285,6 +295,8 @@ Not declared: `RECEIVE_BOOT_COMPLETED` (an interrupted bulk index resumes on the
 |---|---|---|
 | `indexing` | Low (silent) | Bulk-index progress, pause reasons, large update batches, model download |
 | `indexing_done` | Default | First-index completion (also after a resumed first index), failures that need the user (model missing, permission lost). Failure notifications are implemented in slice 8, not slice 5. |
+
+One predicate decides a failure notification, and only when the app is **not** in the foreground: while it is, the banner already shows the same failure. The service, `UpdateWorker` and the in-process `APP_OPEN` run all post through the same notifier (patch 8.1). A single failure has one poster: service runs notify from the service, worker-path runs from `UpdateWorker`, and an in-process `APP_OPEN` run from the screen's ViewModel, which is the only site that sees that run end.
 
 ### 6.4 R8 keep rules (`app/proguard-rules.pro`)
 

@@ -10,10 +10,12 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
@@ -41,10 +43,15 @@ class IndexingAppStartup
         private val coordinator: IndexingCoordinator,
         private val settings: SettingsRepository,
         private val modelFiles: ModelFiles,
+        private val downloads: ModelDownloadScheduler,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+        @Volatile
+        private var observingDownloads = false
+
         fun onAppStart() {
+            observeModelDownloads()
             scope.launch {
                 val appSettings = settings.settings.first()
                 if (!appSettings.onboardingDone) {
@@ -62,6 +69,32 @@ class IndexingAppStartup
                         else -> IndexTrigger.APP_OPEN
                     }
                 coordinator.request(trigger)
+            }
+        }
+
+        /**
+         * Starts the pending first index as soon as the download installs the model (patch 8.1).
+         * Onboarding records the request in the persisted bulk flag, so after a process restart
+         * the ordinary app-open decision above resumes it instead; this covers the case where the
+         * download finishes while the app is running. A model download that was not requested by
+         * onboarding leaves no flag and starts nothing.
+         */
+        private fun observeModelDownloads() {
+            if (observingDownloads) return
+            observingDownloads = true
+            scope.launch {
+                downloads.workInfo.collect { info ->
+                    if (info?.state != WorkInfo.State.SUCCEEDED) return@collect
+                    val appSettings = settings.settings.first()
+                    val trigger =
+                        modelReadyTrigger(
+                            onboardingDone = appSettings.onboardingDone,
+                            modelReady = modelFiles.status() == ModelStatus.READY,
+                            decision = coordinator.appOpenDecision(),
+                        ) ?: return@collect
+                    Timber.i("Indexing trigger on model ready: trigger=%s", trigger)
+                    coordinator.request(trigger)
+                }
             }
         }
 
@@ -93,4 +126,21 @@ class IndexingAppStartup
             const val WORK_NAME = "index-updates"
             const val UPDATE_INTERVAL_HOURS = 6L
         }
+    }
+
+/**
+ * The trigger a completed model download starts, if any (patch 8.1). It reuses the app-open
+ * decision: a first index that onboarding requested but never started is the persisted
+ * `bulk_index_in_progress` flag with a trigger, and [AppOpenDecision.ResumeService] names it. An
+ * active run keeps the slot; nothing pending means nothing to start.
+ */
+internal fun modelReadyTrigger(
+    onboardingDone: Boolean,
+    modelReady: Boolean,
+    decision: AppOpenDecision,
+): IndexTrigger? =
+    if (onboardingDone && modelReady) {
+        (decision as? AppOpenDecision.ResumeService)?.trigger
+    } else {
+        null
     }

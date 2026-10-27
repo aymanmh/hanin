@@ -14,6 +14,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import io.github.aymanmh.semanticphotosearch.app.AppForegroundState
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
@@ -28,6 +29,7 @@ class UpdateWorker
         @Assisted params: WorkerParameters,
         private val coordinator: IndexingCoordinator,
         private val runner: IndexingRunner,
+        private val appForeground: AppForegroundState,
     ) : CoroutineWorker(appContext, params) {
         override suspend fun doWork(): Result {
             if (coordinator.state.value.active) {
@@ -53,10 +55,12 @@ class UpdateWorker
                     runPeriodic = { coordinator.requestAndAwait(IndexTrigger.PERIODIC) },
                 )
             if (ranLocally) {
-                val abort = coordinator.progress.value?.abort
-                if (shouldNotifyFailure(coordinator.progress.value?.phase, abort) && abort != null) {
-                    IndexingNotifications.notifyFailure(applicationContext, abort)
-                }
+                IndexingNotifications.notifyFailureIfNeeded(
+                    context = applicationContext,
+                    phase = coordinator.progress.value?.phase,
+                    abort = coordinator.progress.value?.abort,
+                    appInForeground = appForeground.inForeground,
+                )
             }
             Timber.i("Update worker finished: pending=%d", pending)
             return Result.success()

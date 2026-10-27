@@ -43,9 +43,17 @@ class ModelFilesImpl
             externalFilesDir = context.getExternalFilesDir(null),
         )
 
-        /** A download or import in progress (`runtime-behaviour.md` §5.1). */
+        /** A download in progress (`runtime-behaviour.md` §5.1). */
         val partFile: File
             get() = File(modelFile.parentFile, "${modelFile.name}.part")
+
+        /**
+         * An import or external install in progress (`runtime-behaviour.md` §5.3). A separate file
+         * from [partFile]: an import killed by process death must never be mistaken for a partial
+         * download and resumed with a `Range` request.
+         */
+        val importPartFile: File
+            get() = File(modelFile.parentFile, "${modelFile.name}.import.part")
 
         override fun status(): ModelStatus =
             if (modelFile.isFile && modelFile.length() == ModelArtifact.SIZE_BYTES) {
@@ -73,12 +81,19 @@ class ModelFilesImpl
             }
 
         /**
-         * Moves a verified `.part` file into place and stores its hash. Null when the part is
-         * missing or the move fails.
+         * Moves a verified download `.part` file into place and stores its hash. False when the
+         * part is missing or the move fails.
          */
-        suspend fun installVerifiedPart(hash: String): Boolean =
+        suspend fun installVerifiedPart(hash: String): Boolean = installVerified(partFile, hash)
+
+        /** The same for an import or external install ([importPartFile]). */
+        suspend fun installVerifiedImport(hash: String): Boolean = installVerified(importPartFile, hash)
+
+        private suspend fun installVerified(
+            part: File,
+            hash: String,
+        ): Boolean =
             withContext(Dispatchers.IO) {
-                val part = partFile
                 if (!part.isFile || part.length() != ModelArtifact.SIZE_BYTES) {
                     return@withContext false
                 }
@@ -106,7 +121,8 @@ class ModelFilesImpl
                 if (!destinationDir.isDirectory && !destinationDir.mkdirs()) {
                     return@withContext ModelInstallResult.IO_ERROR
                 }
-                val part = partFile
+                val part = importPartFile
+                part.delete()
 
                 try {
                     source.inputStream().use { input ->
@@ -139,11 +155,10 @@ class ModelFilesImpl
                     return@withContext ModelInstallResult.HASH_MISMATCH
                 }
 
-                if (!moveAtomically(part, modelFile)) {
+                if (!installVerifiedImport(hash)) {
                     part.delete()
                     return@withContext ModelInstallResult.IO_ERROR
                 }
-                storeHash(hash)
                 ModelInstallResult.INSTALLED
             }
 

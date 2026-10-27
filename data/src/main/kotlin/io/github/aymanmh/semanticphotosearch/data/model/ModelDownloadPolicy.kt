@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.data.model
 
+import androidx.work.WorkInfo
 import io.github.aymanmh.semanticphotosearch.embedding.litert.ModelArtifact
 
 /**
@@ -73,6 +74,17 @@ internal object ModelDownloadPolicy {
                 ResponseDecision.Fail
             }
         }
+
+    /**
+     * Whether a change of `mobileDataAllowed` should re-enqueue the download with the new network
+     * constraint (`runtime-behaviour.md` §5.2). Only a download that is still waiting for its
+     * constraint is restarted:
+     * - `RUNNING` is left alone; `REPLACE` would cancel a healthy download, and one-time unique
+     *   work has no `UPDATE` policy (`ExistingWorkPolicy`).
+     * - `CANCELLED` is the user's pause and must stay paused.
+     * - `FAILED`, `SUCCEEDED` and no work at all wait for the explicit Download/Retry action.
+     */
+    fun shouldReenqueueOnPreferenceChange(state: WorkInfo.State?): Boolean = state == WorkInfo.State.ENQUEUED
 
     fun hashDecision(
         matches: Boolean,

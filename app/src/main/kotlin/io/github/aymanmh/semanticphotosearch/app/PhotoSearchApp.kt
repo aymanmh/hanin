@@ -56,6 +56,9 @@ class PhotoSearchApp :
     @Inject
     lateinit var settings: SettingsRepository
 
+    @Inject
+    lateinit var appForeground: AppForegroundState
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val workManagerConfiguration: Configuration
@@ -74,11 +77,13 @@ class PhotoSearchApp :
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
+                    appForeground.onStart()
                     indexingStartup.onAppStart()
                     registerUiEngineUser()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
+                    appForeground.onStop()
                     engine.release(Engine.UI)
                 }
             },

@@ -31,11 +31,14 @@ class ModelDownloadScheduler
         @ApplicationContext private val context: Context,
         private val prefs: ModelDownloadPrefs,
     ) {
-        val workInfo: Flow<WorkInfo?> =
+        // Lazy: the scheduler is constructed during Application injection, before WorkManager may
+        // be initialized; the flow is first touched by a ViewModel or at app start.
+        val workInfo: Flow<WorkInfo?> by lazy {
             WorkManager
                 .getInstance(context)
                 .getWorkInfosForUniqueWorkFlow(ModelDownloadWork.UNIQUE_NAME)
                 .map { it.firstOrNull() }
+        }
 
         suspend fun enqueue() {
             val allowed = prefs.mobileDataAllowed.first()
@@ -55,6 +58,16 @@ class ModelDownloadScheduler
                     ExistingWorkPolicy.REPLACE,
                     request,
                 )
+        }
+
+        /**
+         * Applies a mobile-data approval to a download that is already waiting for its network
+         * (`runtime-behaviour.md` §5.2). The caller stores the preference first; [enqueue] then
+         * reads it. The `.part` file stays, so the new attempt resumes with `Range`.
+         */
+        suspend fun reenqueueIfWaiting() {
+            if (!ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(workInfo.first()?.state)) return
+            enqueue()
         }
 
         fun cancel() {

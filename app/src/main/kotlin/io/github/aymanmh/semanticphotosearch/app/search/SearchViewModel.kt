@@ -12,8 +12,8 @@ import androidx.lifecycle.ViewModel
 import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.app.AppForegroundState
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
-import io.github.aymanmh.semanticphotosearch.app.indexing.shouldNotifyFailure
 import io.github.aymanmh.semanticphotosearch.app.permissions.isBatteryOptimizationExempt
 import io.github.aymanmh.semanticphotosearch.app.viewer.ResultsSnapshotHolder
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
@@ -77,6 +77,7 @@ class SearchViewModel
         private val settings: SettingsRepository,
         private val modelDownloadScheduler: ModelDownloadScheduler,
         private val modelImporter: ModelImporter,
+        private val appForeground: AppForegroundState,
         @ApplicationContext context: Context,
     ) : ViewModel() {
         private val powerManager = context.getSystemService(PowerManager::class.java)
@@ -441,13 +442,16 @@ class SearchViewModel
             if (runEnded) {
                 scope.launch { refreshCounts() }
                 // Service and worker runs post their own failures; the in-process APP_OPEN run
-                // has no other notification site (`runtime-behaviour.md` §6.3).
+                // has no other notification site (`runtime-behaviour.md` §6.3). The shared
+                // predicate decides, including the "app is in the foreground" suppression.
                 if (state.trigger == IndexTrigger.APP_OPEN) {
                     val progress = coordinator.progress.value
-                    val abort = progress?.abort
-                    if (abort != null && shouldNotifyFailure(progress.phase, abort)) {
-                        IndexingNotifications.notifyFailure(appContext, abort)
-                    }
+                    IndexingNotifications.notifyFailureIfNeeded(
+                        context = appContext,
+                        phase = progress?.phase,
+                        abort = progress?.abort,
+                        appInForeground = appForeground.inForeground,
+                    )
                 }
             }
         }

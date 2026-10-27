@@ -270,10 +270,12 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 2. `.part` exists → `Range: bytes=<size>-`; `206` → append; `200` → truncate and restart.
 3. `416` or a total size ≠ `SIZE_BYTES` → delete and restart once, then fail.
 4. Free space < size + 200 MB → fail before writing.
-5. Hash mismatch → delete `.part`, one automatic retry, then fail.
+5. Hash mismatch → delete `.part`, one automatic retry, then fail. The retry sends no `Range`.
+6. A mobile-data approval re-enqueues only a download still waiting for its network (`ENQUEUED`); a running, paused, failed or never-started one keeps its state (patch 8.1).
 
 **U-MODEL: model state**
 1. File present with the right size → `READY`; missing or wrong size → `MISSING`; the index is never touched.
+2. An import writes its own `.import.part`, which the download path never installs or resumes; only the matching part installs (patch 8.1).
 
 ### Settings (`:domain`, slice 9)
 

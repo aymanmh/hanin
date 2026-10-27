@@ -14,8 +14,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -69,7 +73,44 @@ class ModelFilesTest {
         assertEquals(ModelStatus.MISSING, modelFiles.status())
     }
 
+    @Test
+    fun uDl6AnInterruptedImportIsNeverTheDownloadPart() =
+        runTest {
+            // The import writes its own temporary file (runtime-behaviour.md §5.3), so a partial
+            // import cannot be found by the download worker and resumed with a Range request.
+            assertEquals("${ModelArtifact.FILE}.import.part", modelFiles.importPartFile.name)
+            assertNotEquals(modelFiles.partFile, modelFiles.importPartFile)
+
+            modelFiles.importPartFile.writeBytes(ByteArray(16))
+            assertFalse(modelFiles.partFile.exists())
+            assertEquals(ModelStatus.MISSING, modelFiles.status())
+
+            // A download can only install its own part; an import part of the full size is ignored.
+            setLengthOf(modelFiles.importPartFile, ModelArtifact.SIZE_BYTES)
+            assertFalse(modelFiles.installVerifiedPart(ModelArtifact.SHA256))
+            assertTrue(modelFiles.importPartFile.exists())
+            assertEquals(ModelStatus.MISSING, modelFiles.status())
+        }
+
+    @Test
+    fun uDl6AVerifiedImportInstallsFromTheImportPart() =
+        runTest {
+            setLengthOf(modelFiles.importPartFile, ModelArtifact.SIZE_BYTES)
+            assertTrue(modelFiles.installVerifiedImport(ModelArtifact.SHA256))
+
+            assertEquals(ModelStatus.READY, modelFiles.status())
+            assertFalse(modelFiles.importPartFile.exists())
+            assertFalse(modelFiles.partFile.exists())
+        }
+
     private fun setLength(bytes: Long) {
-        RandomAccessFile(modelFile, "rw").use { it.setLength(bytes) }
+        setLengthOf(modelFile, bytes)
+    }
+
+    private fun setLengthOf(
+        file: File,
+        bytes: Long,
+    ) {
+        RandomAccessFile(file, "rw").use { it.setLength(bytes) }
     }
 }

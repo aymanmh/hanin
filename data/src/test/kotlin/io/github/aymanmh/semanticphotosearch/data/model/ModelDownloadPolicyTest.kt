@@ -5,8 +5,10 @@
  */
 package io.github.aymanmh.semanticphotosearch.data.model
 
+import androidx.work.WorkInfo
 import io.github.aymanmh.semanticphotosearch.embedding.litert.ModelArtifact
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -114,5 +116,44 @@ class ModelDownloadPolicyTest {
         assertEquals(HashDecision.Install, ModelDownloadPolicy.hashDecision(true, retryAlreadyTried = true))
         assertEquals(HashDecision.RetryOnce, ModelDownloadPolicy.hashDecision(false, retryAlreadyTried = false))
         assertEquals(HashDecision.Fail, ModelDownloadPolicy.hashDecision(false, retryAlreadyTried = true))
+    }
+
+    @Test
+    fun uDl5HashMismatchRetryStartsFromZeroWithoutRange() {
+        // The worker deletes `.part` before it retries (ModelDownloadWorker), so the next attempt
+        // sees an empty part: no Range header, and a 200 body is written from offset zero.
+        assertEquals(HashDecision.RetryOnce, ModelDownloadPolicy.hashDecision(false, retryAlreadyTried = false))
+        val retry = ModelDownloadPolicy.requestFor(0)
+        assertEquals(PartRequest.NoRange, retry)
+        assertNull(ModelDownloadPolicy.rangeHeader(retry))
+        assertEquals(
+            ResponseDecision.RestartFromZero,
+            ModelDownloadPolicy.responseDecision(
+                request = retry,
+                responseCode = 200,
+                totalBytes = ModelArtifact.SIZE_BYTES,
+                restartAlreadyTried = false,
+            ),
+        )
+        // The one automatic retry is spent: a second mismatch fails.
+        assertEquals(HashDecision.Fail, ModelDownloadPolicy.hashDecision(false, retryAlreadyTried = true))
+    }
+
+    @Test
+    fun uDl2MobileDataApprovalOnlyRestartsAWaitingDownload() {
+        // ENQUEUED is the "waiting for the network constraint" state; re-enqueueing RESTARTS the
+        // attempt, keeps `.part` and resumes with Range.
+        assertTrue(ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(WorkInfo.State.ENQUEUED))
+
+        // Running: REPLACE would cancel a healthy download, and one-time unique work has no
+        // UPDATE policy, so the preference applies from the next explicit Download/Retry.
+        assertFalse(ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(WorkInfo.State.RUNNING))
+        // The user's pause (cancelUniqueWork) must survive a preference change.
+        assertFalse(ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(WorkInfo.State.CANCELLED))
+        // A failure waits for the user's Retry, which reads the stored preference itself.
+        assertFalse(ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(WorkInfo.State.FAILED))
+        assertFalse(ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(WorkInfo.State.SUCCEEDED))
+        // No download has started: the choice is stored and applied by the next Download tap.
+        assertFalse(ModelDownloadPolicy.shouldReenqueueOnPreferenceChange(null))
     }
 }
