@@ -5,14 +5,17 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.search
 
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.YearSuggestion
 
@@ -93,6 +96,8 @@ data class SearchUiState(
     val dividerIndex: Int? = null,
     val searched: Boolean = false,
     val searching: Boolean = false,
+    /** Incremented by every [SearchEvent.SearchStarted]; the results grid scrolls to the top. */
+    val resultsRevision: Long = 0,
     val error: SearchError? = null,
     val filters: SearchFilters = SearchFilters(),
     val datePreset: DatePreset? = null,
@@ -103,6 +108,12 @@ data class SearchUiState(
     val indexedFraction: Float? = null,
     val yearSuggestion: YearSuggestion? = null,
     val banner: IndexingBannerState = IndexingBannerState(),
+    val access: PhotoAccess = PhotoAccess.NONE,
+    val modelStatus: ModelStatus = ModelStatus.MISSING,
+    val catalogCount: Int = 0,
+    val batteryExempt: Boolean = false,
+    val modelDownloading: Boolean = false,
+    val modelImportResult: ModelImportResult? = null,
 ) {
     val isHome: Boolean get() = query.isBlank() && similarSource == null
 

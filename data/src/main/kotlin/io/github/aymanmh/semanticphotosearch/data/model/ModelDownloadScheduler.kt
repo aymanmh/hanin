@@ -1,0 +1,63 @@
+/*
+ * Semantic Photo Search
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.semanticphotosearch.data.model
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Enqueues [ModelDownloadWorker] with the network constraint the user's choice implies: `UNMETERED`
+ * by default, `CONNECTED` once mobile data is approved (`runtime-behaviour.md` §5.2).
+ */
+@Singleton
+class ModelDownloadScheduler
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+        private val prefs: ModelDownloadPrefs,
+    ) {
+        val workInfo: Flow<WorkInfo?> =
+            WorkManager
+                .getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(ModelDownloadWork.UNIQUE_NAME)
+                .map { it.firstOrNull() }
+
+        suspend fun enqueue() {
+            val allowed = prefs.mobileDataAllowed.first()
+            val request =
+                OneTimeWorkRequestBuilder<ModelDownloadWorker>()
+                    .setConstraints(
+                        Constraints
+                            .Builder()
+                            .setRequiredNetworkType(
+                                if (allowed) NetworkType.CONNECTED else NetworkType.UNMETERED,
+                            ).build(),
+                    ).build()
+            WorkManager
+                .getInstance(context)
+                .enqueueUniqueWork(
+                    ModelDownloadWork.UNIQUE_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request,
+                )
+        }
+
+        fun cancel() {
+            WorkManager.getInstance(context).cancelUniqueWork(ModelDownloadWork.UNIQUE_NAME)
+        }
+    }

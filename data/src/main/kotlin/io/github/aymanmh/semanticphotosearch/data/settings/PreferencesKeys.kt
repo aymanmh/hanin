@@ -31,4 +31,5 @@ internal object PreferencesKeys {
     val lastEligibleCount = intPreferencesKey("last_eligible_count")
     val lastExcludedCount = intPreferencesKey("last_excluded_count")
     val lastUpdateCompletedMs = longPreferencesKey("last_update_completed_ms")
+    val mobileDataAllowedForDownload = booleanPreferencesKey("mobile_data_allowed_for_download")
 }

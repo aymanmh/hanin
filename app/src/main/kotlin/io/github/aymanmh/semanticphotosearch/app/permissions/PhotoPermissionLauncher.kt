@@ -14,7 +14,8 @@ import androidx.compose.runtime.Composable
 
 /**
  * Requests READ_MEDIA_IMAGES and, on Android 14+, READ_MEDIA_VISUAL_USER_SELECTED in one call so
- * the system can offer "Allow all / Select photos". Used by the dev tools now and onboarding later.
+ * the system can offer "Allow all / Select photos". Used by onboarding, the partial-access banner
+ * and the dev tools.
  */
 @SuppressLint("InlinedApi")
 @Composable

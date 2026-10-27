@@ -151,6 +151,53 @@ class SearchReducerTest {
         assertNull(after.yearSuggestion)
     }
 
+    @Test
+    fun resultsRevisionIncrementsOnSearchStartedAndOnNothingElse() {
+        val start =
+            SearchUiState(
+                query = "beach",
+                resultsRevision = 3,
+                selectedIds = setOf(MediaId(1)),
+                yearSuggestion = YearSuggestion(2023, "beach"),
+            )
+
+        assertEquals(4L, reduce(start, SearchEvent.SearchStarted).resultsRevision)
+
+        val others =
+            listOf(
+                SearchEvent.QueryChanged("sunset"),
+                SearchEvent.QueryCleared,
+                SearchEvent.BackToHome,
+                SearchEvent.RecentSearchTapped("holiday"),
+                SearchEvent.FindSimilarStarted(SimilarSource(id = MediaId(2), photo = null)),
+                SearchEvent.SearchSucceeded(emptyResult(), emptyMap(), emptySet()),
+                SearchEvent.SearchFailed(SearchError.Failure),
+                SearchEvent.SearchSubmitted,
+                SearchEvent.ResultOpened,
+                SearchEvent.DatePresetSelected(DatePreset.LAST_7_DAYS, 1_000L),
+                SearchEvent.DatePresetSelected(DatePreset.CUSTOM, 1_000L),
+                SearchEvent.CustomDateSelected(0L, 1_000L),
+                SearchEvent.DateCleared,
+                SearchEvent.FolderToggled(7L),
+                SearchEvent.FoldersCleared,
+                SearchEvent.YearSuggestionApplied,
+                SearchEvent.SelectionToggled(MediaId(1)),
+                SearchEvent.SelectionCleared,
+            )
+        for (event in others) {
+            assertEquals("$event changed the results revision", 3L, reduce(start, event).resultsRevision)
+        }
+    }
+
+    private fun emptyResult(): SearchResult =
+        SearchResult(
+            nameMatches = emptyList(),
+            semantic = emptyList(),
+            dividerIndex = null,
+            yearSuggestion = null,
+            indexedFraction = 1f,
+        )
+
     private fun filteredState(query: String = "beach"): SearchUiState =
         SearchUiState(
             query = query,

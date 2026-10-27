@@ -109,3 +109,10 @@ interface IndexingControl {
      */
     suspend fun <T> withIndexingStopped(block: suspend () -> T): T
 }
+
+/** User's approval to download the model over mobile data (`code-contracts.md` §1.5a). */
+interface ModelDownloadPrefs {
+    val mobileDataAllowed: Flow<Boolean>
+
+    suspend fun setMobileDataAllowed(value: Boolean)
+}

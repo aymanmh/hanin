@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel_name">Indexing progress</string>
+    <string name="model_download_channel_description">Model download progress.</string>
+    <string name="model_download_notification_title">Downloading the model</string>
+    <string name="model_download_notification_text">Downloading… %1$d%%</string>
+</resources>

@@ -18,6 +18,7 @@ import android.os.PowerManager
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
@@ -174,6 +175,8 @@ class IndexingService : Service() {
         val final = coordinator.progress.value
         if (final != null && shouldNotifyCompletion(trigger, final.phase)) {
             notifyCompletion(final)
+        } else if (final != null && shouldNotifyFailure(final.phase, final.abort)) {
+            IndexingNotifications.notifyFailure(this, final.abort ?: AbortReason.MODEL_MISSING)
         }
         Timber.i("Indexing service finished: trigger=%s phase=%s", trigger, final?.phase)
         ownsRun = false
@@ -288,3 +291,11 @@ internal fun shouldNotifyCompletion(
     trigger: IndexTrigger,
     phase: IndexPhase?,
 ): Boolean = trigger == IndexTrigger.FIRST_INDEX && phase == IndexPhase.DONE
+
+/** Model-missing and permission-lost aborts need the user (`runtime-behaviour.md` §6.3). */
+internal fun shouldNotifyFailure(
+    phase: IndexPhase?,
+    abort: AbortReason?,
+): Boolean =
+    phase == IndexPhase.ABORTED &&
+        (abort == AbortReason.MODEL_MISSING || abort == AbortReason.NO_PERMISSION)

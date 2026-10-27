@@ -14,6 +14,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.MainActivity
+import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
@@ -127,6 +128,42 @@ object IndexingNotifications {
             .setAutoCancel(true)
             .setContentIntent(contentIntent(context))
             .build()
+
+    /** A failure the user must act on: photo permission lost or the model went missing. */
+    fun failure(
+        context: Context,
+        abort: AbortReason,
+    ): Notification {
+        val (title, text) =
+            when (abort) {
+                AbortReason.NO_PERMISSION -> {
+                    R.string.indexing_failed_permission_title to R.string.indexing_failed_permission_text
+                }
+
+                else -> {
+                    R.string.indexing_failed_model_title to R.string.indexing_failed_model_text
+                }
+            }
+        return NotificationCompat
+            .Builder(context, CHANNEL_DONE)
+            .setSmallIcon(R.drawable.ic_indexing)
+            .setContentTitle(context.getString(title))
+            .setContentText(context.getString(text))
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent(context))
+            .build()
+    }
+
+    fun notifyFailure(
+        context: Context,
+        abort: AbortReason,
+    ) {
+        runCatching {
+            context
+                .getSystemService(NotificationManager::class.java)
+                ?.notify(DONE_NOTIFICATION_ID, failure(context, abort))
+        }
+    }
 
     private fun contentIntent(context: Context): PendingIntent {
         val intent =

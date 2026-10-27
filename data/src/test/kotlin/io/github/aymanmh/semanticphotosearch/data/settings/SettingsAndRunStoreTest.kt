@@ -37,6 +37,7 @@ class SettingsAndRunStoreTest {
     private lateinit var dataStore: DataStore<Preferences>
     private lateinit var settings: SettingsRepositoryImpl
     private lateinit var runStore: IndexRunStoreImpl
+    private lateinit var downloadPrefs: ModelDownloadPrefsImpl
 
     @Before
     fun setUp() {
@@ -48,6 +49,7 @@ class SettingsAndRunStoreTest {
             )
         settings = SettingsRepositoryImpl(dataStore)
         runStore = IndexRunStoreImpl(dataStore)
+        downloadPrefs = ModelDownloadPrefsImpl(dataStore)
     }
 
     @After
@@ -125,6 +127,19 @@ class SettingsAndRunStoreTest {
             assertEquals(false, runStore.userPaused.first())
             runStore.setUserPaused(true)
             assertEquals(true, runStore.userPaused.first())
+        }
+
+    @Test
+    fun uSet4MobileDataAllowedDefaultsToFalseAndRoundTrips() =
+        runBlocking {
+            assertEquals(false, downloadPrefs.mobileDataAllowed.first())
+
+            downloadPrefs.setMobileDataAllowed(true)
+            assertEquals(true, downloadPrefs.mobileDataAllowed.first())
+            assertEquals(true, dataStore.data.first()[PreferencesKeys.mobileDataAllowedForDownload])
+
+            downloadPrefs.setMobileDataAllowed(false)
+            assertEquals(false, downloadPrefs.mobileDataAllowed.first())
         }
 
     @Test

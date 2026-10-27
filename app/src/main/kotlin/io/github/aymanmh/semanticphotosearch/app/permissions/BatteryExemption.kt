@@ -23,8 +23,8 @@ fun isBatteryOptimizationExempt(context: Context): Boolean {
 
 /**
  * Opens the system "ignore battery optimizations" dialog. The app is not on Google Play, so the
- * Play policy restriction on this intent does not apply. Used by the dev tools now and onboarding
- * in slice 8.
+ * Play policy restriction on this intent does not apply. Used by onboarding, the Samsung-delay
+ * banner and the dev tools.
  */
 @SuppressLint("BatteryLife")
 @Composable

@@ -47,6 +47,10 @@ fun IndexingBanner(
     onRetry: () -> Unit,
     onRebuildIndex: () -> Unit,
     onOpenSkipped: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onImportModel: () -> Unit,
+    showBatteryExemptionAction: Boolean,
+    onRequestBatteryExemption: () -> Unit,
 ) {
     if (!banner.visible) return
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -83,6 +87,10 @@ fun IndexingBanner(
                     onRetry = onRetry,
                     onRebuildIndex = onRebuildIndex,
                     onOpenSkipped = onOpenSkipped,
+                    onDownloadModel = onDownloadModel,
+                    onImportModel = onImportModel,
+                    showBatteryExemptionAction = showBatteryExemptionAction,
+                    onRequestBatteryExemption = onRequestBatteryExemption,
                 )
             }
         }
@@ -98,6 +106,10 @@ private fun ExpandedBanner(
     onRetry: () -> Unit,
     onRebuildIndex: () -> Unit,
     onOpenSkipped: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onImportModel: () -> Unit,
+    showBatteryExemptionAction: Boolean,
+    onRequestBatteryExemption: () -> Unit,
 ) {
     Text(
         stringResource(
@@ -164,6 +176,11 @@ private fun ExpandedBanner(
             stringResource(R.string.banner_samsung_hint),
             style = MaterialTheme.typography.bodySmall,
         )
+        if (showBatteryExemptionAction) {
+            TextButton(onClick = onRequestBatteryExemption) {
+                Text(stringResource(R.string.banner_ask_battery_exemption))
+            }
+        }
     }
     if (banner.escalationPostponed) {
         Text(
@@ -178,6 +195,8 @@ private fun ExpandedBanner(
             onGrantPermission = onGrantPermission,
             onRetry = onRetry,
             onRebuildIndex = onRebuildIndex,
+            onDownloadModel = onDownloadModel,
+            onImportModel = onImportModel,
         )
     }
 }
@@ -188,6 +207,8 @@ private fun AbortAction(
     onGrantPermission: () -> Unit,
     onRetry: () -> Unit,
     onRebuildIndex: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onImportModel: () -> Unit,
 ) {
     when (abort) {
         AbortReason.NO_PERMISSION -> {
@@ -209,10 +230,14 @@ private fun AbortAction(
         }
 
         AbortReason.MODEL_MISSING -> {
-            Text(
-                stringResource(R.string.banner_install_model_hint),
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onDownloadModel) {
+                    Text(stringResource(R.string.model_missing_download))
+                }
+                TextButton(onClick = onImportModel) {
+                    Text(stringResource(R.string.model_missing_import))
+                }
+            }
         }
 
         AbortReason.EMPTY_GALLERY -> {}

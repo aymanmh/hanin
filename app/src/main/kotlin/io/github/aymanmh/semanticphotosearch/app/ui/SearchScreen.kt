@@ -8,8 +8,11 @@ package io.github.aymanmh.semanticphotosearch.app.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -66,8 +70,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,8 +87,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.app.search.DatePreset
 import io.github.aymanmh.semanticphotosearch.app.search.ResultItem
@@ -90,7 +98,10 @@ import io.github.aymanmh.semanticphotosearch.app.search.SearchError
 import io.github.aymanmh.semanticphotosearch.app.search.SearchReducer
 import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -104,11 +115,32 @@ fun SearchScreen(
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.refresh() }
+    val requestBatteryExemption = rememberBatteryExemptionRequester { viewModel.onBatteryExemptionResult() }
+    val importModel =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) viewModel.importModel(uri)
+        }
     val rebuildMessage = stringResource(R.string.search_rebuild_coming)
     var foldersOpen by remember { mutableStateOf(false) }
     var customRangeOpen by remember { mutableStateOf(false) }
     val onRebuildStub: () -> Unit = {
         Toast.makeText(context, rebuildMessage, Toast.LENGTH_SHORT).show()
+    }
+    val onImportModel: () -> Unit = { importModel.launch(arrayOf("*/*")) }
+    val onGrantFullAccess: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}"),
+                ),
+            )
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onAppResumed()
+        onPauseOrDispose { }
     }
 
     BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
@@ -132,6 +164,22 @@ fun SearchScreen(
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             SearchField(state = state, viewModel = viewModel)
+            if (state.access == PhotoAccess.PARTIAL) {
+                PartialAccessBanner(
+                    count = state.catalogCount,
+                    onSelectMore = requestPhotoAccess,
+                    onGrantFullAccess = onGrantFullAccess,
+                )
+            }
+            if (state.modelStatus == ModelStatus.MISSING) {
+                ModelMissingBanner(
+                    downloading = state.modelDownloading,
+                    importResult = state.modelImportResult,
+                    onDownload = viewModel::downloadModel,
+                    onImport = onImportModel,
+                    onDismissImportResult = viewModel::clearModelImportResult,
+                )
+            }
             if (state.isHome) {
                 HomeContent(
                     state = state,
@@ -139,6 +187,12 @@ fun SearchScreen(
                     onGrantPermission = requestPhotoAccess,
                     onRebuildIndex = onRebuildStub,
                     onOpenSkipped = onOpenSkippedPhotos,
+                    onDownloadModel = viewModel::downloadModel,
+                    onImportModel = onImportModel,
+                    onRequestBatteryExemption = {
+                        viewModel.onBatteryExemptionRequested()
+                        requestBatteryExemption()
+                    },
                 )
             } else {
                 FilterChips(
@@ -291,12 +345,110 @@ private fun SearchField(
 }
 
 @Composable
+private fun PartialAccessBanner(
+    count: Int,
+    onSelectMore: () -> Unit,
+    onGrantFullAccess: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = stringResource(R.string.partial_access_banner, count),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onSelectMore) {
+                    Text(stringResource(R.string.partial_access_select_more))
+                }
+                TextButton(onClick = onGrantFullAccess) {
+                    Text(stringResource(R.string.partial_access_grant_full))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelMissingBanner(
+    downloading: Boolean,
+    importResult: ModelImportResult?,
+    onDownload: () -> Unit,
+    onImport: () -> Unit,
+    onDismissImportResult: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text =
+                    stringResource(
+                        if (downloading) {
+                            R.string.model_missing_downloading
+                        } else {
+                            R.string.model_missing_banner
+                        },
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onDownload, enabled = !downloading) {
+                    Text(stringResource(R.string.model_missing_download))
+                }
+                TextButton(onClick = onImport) {
+                    Text(stringResource(R.string.model_missing_import))
+                }
+            }
+            if (importResult != null && importResult != ModelImportResult.INSTALLED) {
+                Text(
+                    text = modelImportResultText(importResult),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onDismissImportResult) {
+                    Text(stringResource(R.string.onboarding_import_dismiss))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun modelImportResultText(result: ModelImportResult): String =
+    when (result) {
+        ModelImportResult.SIZE_MISMATCH, ModelImportResult.HASH_MISMATCH -> {
+            stringResource(R.string.onboarding_model_import_bad)
+        }
+
+        ModelImportResult.NO_SPACE -> {
+            stringResource(R.string.onboarding_model_import_space)
+        }
+
+        ModelImportResult.IO_ERROR -> {
+            stringResource(R.string.onboarding_model_import_io)
+        }
+
+        ModelImportResult.INSTALLED -> {
+            stringResource(R.string.onboarding_model_import_ok)
+        }
+    }
+
+@Composable
 private fun HomeContent(
     state: SearchUiState,
     viewModel: SearchViewModel,
     onGrantPermission: () -> Unit,
     onRebuildIndex: () -> Unit,
     onOpenSkipped: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onImportModel: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     Column(modifier = Modifier.fillMaxSize()) {
@@ -308,6 +460,10 @@ private fun HomeContent(
             onRetry = viewModel::retryIndexing,
             onRebuildIndex = onRebuildIndex,
             onOpenSkipped = onOpenSkipped,
+            onDownloadModel = onDownloadModel,
+            onImportModel = onImportModel,
+            showBatteryExemptionAction = !state.batteryExempt,
+            onRequestBatteryExemption = onRequestBatteryExemption,
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -458,21 +614,15 @@ private fun ResultsContent(
     showScores: Boolean,
 ) {
     val gridState = rememberLazyGridState()
-    val scrollKey =
-        listOf<Any?>(
-            state.query,
-            state.similarSource?.id,
-            state.filters,
-            state.nameMatches,
-            state.semantic,
-        )
-    var lastScrollKey by remember { mutableStateOf<List<Any?>?>(null) }
-    // A new query, filter or result set starts at the top. The first composition is skipped so
-    // returning from the viewer keeps the restored grid position.
-    LaunchedEffect(scrollKey) {
-        val previous = lastScrollKey
-        lastScrollKey = scrollKey
-        if (previous != null) gridState.scrollToItem(0)
+    // Every new search bumps the revision, including "find similar" from the Viewer. The last
+    // handled revision is saved, so a plain return from the Viewer keeps the restored grid
+    // position while a new result set scrolls to the top.
+    var lastHandledRevision by rememberSaveable { mutableLongStateOf(state.resultsRevision) }
+    LaunchedEffect(state.resultsRevision) {
+        if (state.resultsRevision != lastHandledRevision) {
+            lastHandledRevision = state.resultsRevision
+            gridState.scrollToItem(0)
+        }
     }
     Column(modifier = Modifier.fillMaxSize()) {
         state.indexedFraction?.let { fraction ->

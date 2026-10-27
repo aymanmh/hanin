@@ -3,9 +3,10 @@
 **Prerequisites:** slices 0–8 (including 1a). **Next:** none (phase 1 complete, pending the open items in `spec.md` §11).
 
 ## Read first
-- `spec.md` §4.7, §4.8, §5.3 (model change), §8.3, §12
+- `spec.md` §4.1 (partial-access banner), §4.7, §4.8, §5.3 (model change), §8.3, §12
 - `code-contracts.md` §1.5a (`IndexingControl`, `ModelFiles`), §1.6, §1.9 (`ChangeModel`)
 - `runtime-behaviour.md` §6.4
+- `slices/08-onboarding-model.md` (partial-access banner and on-resume re-check)
 - `test-plan.md` U-CHANGE, U-WORK, D-13, D-14
 
 ## Goal
@@ -34,6 +35,31 @@ Every user-facing setting works, About is complete with log export, and a signed
 - When "updates only while charging" changes, re-enqueue the periodic `UpdateWorker` with `ExistingPeriodicWorkPolicy.UPDATE` (slice 5 enqueues with `KEEP`). Extract the constraint decision into a pure helper and add a unit test for it (U-WORK).
 - Replace the slice-6 "Rebuild index" stub with `ChangeModel(current visionTokens)`.
 
+**Limited photo access (`:domain`, `:app`; replaces the slice-8 banner)**
+
+The persistent "Only N photos are searchable" banner reads like an error, but limited access is a deliberate choice. Replace it with lighter surfaces. The slice-8 behaviour underneath stays unchanged: access and the selected-ID set are re-checked on every resume, and a change requests `APP_OPEN`.
+
+Wording: the app knows only how many photos were selected, never the device total. Copy always says "selected photos", never "searchable" (the indexed count lags the selection) and never "N of M". All strings in resources.
+
+Surfaces by `PhotoAccess`:
+- `FULL`: none of the surfaces below.
+- `PARTIAL` with N ≥ 1 selected:
+  - **A. Intro card** (Home only, below the search bar), shown while `partialAccessIntroDismissed` is false. Neutral card, not a warning. Title "You've shared N photos", body "Search looks only through photos you choose. You can add more anytime.", buttons **Add photos** / **Allow all**, close ×. × sets the flag; so does either button once access actually changes.
+  - **B. Scope hint**, always shown. Home: the search-bar placeholder becomes "Search your N selected photos". Results: one line of small text in the header, "Searching N selected photos · **Manage**"; Manage opens sheet F.
+  - **C. End-of-results nudge** (Results), not dismissible. With results: a footer after the last item, "Not finding it? You're searching N selected photos." with **Add photos**. With no results: the empty state "No matches in your N selected photos." with **Add photos** / **Allow all**.
+- `NONE`, or `PARTIAL` with 0 selected:
+  - **E. Zero-access state** on Home, not dismissible: "No photos to search yet" / "Choose which photos to search, or allow access to all of them." with **Choose photos** / **Allow all**. A–C hidden.
+- **D. Settings row "Photo access"**, in every state. Subtitle "All photos" / "N selected photos" / "No photos"; tap opens sheet F.
+- **F. Photo access sheet** (from B and D): the current state in one sentence; **Add or change selected photos** (re-request, shows the system picker); **Allow access to all photos** (the onboarding permission request; if permanently denied, open the app's system settings); the line "Photos never leave your device."
+
+Data and domain:
+- New key `partial_access_intro_dismissed` (Boolean, default false) → `AppSettings.partialAccessIntroDismissed`, read and written only through `SettingsRepository`.
+- Reset rule: when the resume re-check sees `FULL` or `NONE` (including 0 selected), set the flag to false, so the next time access becomes `PARTIAL` (for example a later downgrade from full access) the intro card shows once more.
+- A pure function in `:domain` decides the surfaces. Input: access, selected count, the dismissed flag, and the result count (null on Home). Output: intro card, scope hint, results footer or results empty variant, zero-access state. Home, Results and Settings all use it.
+- Remove the slice-8 banner composable and its always-on condition.
+
+Docs to update with this change: `spec.md` §4.1 (replace the "persistent banner" line), §4.3 and §4.4 (the hint and nudge), §4.7 (Photo access row); `code-contracts.md` §4 key table and `AppSettings`; `test-plan.md` U-PA and D-15.
+
 **About (`:app`)**
 - Version name/code.
 - GPL-3.0 notice with a link to the license, and the GitHub link.
@@ -59,10 +85,17 @@ Every user-facing setting works, About is complete with log export, and a signed
 - Public eval set and calibration, Play/F-Droid packaging.
 
 ## Tests
-U-CHANGE (1–4), in `:domain`. U-WORK (1–2), the pure constraint helper.
+U-CHANGE (1–4), in `:domain`. U-WORK (1–2), the pure constraint helper. U-PA (1–6), the pure limited-access presentation function, in `:domain`:
+1. `PARTIAL`, N ≥ 1, not dismissed → intro card and scope hint.
+2. `PARTIAL`, N ≥ 1, dismissed → scope hint only.
+3. `PARTIAL` on Results: 0 results → empty variant; results → footer.
+4. `NONE`, or `PARTIAL` with 0 selected → zero-access state; A–C hidden.
+5. `FULL` → no limited-access surfaces.
+6. Reset rule: `FULL` or `NONE` clears the flag; the next `PARTIAL` shows the intro card again.
 
 ## Done when
 - [ ] `./gradlew check` passes.
 - [ ] D-13 (human): 70 → 140 → 70 rebuilds the index each time; search works on the partial index meanwhile.
 - [ ] D-14 (human): release APK installs, loads the model, embeds a photo and a query, every screen opens.
+- [ ] D-15 (human, Android 14+): limited access with 5 photos → intro card; × survives a restart and the placeholder shows the count. A query with no match shows "No matches in your 5 selected photos". **Add photos** from the footer updates the count and the index. Deselect everything → zero-access state. Allow all → no limited-access UI; downgrade to selected photos in system settings → intro card again. The Settings row subtitle is right in each state. With full access permanently denied, **Allow all** opens the app's system settings.
 - [ ] `scripts/release.sh` run once against a test tag on a fork or a draft release.

@@ -134,7 +134,14 @@ object SearchReducer {
             }
 
             SearchEvent.SearchStarted -> {
-                SearchReduction(state.copy(searching = true, error = null))
+                // Every new search (text, filter change, find similar) starts the grid at the top.
+                SearchReduction(
+                    state.copy(
+                        searching = true,
+                        error = null,
+                        resultsRevision = state.resultsRevision + 1,
+                    ),
+                )
             }
 
             is SearchEvent.SearchSucceeded -> {

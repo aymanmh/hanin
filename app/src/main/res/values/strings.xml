@@ -23,6 +23,14 @@
     <string name="devtools_hash_ok">SHA-256 matches the pinned model.</string>
     <string name="devtools_hash_failed">SHA-256 does not match the pinned model.</string>
 
+    <string name="devtools_onboarding_title">Onboarding</string>
+    <string name="devtools_onboarding_body">Shows the first-run flow again. The model and the photo index are kept.</string>
+    <string name="devtools_reset_onboarding">Reset onboarding</string>
+    <string name="devtools_reset_onboarding_confirm_title">Reset onboarding?</string>
+    <string name="devtools_reset_onboarding_confirm_text">The first-run flow appears again straight away. The model and the photo index are not deleted.</string>
+    <string name="devtools_reset_onboarding_confirm">Reset</string>
+    <string name="devtools_reset_onboarding_cancel">Cancel</string>
+
     <string name="devtools_engine_title">Engine</string>
     <string name="devtools_engine_state">State: %1$s</string>
     <string name="devtools_state_unloaded">Unloaded</string>
@@ -187,7 +195,7 @@
     <string name="date_picker_apply">Apply</string>
     <string name="date_picker_cancel">Cancel</string>
     <string name="search_error_index_mismatch">The index was built with a different model.</string>
-    <string name="search_error_model_missing">The model is missing. Install it in the developer tools.</string>
+    <string name="search_error_model_missing">The model is missing.</string>
     <string name="search_error_generic">Search failed. Try again.</string>
     <string name="search_rebuild_index">Rebuild index</string>
     <string name="search_rebuild_coming">Coming in Settings</string>
@@ -227,7 +235,7 @@
     <string name="banner_skipped_link">%1$d photos skipped</string>
     <string name="banner_grant_permission">Grant permission</string>
     <string name="banner_retry">Retry</string>
-    <string name="banner_install_model_hint">The model is missing. Install it in the developer tools.</string>
+    <string name="banner_install_model_hint">The model is missing.</string>
     <string name="banner_rebuild_index">Rebuild index</string>
     <string name="banner_abort_no_permission">Photo access is off.</string>
     <string name="banner_abort_catalog_failed">Could not read the photo library.</string>
@@ -278,4 +286,81 @@
     <string name="viewer_info_runtime">Runtime in use</string>
     <string name="viewer_info_runtime_value">LiteRT-LM %1$s</string>
     <string name="viewer_info_not_indexed">Not indexed yet</string>
+
+    <string name="onboarding_title">Set up Semantic Photo Search</string>
+    <string name="onboarding_step">Step %1$d of %2$d</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_cancel">Cancel</string>
+    <string name="onboarding_import_dismiss">Dismiss</string>
+
+    <string name="onboarding_photos_title">Photo access</string>
+    <string name="onboarding_photos_body">Semantic Photo Search reads your photos to build a search index on this device. It never changes, moves or deletes them.</string>
+    <string name="onboarding_photos_full">Full photo access is granted.</string>
+    <string name="onboarding_photos_partial">Selected photos only. You can select more at any time.</string>
+    <string name="onboarding_photos_none">Photo access is needed to index and search your photos.</string>
+    <string name="onboarding_photos_grant">Allow photo access</string>
+    <string name="onboarding_photos_select_more">Select more photos</string>
+
+    <string name="onboarding_model_title">Download the model</string>
+    <string name="onboarding_model_body">The embedding model is 388 MB and comes from Hugging Face. This is the only time the app uses the internet.</string>
+    <string name="onboarding_model_ready">The model is ready.</string>
+    <string name="onboarding_model_missing">The model is not on this device yet.</string>
+    <string name="onboarding_model_download">Download (388 MB)</string>
+    <string name="onboarding_model_import">Import from file</string>
+    <string name="onboarding_model_progress">Downloaded %1$d of %2$d MB</string>
+    <string name="onboarding_model_pause">Pause download</string>
+    <string name="onboarding_model_retry">Try again</string>
+    <string name="onboarding_model_waiting_wifi">Waiting for Wi-Fi…</string>
+    <string name="onboarding_model_waiting_network">Waiting for a network…</string>
+    <string name="onboarding_model_use_mobile">Download over mobile data</string>
+    <string name="onboarding_model_mobile_title">Use mobile data?</string>
+    <string name="onboarding_model_mobile_text">The model is 388 MB. Downloading it over mobile data may use a large amount of your data plan.</string>
+    <string name="onboarding_model_mobile_confirm">Download</string>
+    <string name="onboarding_model_mobile_allowed">Mobile data is allowed for this download.</string>
+    <string name="onboarding_model_error_space">Not enough free space. Free up %1$d MB and try again.</string>
+    <string name="onboarding_model_error_hash">The download was corrupted. Try again.</string>
+    <string name="onboarding_model_error_network">The download failed. Check your connection and try again.</string>
+    <string name="onboarding_model_error_size">The download was incomplete. Try again.</string>
+    <string name="onboarding_model_error_io">The model could not be saved. Try again.</string>
+    <string name="onboarding_model_import_bad">This isn\'t the expected model file.</string>
+    <string name="onboarding_model_import_space">Not enough free space to import the model.</string>
+    <string name="onboarding_model_import_io">Could not read the selected file.</string>
+    <string name="onboarding_model_import_ok">The model was imported.</string>
+
+    <string name="onboarding_folders_title">Excluded folders (optional)</string>
+    <string name="onboarding_folders_body">Choose folders to leave out of the index. Nothing is excluded by default.</string>
+    <string name="onboarding_folders_empty">No folders to show.</string>
+    <string name="onboarding_folders_unnamed">Unnamed folder</string>
+
+    <string name="onboarding_notifications_title">Notifications</string>
+    <string name="onboarding_notifications_body">Notifications show indexing progress and when the first index is done.</string>
+    <string name="onboarding_notifications_allow">Allow notifications</string>
+    <string name="onboarding_notifications_granted">Notifications are allowed.</string>
+    <string name="onboarding_battery_title">Battery optimization</string>
+    <string name="onboarding_battery_body">Android may delay or stop a long indexing run in the background. Allow the app to ignore battery optimizations so the first index can finish with the screen off. This is optional.</string>
+    <string name="onboarding_battery_ask">Allow background indexing</string>
+    <string name="onboarding_battery_granted">Background indexing is allowed.</string>
+
+    <string name="onboarding_start_title">Ready to index</string>
+    <string name="onboarding_start_body">Indexing starts with your newest photos and can take a few hours. You can pause it from the banner or the notification, and new photos are added automatically after that.</string>
+    <string name="onboarding_start">Start indexing</string>
+    <string name="onboarding_starting">Starting…</string>
+    <string name="onboarding_start_no_exemption">Without the battery exemption, Android may delay the index while the app is in the background.</string>
+
+    <string name="partial_access_banner">Only %1$d photos are searchable</string>
+    <string name="partial_access_select_more">Select more</string>
+    <string name="partial_access_grant_full">Grant full access</string>
+
+    <string name="model_missing_banner">The model is missing. Search and indexing are turned off.</string>
+    <string name="model_missing_downloading">Downloading the model…</string>
+    <string name="model_missing_download">Download model</string>
+    <string name="model_missing_import">Import from file</string>
+    <string name="banner_ask_battery_exemption">Allow background indexing</string>
+
+    <string name="indexing_failed_permission_title">Indexing stopped</string>
+    <string name="indexing_failed_permission_text">Photo access is off. Grant it to continue indexing.</string>
+    <string name="indexing_failed_model_title">Indexing stopped</string>
+    <string name="indexing_failed_model_text">The model is missing. Download it to continue indexing.</string>
 </resources>

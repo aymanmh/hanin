@@ -18,8 +18,10 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
+import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -118,6 +120,8 @@ class DevToolsViewModel
         private val modelFiles: ModelFilesImpl,
         private val engine: ModelEngine,
         private val preprocessor: ImagePreprocessor,
+        private val settings: SettingsRepository,
+        private val downloadPrefs: ModelDownloadPrefs,
         @ApplicationContext private val context: Context,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(DevToolsUiState(modelStatus = modelFiles.status()))
@@ -138,6 +142,16 @@ class DevToolsViewModel
 
         fun refreshModel() {
             mutableState.update { it.copy(modelStatus = modelFiles.status()) }
+        }
+
+        /** Development shortcut: show the onboarding flow again straight away. */
+        fun resetOnboarding() {
+            scope.launch {
+                // The app switches to onboarding as soon as onboardingDone flips, so finish the
+                // other resets first: the reset must stay all-or-nothing from the user's view.
+                downloadPrefs.setMobileDataAllowed(false)
+                settings.update { it.copy(onboardingDone = false, batteryExemptionAsked = false) }
+            }
         }
 
         fun installModel() {

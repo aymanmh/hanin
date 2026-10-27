@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -27,12 +28,24 @@ import javax.inject.Singleton
 
 @Singleton
 class ModelFilesImpl
-    @Inject
-    constructor(
-        @ApplicationContext private val context: Context,
+    internal constructor(
+        val modelFile: File,
         private val dataStore: DataStore<Preferences>,
+        private val externalFilesDir: File? = null,
     ) : ModelFiles {
-        val modelFile: File = File(File(context.filesDir, "models"), ModelArtifact.FILE)
+        @Inject
+        constructor(
+            @ApplicationContext context: Context,
+            dataStore: DataStore<Preferences>,
+        ) : this(
+            modelFile = File(File(context.filesDir, "models"), ModelArtifact.FILE),
+            dataStore = dataStore,
+            externalFilesDir = context.getExternalFilesDir(null),
+        )
+
+        /** A download or import in progress (`runtime-behaviour.md` §5.1). */
+        val partFile: File
+            get() = File(modelFile.parentFile, "${modelFile.name}.part")
 
         override fun status(): ModelStatus =
             if (modelFile.isFile && modelFile.length() == ModelArtifact.SIZE_BYTES) {
@@ -48,7 +61,7 @@ class ModelFilesImpl
                 }
                 val hash =
                     try {
-                        sha256(modelFile)
+                        sha256Of(modelFile)
                     } catch (_: IOException) {
                         return@withContext false
                     } catch (_: NoSuchAlgorithmException) {
@@ -59,10 +72,30 @@ class ModelFilesImpl
                 matches
             }
 
+        /**
+         * Moves a verified `.part` file into place and stores its hash. Null when the part is
+         * missing or the move fails.
+         */
+        suspend fun installVerifiedPart(hash: String): Boolean =
+            withContext(Dispatchers.IO) {
+                val part = partFile
+                if (!part.isFile || part.length() != ModelArtifact.SIZE_BYTES) {
+                    return@withContext false
+                }
+                val destinationDir = modelFile.parentFile ?: return@withContext false
+                if (!destinationDir.isDirectory && !destinationDir.mkdirs()) {
+                    return@withContext false
+                }
+                if (!moveAtomically(part, modelFile)) return@withContext false
+                storeHash(hash)
+                true
+            }
+
         suspend fun installFromExternal(): ModelInstallResult =
             withContext(Dispatchers.IO) {
                 val externalRoot =
-                    context.getExternalFilesDir(null) ?: return@withContext ModelInstallResult.SOURCE_MISSING
+                    externalFilesDir
+                        ?: return@withContext ModelInstallResult.SOURCE_MISSING
                 val source = File(File(externalRoot, "models"), ModelArtifact.FILE)
                 if (!source.isFile) return@withContext ModelInstallResult.SOURCE_MISSING
                 if (source.length() != ModelArtifact.SIZE_BYTES) {
@@ -73,7 +106,7 @@ class ModelFilesImpl
                 if (!destinationDir.isDirectory && !destinationDir.mkdirs()) {
                     return@withContext ModelInstallResult.IO_ERROR
                 }
-                val part = File(destinationDir, "${modelFile.name}.part")
+                val part = partFile
 
                 try {
                     source.inputStream().use { input ->
@@ -93,7 +126,7 @@ class ModelFilesImpl
 
                 val hash =
                     try {
-                        sha256(part)
+                        sha256Of(part)
                     } catch (_: IOException) {
                         part.delete()
                         return@withContext ModelInstallResult.IO_ERROR
@@ -106,9 +139,8 @@ class ModelFilesImpl
                     return@withContext ModelInstallResult.HASH_MISMATCH
                 }
 
-                try {
-                    Files.move(part.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                } catch (_: IOException) {
+                if (!moveAtomically(part, modelFile)) {
+                    part.delete()
                     return@withContext ModelInstallResult.IO_ERROR
                 }
                 storeHash(hash)
@@ -123,16 +155,39 @@ class ModelFilesImpl
             }
         }
 
-        private fun sha256(file: File): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    digest.update(buffer, 0, read)
+        private fun moveAtomically(
+            source: File,
+            destination: File,
+        ): Boolean =
+            try {
+                Files.move(
+                    source.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                true
+            } catch (_: AtomicMoveNotSupportedException) {
+                try {
+                    Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    true
+                } catch (_: IOException) {
+                    false
                 }
+            } catch (_: IOException) {
+                false
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+internal fun sha256Of(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
         }
     }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}

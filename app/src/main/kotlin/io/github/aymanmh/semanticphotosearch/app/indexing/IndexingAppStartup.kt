@@ -14,7 +14,10 @@ import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
+import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,12 +40,22 @@ class IndexingAppStartup
         @ApplicationContext private val context: Context,
         private val coordinator: IndexingCoordinator,
         private val settings: SettingsRepository,
+        private val modelFiles: ModelFiles,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         fun onAppStart() {
             scope.launch {
-                scheduleUpdates()
+                val appSettings = settings.settings.first()
+                if (!appSettings.onboardingDone) {
+                    Timber.i("App-open indexing skipped: reason=onboarding")
+                    return@launch
+                }
+                scheduleUpdates(appSettings)
+                if (modelFiles.status() != ModelStatus.READY) {
+                    Timber.i("App-open indexing skipped: reason=model_missing")
+                    return@launch
+                }
                 val trigger =
                     when (val decision = coordinator.appOpenDecision()) {
                         is AppOpenDecision.ResumeService -> decision.trigger
@@ -53,9 +66,8 @@ class IndexingAppStartup
         }
 
         @SuppressLint("IdleBatteryChargingConstraints")
-        private suspend fun scheduleUpdates() {
+        private suspend fun scheduleUpdates(appSettings: AppSettings) {
             try {
-                val appSettings = settings.settings.first()
                 val constraints =
                     Constraints
                         .Builder()

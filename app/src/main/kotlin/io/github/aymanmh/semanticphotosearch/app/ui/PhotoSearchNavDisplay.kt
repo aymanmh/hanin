@@ -6,11 +6,16 @@
 package io.github.aymanmh.semanticphotosearch.app.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import io.github.aymanmh.semanticphotosearch.app.onboarding.OnboardingScreen
+import io.github.aymanmh.semanticphotosearch.app.onboarding.OnboardingViewModel
 import io.github.aymanmh.semanticphotosearch.app.viewer.ViewerScreen
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import kotlinx.serialization.Serializable
@@ -32,6 +37,17 @@ data class Viewer(
 
 @Composable
 fun PhotoSearchNavDisplay(developerOptions: DeveloperOptions) {
+    val onboarding: OnboardingViewModel = hiltViewModel()
+    val onboardingState by onboarding.state.collectAsState()
+    when (onboardingState.onboardingDone) {
+        false -> OnboardingScreen(onboarding)
+        true -> PhotoSearchContent(developerOptions = developerOptions)
+        null -> Unit
+    }
+}
+
+@Composable
+private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
     val backStack = rememberNavBackStack(Home)
 
     NavDisplay(

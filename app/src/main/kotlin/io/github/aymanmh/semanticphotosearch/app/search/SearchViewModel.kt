@@ -6,13 +6,21 @@
 package io.github.aymanmh.semanticphotosearch.app.search
 
 import android.content.Context
+import android.net.Uri
 import android.os.PowerManager
 import androidx.lifecycle.ViewModel
+import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
+import io.github.aymanmh.semanticphotosearch.app.indexing.shouldNotifyFailure
+import io.github.aymanmh.semanticphotosearch.app.permissions.isBatteryOptimizationExempt
 import io.github.aymanmh.semanticphotosearch.app.viewer.ResultsSnapshotHolder
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinatorState
+import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexMismatchException
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
@@ -23,10 +31,12 @@ import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SearchInput
 import io.github.aymanmh.semanticphotosearch.domain.SearchPhotos
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
 import kotlinx.coroutines.CancellationException
@@ -64,12 +74,23 @@ class SearchViewModel
         private val coordinator: IndexingCoordinator,
         private val snapshots: ResultsSnapshotHolder,
         private val searchActions: SearchActions,
+        private val settings: SettingsRepository,
+        private val modelDownloadScheduler: ModelDownloadScheduler,
+        private val modelImporter: ModelImporter,
         @ApplicationContext context: Context,
     ) : ViewModel() {
         private val powerManager = context.getSystemService(PowerManager::class.java)
+        private val appContext = context
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-        private val mutableState = MutableStateFlow(SearchUiState())
+        private val mutableState =
+            MutableStateFlow(
+                SearchUiState(
+                    access = catalog.accessLevel(),
+                    modelStatus = modelFiles.status(),
+                    batteryExempt = isBatteryOptimizationExempt(context),
+                ),
+            )
         val state: StateFlow<SearchUiState> = mutableState.asStateFlow()
 
         private var searchJob: Job? = null
@@ -83,9 +104,35 @@ class SearchViewModel
             observeIndexing()
             observeVectorChanges()
             observeSearchActions()
+            observeModelDownload()
             scope.launch {
                 ensurePhotos()
                 refreshCounts()
+            }
+        }
+
+        /** Re-checks photo access and the selected set on every resume; a change starts an `APP_OPEN` run. */
+        fun onAppResumed() {
+            scope.launch {
+                val previousAccess = mutableState.value.access
+                val access = catalog.accessLevel()
+                val modelStatus = modelFiles.status()
+                val batteryExempt = isBatteryOptimizationExempt(appContext)
+                mutableState.update {
+                    it.copy(
+                        access = access,
+                        modelStatus = modelStatus,
+                        batteryExempt = batteryExempt,
+                    )
+                }
+                val selectedSetChanged =
+                    if (access == PhotoAccess.PARTIAL) reloadPhotosAndCheckChange() else false
+                if (previousAccess != access || selectedSetChanged) {
+                    refreshCounts()
+                    if (access != PhotoAccess.NONE) {
+                        coordinator.request(IndexTrigger.APP_OPEN)
+                    }
+                }
             }
         }
 
@@ -210,8 +257,62 @@ class SearchViewModel
 
         fun refresh() {
             scope.launch {
-                ensurePhotos(force = true)
+                val previousAccess = mutableState.value.access
+                val access = catalog.accessLevel()
+                mutableState.update {
+                    it.copy(
+                        access = access,
+                        modelStatus = modelFiles.status(),
+                        batteryExempt = isBatteryOptimizationExempt(appContext),
+                    )
+                }
+                val selectedSetChanged =
+                    if (access == PhotoAccess.PARTIAL) reloadPhotosAndCheckChange() else false
                 refreshCounts()
+                if ((previousAccess != access || selectedSetChanged) && access != PhotoAccess.NONE) {
+                    coordinator.request(IndexTrigger.APP_OPEN)
+                }
+            }
+        }
+
+        fun downloadModel() {
+            scope.launch {
+                try {
+                    modelDownloadScheduler.enqueue()
+                } catch (_: Exception) {
+                    mutableState.update { it.copy(modelDownloading = false) }
+                }
+            }
+        }
+
+        fun importModel(uri: Uri) {
+            scope.launch {
+                val result =
+                    quietly { modelImporter.import(uri) }
+                        ?: ModelImportResult.IO_ERROR
+                mutableState.update {
+                    it.copy(
+                        modelImportResult = result,
+                        modelStatus = modelFiles.status(),
+                    )
+                }
+            }
+        }
+
+        fun clearModelImportResult() {
+            mutableState.update { it.copy(modelImportResult = null) }
+        }
+
+        fun onBatteryExemptionRequested() {
+            scope.launch {
+                quietly { settings.update { it.copy(batteryExemptionAsked = true) } }
+            }
+        }
+
+        fun onBatteryExemptionResult() {
+            scope.launch {
+                mutableState.update { it.copy(batteryExempt = isBatteryOptimizationExempt(appContext)) }
+                quietly { settings.update { it.copy(batteryExemptionAsked = true) } }
             }
         }
 
@@ -284,6 +385,28 @@ class SearchViewModel
             }
         }
 
+        private fun observeModelDownload() {
+            scope.launch {
+                modelDownloadScheduler.workInfo.collect { info ->
+                    val downloading =
+                        info?.state == WorkInfo.State.ENQUEUED ||
+                            info?.state == WorkInfo.State.RUNNING ||
+                            info?.state == WorkInfo.State.BLOCKED
+                    mutableState.update {
+                        it.copy(
+                            modelDownloading = downloading,
+                            modelStatus =
+                                if (info?.state == WorkInfo.State.SUCCEEDED) {
+                                    modelFiles.status()
+                                } else {
+                                    it.modelStatus
+                                },
+                        )
+                    }
+                }
+            }
+        }
+
         private fun applyCoordinatorState(state: IndexingCoordinatorState) {
             var runEnded = false
             mutableState.update {
@@ -315,7 +438,18 @@ class SearchViewModel
                         ),
                 )
             }
-            if (runEnded) scope.launch { refreshCounts() }
+            if (runEnded) {
+                scope.launch { refreshCounts() }
+                // Service and worker runs post their own failures; the in-process APP_OPEN run
+                // has no other notification site (`runtime-behaviour.md` §6.3).
+                if (state.trigger == IndexTrigger.APP_OPEN) {
+                    val progress = coordinator.progress.value
+                    val abort = progress?.abort
+                    if (abort != null && shouldNotifyFailure(progress.phase, abort)) {
+                        IndexingNotifications.notifyFailure(appContext, abort)
+                    }
+                }
+            }
         }
 
         private fun applyProgress(progress: IndexProgress?) {
@@ -399,8 +533,18 @@ class SearchViewModel
             val loaded = quietly { catalog.allPhotos() } ?: return cached ?: emptyMap()
             val byId = loaded.associateBy { it.id }
             photosCache = byId
-            mutableState.update { it.copy(folders = foldersOf(loaded)) }
+            mutableState.update { it.copy(folders = foldersOf(loaded), catalogCount = loaded.size) }
             return byId
+        }
+
+        /** Loads the catalog and reports whether its ID set differs from the previous snapshot. */
+        private suspend fun reloadPhotosAndCheckChange(): Boolean {
+            val previous = photosCache?.keys
+            val loaded = quietly { catalog.allPhotos() } ?: return false
+            val ids = loaded.mapTo(LinkedHashSet()) { it.id }
+            photosCache = loaded.associateBy { it.id }
+            mutableState.update { it.copy(folders = foldersOf(loaded), catalogCount = loaded.size) }
+            return previous != null && previous != ids
         }
 
         private suspend fun refreshCounts() {

@@ -45,12 +45,19 @@ class UpdateWorker
 
             // pending == 0 still requests the run: a deletion-only diff must apply removals and
             // advance the large-drop confirmation.
-            runUpdate(
-                pending = pending,
-                requestPeriodic = { coordinator.request(IndexTrigger.PERIODIC) },
-                showForeground = { setForeground(foregroundInfo()) },
-                runPeriodic = { coordinator.requestAndAwait(IndexTrigger.PERIODIC) },
-            )
+            val ranLocally =
+                runUpdate(
+                    pending = pending,
+                    requestPeriodic = { coordinator.request(IndexTrigger.PERIODIC) },
+                    showForeground = { setForeground(foregroundInfo()) },
+                    runPeriodic = { coordinator.requestAndAwait(IndexTrigger.PERIODIC) },
+                )
+            if (ranLocally) {
+                val abort = coordinator.progress.value?.abort
+                if (shouldNotifyFailure(coordinator.progress.value?.phase, abort) && abort != null) {
+                    IndexingNotifications.notifyFailure(applicationContext, abort)
+                }
+            }
             Timber.i("Update worker finished: pending=%d", pending)
             return Result.success()
         }
@@ -74,20 +81,22 @@ internal const val UPDATE_FOREGROUND_THRESHOLD = 50
 
 /**
  * The pending-count branch of [UpdateWorker]. Pending `0` still runs the update so a plan with
- * only removals is applied and the large-drop confirmation advances.
+ * only removals is applied and the large-drop confirmation advances. Returns true when the run
+ * happened locally (false when it was escalated to the service).
  */
 internal suspend fun runUpdate(
     pending: Int,
     requestPeriodic: suspend () -> Unit,
     showForeground: suspend () -> Unit,
     runPeriodic: suspend () -> Boolean,
-) {
+): Boolean {
     if (pending > UPDATE_ESCALATION_THRESHOLD) {
         requestPeriodic()
-        return
+        return false
     }
     if (pending > UPDATE_FOREGROUND_THRESHOLD) {
         showForeground()
     }
     runPeriodic()
+    return true
 }

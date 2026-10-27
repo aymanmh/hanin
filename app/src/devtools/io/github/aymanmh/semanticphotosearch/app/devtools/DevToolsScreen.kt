@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -28,11 +29,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -107,6 +112,7 @@ fun DevToolsScreen(onBack: () -> Unit) {
     val requestBatteryExemption = rememberBatteryExemptionRequester { indexViewModel.refresh() }
     val context = LocalContext.current
     val shareDiagnosticsTitle = stringResource(R.string.devtools_index_share_diagnostics)
+    var confirmResetOnboarding by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         indexViewModel.effects.collect { effect ->
@@ -164,6 +170,8 @@ fun DevToolsScreen(onBack: () -> Unit) {
         ) {
             ModelPanel(state = state, viewModel = viewModel)
             HorizontalDivider()
+            OnboardingPanel(onReset = { confirmResetOnboarding = true })
+            HorizontalDivider()
             EnginePanel(state = state, viewModel = viewModel)
             HorizontalDivider()
             EvalPanel(state = state, viewModel = viewModel)
@@ -183,6 +191,41 @@ fun DevToolsScreen(onBack: () -> Unit) {
             )
             state.error?.let { ErrorLine(it) }
         }
+    }
+
+    if (confirmResetOnboarding) {
+        AlertDialog(
+            onDismissRequest = { confirmResetOnboarding = false },
+            title = { Text(stringResource(R.string.devtools_reset_onboarding_confirm_title)) },
+            text = { Text(stringResource(R.string.devtools_reset_onboarding_confirm_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmResetOnboarding = false
+                        viewModel.resetOnboarding()
+                    },
+                ) {
+                    Text(stringResource(R.string.devtools_reset_onboarding_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetOnboarding = false }) {
+                    Text(stringResource(R.string.devtools_reset_onboarding_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun OnboardingPanel(onReset: () -> Unit) {
+    Text(stringResource(R.string.devtools_onboarding_title), style = MaterialTheme.typography.titleMedium)
+    Text(
+        stringResource(R.string.devtools_onboarding_body),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.devtools_reset_onboarding))
     }
 }
 
