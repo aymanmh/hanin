@@ -255,8 +255,15 @@ class IndexingCoordinator
         suspend fun requestAndAwait(
             trigger: IndexTrigger,
             fromBackgroundWait: Boolean = false,
+            runInWorker: Boolean = false,
         ): Boolean {
-            val job = dispatch(trigger, fromService = false, fromBackgroundWait = fromBackgroundWait) ?: return false
+            val job =
+                dispatch(
+                    trigger,
+                    fromService = false,
+                    fromBackgroundWait = fromBackgroundWait,
+                    runInWorker = runInWorker,
+                ) ?: return false
             try {
                 job.join()
             } finally {
@@ -402,6 +409,7 @@ class IndexingCoordinator
             fromService: Boolean,
             forceNow: Boolean = false,
             fromBackgroundWait: Boolean = false,
+            runInWorker: Boolean = false,
         ): Job? =
             controlMutex.withLock {
                 Timber.i("Indexing trigger: trigger=%s source=%s", trigger, if (fromService) "service" else "coordinator")
@@ -447,11 +455,13 @@ class IndexingCoordinator
                     cancelBackgroundWait()
                 }
 
+                val serviceSemantics = fromService || (runInWorker && trigger in SERVICE_TRIGGERS)
                 var updatePending: Int? = null
-                if (fromService) {
+                if (serviceSemantics) {
                     runStore.setBulkIndexInProgress(true, trigger)
                 } else {
-                    if (trigger == IndexTrigger.APP_OPEN &&
+                    if (!runInWorker &&
+                        trigger == IndexTrigger.APP_OPEN &&
                         runStore.bulkIndexInProgress.first()
                     ) {
                         val resumeTrigger = persistedBulkTrigger()
@@ -465,7 +475,7 @@ class IndexingCoordinator
                         return@withLock null
                     }
 
-                    if (trigger in SERVICE_TRIGGERS) {
+                    if (!runInWorker && trigger in SERVICE_TRIGGERS) {
                         Timber.i("Indexing trigger skipped: trigger=%s reason=service_trigger", trigger)
                         startService(trigger, forceNow)
                         return@withLock null
@@ -474,7 +484,7 @@ class IndexingCoordinator
                     if (trigger in UPDATE_TRIGGERS) {
                         val pending = pendingCount()
                         updatePending = pending
-                        if (pending > ESCALATION_THRESHOLD) {
+                        if (pending > ESCALATION_THRESHOLD && !runInWorker) {
                             if (trigger == IndexTrigger.PERIODIC && !serviceStarter.canStartFromBackground()) {
                                 Timber.i(
                                     "Indexing trigger skipped: trigger=%s reason=escalation_postponed pending=%d",
@@ -503,6 +513,7 @@ class IndexingCoordinator
                 val pendingForPolicy =
                     when {
                         !appSettings.updatesOnlyWhileCharging || charging.charging.value -> 0
+                        trigger in SERVICE_TRIGGERS -> eligibleCount()
                         updatePending != null -> updatePending
                         else -> pendingCount()
                     }
@@ -542,8 +553,8 @@ class IndexingCoordinator
                 }
                 startRun(
                     trigger = trigger,
-                    decision = backendFor(trigger, fromService),
-                    fromService = fromService,
+                    decision = backendFor(trigger, serviceSemantics),
+                    fromService = serviceSemantics,
                     waitForCharging = waitForCharger,
                     waitingPending = pendingForPolicy,
                 )
@@ -560,6 +571,15 @@ class IndexingCoordinator
                 mutableState.update { it.copy(escalationPostponed = true) }
             }
         }
+
+        private suspend fun eligibleCount(): Int =
+            try {
+                runner.eligibleCount()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            }
 
         private suspend fun pendingCount(): Int =
             try {

@@ -90,6 +90,8 @@
     <string name="banner_details_show">Details</string>
     <string name="banner_details_hide">Hide details</string>
     <string name="banner_checking">Checking the photo library…</string>
+    <string name="banner_loading_model">Loading model…</string>
+    <string name="banner_preparing_gpu">Preparing GPU…</string>
     <string name="banner_switching">Switching to CPU…</string>
     <string name="banner_indexing">Indexing %1$d of %2$d</string>
     <string name="banner_estimating">Estimating time left…</string>
@@ -99,6 +101,7 @@
     <string name="banner_percent">%1$d%% indexed</string>
     <string name="banner_idle_pending">Pending %1$d · waiting for the next indexing run</string>
     <string name="banner_run_queued">Full library queued, starts when the current run finishes</string>
+    <string name="banner_more_queued">More photos queued · starts after the current run</string>
     <string name="banner_waiting_charger">Waiting for charger · %1$d photos</string>
     <string name="banner_index_now">Index now</string>
     <string name="banner_counts">Indexed %1$d · Pending %2$d · Skipped %3$d · Excluded %4$d</string>
@@ -255,9 +258,6 @@
     <string name="partial_intro_add">Add photos</string>
     <string name="partial_intro_allow_all">Allow all</string>
     <string name="partial_intro_close">Dismiss</string>
-    <string name="partial_scope_results">Searching %1$d selected photos</string>
-    <string name="partial_scope_separator">·</string>
-    <string name="partial_manage">Manage</string>
     <string name="partial_footer">Not finding it? You\'re searching %1$d selected photos.</string>
     <string name="partial_empty">No matches in your %1$d selected photos.</string>
     <string name="partial_zero_title">No photos to search yet</string>
@@ -269,8 +269,11 @@
     <string name="partial_sheet_state_selected">You\'ve shared %1$d photos.</string>
     <string name="partial_sheet_state_none">No photos are available to search yet.</string>
     <string name="partial_sheet_add">Add or change selected photos</string>
+    <string name="allow_all_sheet_title">Allow access to all photos</string>
+    <string name="allow_all_sheet_steps">In the app settings: Permissions → Photos and videos → Allow all</string>
+    <string name="allow_all_sheet_open">Open settings</string>
+    <string name="allow_all_sheet_cancel">Cancel</string>
     <string name="partial_sheet_allow_all">Allow access to all photos</string>
-    <string name="partial_sheet_allow_all_hint">Choose Photos and videos → Allow all</string>
     <string name="partial_sheet_open_settings">Photos and videos permission</string>
     <string name="partial_sheet_privacy">Photos never leave your device.</string>
     <string name="photo_access_subtitle_all">All photos</string>
@@ -329,7 +332,7 @@
     <string name="settings_advanced_warning_text">These settings change how every photo is indexed. A quality change wipes the index and indexes the whole library again; on a large library this can take hours. The model must be installed and verified first.</string>
     <string name="settings_advanced_warning_continue">I understand</string>
     <string name="settings_advanced_charging">Index large batches only while charging</string>
-    <string name="settings_advanced_charging_body">Small updates still run right away</string>
+    <string name="settings_advanced_charging_body">Small batches still run right away</string>
     <string name="settings_advanced_backend">Backend</string>
     <string name="settings_advanced_backend_auto">Auto</string>
     <string name="settings_advanced_backend_gpu">GPU</string>
@@ -359,6 +362,8 @@
     <string name="index_status_state_idle">idle</string>
     <string name="index_status_state_waiting">waiting for charger</string>
     <string name="index_status_state_diffing">checking photos</string>
+    <string name="index_status_state_loading">loading model</string>
+    <string name="index_status_state_preparing_gpu">preparing GPU</string>
     <string name="index_status_state_indexing">indexing</string>
     <string name="index_status_state_paused">paused</string>
     <string name="index_status_state_switching">switching backend</string>

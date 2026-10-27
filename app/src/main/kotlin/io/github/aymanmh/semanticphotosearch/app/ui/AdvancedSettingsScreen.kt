@@ -114,24 +114,28 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                    .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!acknowledged) {
                 Text(
                     text = stringResource(R.string.settings_advanced_warning_title),
                     style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Text(
                     text = stringResource(R.string.settings_advanced_warning_text),
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
-                Button(onClick = { acknowledged = true }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { acknowledged = true },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                ) {
                     Text(stringResource(R.string.settings_advanced_warning_continue))
                 }
             } else {
-                IndexStatusPanel(state = indexStatus)
+                IndexStatusPanel(state = indexStatus, modifier = Modifier.padding(horizontal = 16.dp))
                 HorizontalDivider()
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.settings_advanced_charging)) },
@@ -145,62 +149,72 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                 )
                 HorizontalDivider()
 
-                Text(
-                    text = stringResource(R.string.settings_advanced_backend),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.settings.backendMode == BackendMode.AUTO,
-                        onClick = { viewModel.setBackendMode(BackendMode.AUTO) },
-                        label = { Text(stringResource(R.string.settings_advanced_backend_auto)) },
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_advanced_backend),
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                    FilterChip(
-                        selected = state.settings.backendMode == BackendMode.GPU,
-                        onClick = { viewModel.setBackendMode(BackendMode.GPU) },
-                        label = { Text(stringResource(R.string.settings_advanced_backend_gpu)) },
-                    )
-                    FilterChip(
-                        selected = state.settings.backendMode == BackendMode.CPU,
-                        onClick = { viewModel.setBackendMode(BackendMode.CPU) },
-                        label = { Text(stringResource(R.string.settings_advanced_backend_cpu)) },
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.settings.backendMode == BackendMode.AUTO,
+                            onClick = { viewModel.setBackendMode(BackendMode.AUTO) },
+                            label = { Text(stringResource(R.string.settings_advanced_backend_auto)) },
+                        )
+                        FilterChip(
+                            selected = state.settings.backendMode == BackendMode.GPU,
+                            onClick = { viewModel.setBackendMode(BackendMode.GPU) },
+                            label = { Text(stringResource(R.string.settings_advanced_backend_gpu)) },
+                        )
+                        FilterChip(
+                            selected = state.settings.backendMode == BackendMode.CPU,
+                            onClick = { viewModel.setBackendMode(BackendMode.CPU) },
+                            label = { Text(stringResource(R.string.settings_advanced_backend_cpu)) },
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_advanced_backend_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.settings_advanced_backend_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 HorizontalDivider()
 
-                Text(
-                    text = stringResource(R.string.settings_advanced_quality),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.settings.visionTokens == 70,
-                        onClick = { viewModel.setQuality(70) },
-                        label = { Text(stringResource(R.string.settings_advanced_quality_70)) },
-                        enabled = !state.busy,
-                    )
-                    FilterChip(
-                        selected = state.settings.visionTokens == 140,
-                        onClick = { viewModel.setQuality(140) },
-                        label = { Text(stringResource(R.string.settings_advanced_quality_140)) },
-                        enabled = !state.busy,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.settings_advanced_quality_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (state.busy) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = stringResource(R.string.settings_advanced_busy),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = stringResource(R.string.settings_advanced_quality),
+                        style = MaterialTheme.typography.titleMedium,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.settings.visionTokens == 70,
+                            onClick = { viewModel.setQuality(70) },
+                            label = { Text(stringResource(R.string.settings_advanced_quality_70)) },
+                            enabled = !state.busy,
+                        )
+                        FilterChip(
+                            selected = state.settings.visionTokens == 140,
+                            onClick = { viewModel.setQuality(140) },
+                            label = { Text(stringResource(R.string.settings_advanced_quality_140)) },
+                            enabled = !state.busy,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_advanced_quality_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.busy) {
+                        Text(
+                            text = stringResource(R.string.settings_advanced_busy),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
                 HorizontalDivider()
                 ListItem(
@@ -214,15 +228,20 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                     },
                 )
                 HorizontalDivider()
-                Text(
-                    text = stringResource(R.string.settings_index),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                OutlinedButton(
-                    onClick = { confirmClearIndex = true },
-                    enabled = !state.busy,
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(stringResource(R.string.settings_clear_index))
+                    Text(
+                        text = stringResource(R.string.settings_index),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    OutlinedButton(
+                        onClick = { confirmClearIndex = true },
+                        enabled = !state.busy,
+                    ) {
+                        Text(stringResource(R.string.settings_clear_index))
+                    }
                 }
                 HorizontalDivider()
                 ModelSection(
@@ -283,52 +302,60 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun IndexStatusPanel(state: IndexStatusUiState) {
-    Text(stringResource(R.string.index_status_title), style = MaterialTheme.typography.titleMedium)
-    Text(
-        text = stringResource(R.string.index_status_access, accessLabel(state.access)),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Text(
-        text =
-            state.libraryCount?.let {
-                stringResource(R.string.index_status_library, it)
-            } ?: stringResource(R.string.index_status_library_unavailable),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Text(stringResource(R.string.index_status_indexed, state.indexedCount), style = MaterialTheme.typography.bodySmall)
-    Text(stringResource(R.string.index_status_rows, state.databaseRows), style = MaterialTheme.typography.bodySmall)
-    Text(stringResource(R.string.index_status_skipped, state.skipped), style = MaterialTheme.typography.bodySmall)
-    Text(
-        text =
-            state.pending?.let { stringResource(R.string.index_status_pending, it) }
-                ?: stringResource(R.string.index_status_pending_unknown),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Text(
-        text = stringResource(R.string.index_status_state, indexStateLabel(state)),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    if (state.active && state.total > 0) {
+private fun IndexStatusPanel(
+    state: IndexStatusUiState,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(stringResource(R.string.index_status_title), style = MaterialTheme.typography.titleMedium)
         Text(
-            text = stringResource(R.string.index_status_progress, state.done, state.total),
+            text = stringResource(R.string.index_status_access, accessLabel(state.access)),
             style = MaterialTheme.typography.bodySmall,
         )
-    }
-    state.backend?.let {
         Text(
-            text = stringResource(R.string.banner_backend, backendLabel(it)),
+            text =
+                state.libraryCount?.let {
+                    stringResource(R.string.index_status_library, it)
+                } ?: stringResource(R.string.index_status_library_unavailable),
             style = MaterialTheme.typography.bodySmall,
         )
-    }
-    state.mainPause?.let {
+        Text(stringResource(R.string.index_status_indexed, state.indexedCount), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.index_status_rows, state.databaseRows), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.index_status_skipped, state.skipped), style = MaterialTheme.typography.bodySmall)
         Text(
-            text = stringResource(R.string.banner_paused, pauseLabel(it)),
+            text =
+                state.pending?.let { stringResource(R.string.index_status_pending, it) }
+                    ?: stringResource(R.string.index_status_pending_unknown),
             style = MaterialTheme.typography.bodySmall,
         )
-    }
-    if (state.userPaused) {
-        Text(stringResource(R.string.index_status_user_paused), style = MaterialTheme.typography.bodySmall)
+        Text(
+            text = stringResource(R.string.index_status_state, indexStateLabel(state)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (state.active && state.total > 0) {
+            Text(
+                text = stringResource(R.string.index_status_progress, state.done, state.total),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        state.backend?.let {
+            Text(
+                text = stringResource(R.string.banner_backend, backendLabel(it)),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        state.mainPause?.let {
+            Text(
+                text = stringResource(R.string.banner_paused, pauseLabel(it)),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (state.userPaused) {
+            Text(stringResource(R.string.index_status_user_paused), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -348,6 +375,8 @@ private fun indexStateLabel(state: IndexStatusUiState): String {
     return stringResource(
         when (state.phase) {
             IndexPhase.DIFFING -> R.string.index_status_state_diffing
+            IndexPhase.LOADING_MODEL -> R.string.index_status_state_loading
+            IndexPhase.PREPARING_GPU -> R.string.index_status_state_preparing_gpu
             IndexPhase.INDEXING -> R.string.index_status_state_indexing
             IndexPhase.PAUSED -> R.string.index_status_state_paused
             IndexPhase.SWITCHING_BACKEND -> R.string.index_status_state_switching
@@ -385,49 +414,54 @@ private fun ModelSection(
     onImport: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Text(stringResource(R.string.settings_model), style = MaterialTheme.typography.titleMedium)
-    Text(
-        text =
-            stringResource(
-                if (state.modelStatus == ModelStatus.READY) {
-                    R.string.settings_model_installed
-                } else {
-                    R.string.settings_model_missing
-                },
-            ),
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    if (state.downloading) {
-        Text(stringResource(R.string.settings_model_downloading), style = MaterialTheme.typography.bodySmall)
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onDownload, enabled = !state.busy && !state.downloading) {
-            Text(
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(stringResource(R.string.settings_model), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text =
                 stringResource(
                     if (state.modelStatus == ModelStatus.READY) {
-                        R.string.settings_model_replace
+                        R.string.settings_model_installed
                     } else {
-                        R.string.settings_model_download
+                        R.string.settings_model_missing
                     },
                 ),
-            )
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (state.downloading) {
+            Text(stringResource(R.string.settings_model_downloading), style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedButton(onClick = onImport, enabled = !state.busy) {
-            Text(stringResource(R.string.settings_model_import))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onDownload, enabled = !state.busy && !state.downloading) {
+                Text(
+                    stringResource(
+                        if (state.modelStatus == ModelStatus.READY) {
+                            R.string.settings_model_replace
+                        } else {
+                            R.string.settings_model_download
+                        },
+                    ),
+                )
+            }
+            OutlinedButton(onClick = onImport, enabled = !state.busy) {
+                Text(stringResource(R.string.settings_model_import))
+            }
         }
-    }
-    if (state.modelStatus == ModelStatus.READY) {
-        OutlinedButton(onClick = onDelete, enabled = !state.busy) {
-            Text(stringResource(R.string.settings_model_delete))
+        if (state.modelStatus == ModelStatus.READY) {
+            OutlinedButton(onClick = onDelete, enabled = !state.busy) {
+                Text(stringResource(R.string.settings_model_delete))
+            }
         }
-    }
-    state.importResult?.let { result ->
-        if (result != ModelImportResult.INSTALLED) {
-            Text(
-                text = stringResource(importResultMessage(result)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
+        state.importResult?.let { result ->
+            if (result != ModelImportResult.INSTALLED) {
+                Text(
+                    text = stringResource(importResultMessage(result)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

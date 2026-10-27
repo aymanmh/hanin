@@ -40,6 +40,7 @@ internal data class RunCall(
 
 internal class FakeIndexingRunner : IndexingRunner {
     var pending: Int = 0
+    var eligible: Int? = null
     var pendingFailure: Throwable? = null
     var pendingCalls: Int = 0
     var access: PhotoAccess = PhotoAccess.FULL
@@ -51,6 +52,8 @@ internal class FakeIndexingRunner : IndexingRunner {
         pendingFailure?.let { throw it }
         return pending
     }
+
+    override suspend fun eligibleCount(): Int = eligible ?: pending
 
     override fun accessLevel(): PhotoAccess = access
 
@@ -186,6 +189,13 @@ internal class FakeBackgroundIndexWait : BackgroundIndexWait {
     override fun cancel() {
         cancelCalls++
         mutable.value = null
+    }
+
+    override fun continueAfterCurrent(
+        trigger: IndexTrigger,
+        pendingCount: Int,
+    ) {
+        schedule(trigger, pendingCount)
     }
 }
 

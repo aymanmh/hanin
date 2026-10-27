@@ -85,8 +85,9 @@ fun photoAccessSubtitle(
     }
 
 /**
- * Sheet F (`slices/09-settings-release.md`): the current state, add/change, allow all, privacy.
- * "Allow all" opens the app's system settings when the permission is permanently denied.
+ * Sheet F: the current state, add/change, allow all, privacy. In PARTIAL and NONE with permanent
+ * denial, "Allow all" opens the explainer sheet first; NONE without permanent denial uses the
+ * normal permission dialog.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,6 +98,7 @@ fun PhotoAccessSheet(
     onDismiss: () -> Unit,
     onRequestSelection: () -> Unit,
     onAllowAll: () -> Unit,
+    onExplainAllowAll: () -> Unit,
 ) {
     val context = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -139,22 +141,17 @@ fun PhotoAccessSheet(
                         Text(stringResource(R.string.partial_sheet_add))
                     }
                     OutlinedButton(
-                        onClick = { openAppSettings(context) },
+                        onClick = onExplainAllowAll,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.partial_sheet_allow_all))
                     }
-                    Text(
-                        text = stringResource(R.string.partial_sheet_allow_all_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
 
                 PhotoAccess.NONE -> {
                     Button(
                         onClick = {
-                            if (permanentlyDenied) openAppSettings(context) else onAllowAll()
+                            if (permanentlyDenied) onExplainAllowAll() else onAllowAll()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {

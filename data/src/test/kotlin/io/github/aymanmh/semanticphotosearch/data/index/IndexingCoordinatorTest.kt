@@ -844,6 +844,28 @@ class IndexingCoordinatorTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun aWorkerRunOfFirstIndexDoesNotStartTheService() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.charging.set(true)
+            h.foreground.set(false)
+
+            h.coordinator.requestAndAwait(
+                IndexTrigger.FIRST_INDEX,
+                fromBackgroundWait = true,
+                runInWorker = true,
+            )
+            runCurrent()
+
+            assertTrue(
+                h.serviceStarter.starts.value
+                    .isEmpty(),
+            )
+            assertEquals(listOf(IndexTrigger.FIRST_INDEX), h.runner.calls.map { it.trigger })
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun aBackgroundWaitIsHandedToChargingWorkWithoutTakingTheSlot() =
         runTest {
             val h = harness(StandardTestDispatcher(testScheduler))
@@ -864,6 +886,29 @@ class IndexingCoordinatorTest {
             )
             assertFalse(h.coordinator.state.value.active)
             assertTrue(h.coordinator.state.value.waitingForCharger)
+            assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFirstIndexUsesAllEligiblePhotosForTheChargingThreshold() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 5
+            h.runner.eligible = 101
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(false)
+
+            h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX)
+            runCurrent()
+
+            assertEquals(
+                101,
+                h.backgroundWait.scheduled
+                    .single()
+                    .pendingCount,
+            )
             assertTrue(h.runner.calls.isEmpty())
         }
 

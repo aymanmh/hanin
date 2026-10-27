@@ -67,6 +67,8 @@ data class IndexingBannerState(
     val queuedTrigger: IndexTrigger? = null,
     /** Slice 9.1: show the "queued" line only when the queued run will actually add work. */
     val queuedVisible: Boolean = false,
+    /** Slice 9.4: "Full library queued" only for a FULL full-scope run. */
+    val queuedFullLibrary: Boolean = false,
     /** Slice 9.2: the banner area renders nothing until real indexing state has been read. */
     val indexingStateKnown: Boolean = false,
     /** Slice 9.2: a run is holding the slot while it waits for the charger. */
@@ -97,6 +99,17 @@ data class IndexingBannerState(
                         escalationPostponed
                 )
 }
+
+/** Slice 9.4: waiting takes priority over every queued line. */
+enum class QueuedBannerText { FULL_LIBRARY, MORE_PHOTOS }
+
+val IndexingBannerState.queuedText: QueuedBannerText?
+    get() =
+        when {
+            waitingForCharger || !queuedVisible -> null
+            queuedFullLibrary -> QueuedBannerText.FULL_LIBRARY
+            else -> QueuedBannerText.MORE_PHOTOS
+        }
 
 data class SimilarSource(
     val id: MediaId,

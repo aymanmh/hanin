@@ -37,6 +37,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
 import io.github.aymanmh.semanticphotosearch.domain.Photo
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
@@ -90,6 +91,7 @@ class SearchViewModel
         private val modelImporter: ModelImporter,
         private val appForeground: AppForegroundState,
         private val reconcileIndex: ReconcileIndex,
+        private val recheckAccess: RecheckAccess,
         private val searchableCount: SearchableCount,
         private val changeModel: ChangeModel,
         @ApplicationContext context: Context,
@@ -135,9 +137,10 @@ class SearchViewModel
         }
 
         /**
-         * Re-checks photo access and the selected set on every resume; a change starts an
-         * `APP_OPEN` run. Also reconciles the index with what MediaStore exposes (patch 8.2, item D):
-         * a revoke purges, a narrowed selection prunes, added photos ask for a run.
+         * Refreshes the visible state and reconciles the index on resume. The app-wide
+         * `RecheckAccess` (app start / permission result) owns the update trigger; Home does not
+         * request a second run from this path (slice 9.4). A revoke purges, a narrowed selection
+         * prunes, and added photos are picked up by the app-wide re-check.
          */
         fun onAppResumed() {
             appForeground.setHomeVisible(true)
@@ -152,6 +155,7 @@ class SearchViewModel
             scope.launch {
                 val beforeAccess = mutableState.value.access
                 val beforeCount = mutableState.value.selectedPhotoCount
+                recheckAccess()
                 refreshAccessAndReconcile()
                 val after = mutableState.value
                 val changed = after.access != beforeAccess || after.selectedPhotoCount != beforeCount
@@ -251,9 +255,6 @@ class SearchViewModel
                 (reconciled as? ReconcileResult.Changed)?.indexingNeeded == true
             if (previousAccess != access || catalogChanged || indexingNeeded) {
                 refreshCounts()
-                if (access != PhotoAccess.NONE) {
-                    coordinator.request(IndexTrigger.APP_OPEN)
-                }
             }
         }
 
@@ -575,7 +576,9 @@ class SearchViewModel
                         samsungDelayHint = state.samsungDelayHint,
                         escalationPostponed = state.escalationPostponed,
                         queuedTrigger = state.queuedTrigger,
-                        queuedVisible = if (state.active) it.banner.queuedVisible else false,
+                        queuedVisible =
+                            if (state.active && !state.waitingForCharger) it.banner.queuedVisible else false,
+                        queuedFullLibrary = it.banner.queuedFullLibrary,
                         waitingForCharger = state.waitingForCharger,
                         waitingPending = state.waitingPending,
                         // A real run/wait is known state even before its first counts land.
@@ -746,6 +749,7 @@ class SearchViewModel
                 if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceAtMost(1f)
             val current = mutableState.value
             val activeAccess = quietly { runStore.lastAccessLevel() }
+            val activeEligible = if (activeAccess == null) null else quietly { runStore.lastEligibleCount() }
             val currentEligible =
                 (
                     current.folders.sumOf { it.photoCount } -
@@ -753,13 +757,14 @@ class SearchViewModel
                             .filter { it.bucketId in current.excludedBucketIds }
                             .sumOf { it.photoCount }
                 ).coerceAtLeast(0)
-            val queuedVisible =
-                queuedRunVisible(
+            val queuedLine =
+                queuedRunLine(
                     active = current.banner.active,
+                    waiting = current.banner.waitingForCharger,
+                    access = current.access,
                     queued = current.banner.queuedTrigger,
                     activeAccess = activeAccess,
-                    currentAccess = current.access,
-                    activeEligible = eligible,
+                    activeEligible = activeEligible,
                     currentEligible = currentEligible,
                 )
             mutableState.update {
@@ -781,7 +786,8 @@ class SearchViewModel
                             excluded = counts.excluded,
                             eligible = eligible,
                             indexedFraction = fraction,
-                            queuedVisible = queuedVisible,
+                            queuedVisible = queuedLine.visible,
+                            queuedFullLibrary = queuedLine.fullLibrary,
                             indexingStateKnown = true,
                         ),
                 )

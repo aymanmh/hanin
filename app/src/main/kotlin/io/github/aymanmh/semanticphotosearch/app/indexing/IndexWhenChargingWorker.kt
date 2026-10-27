@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.indexing
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -14,8 +15,13 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import io.github.aymanmh.semanticphotosearch.data.index.BackgroundIndexWait
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
+import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
+import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
@@ -30,6 +36,10 @@ class IndexWhenChargingWorker
         @Assisted appContext: Context,
         @Assisted params: WorkerParameters,
         private val coordinator: IndexingCoordinator,
+        private val runner: IndexingRunner,
+        private val backgroundWait: BackgroundIndexWait,
+        private val searchableCount: SearchableCount,
+        private val vectorIndex: VectorIndex,
     ) : CoroutineWorker(appContext, params) {
         override suspend fun doWork(): Result {
             val trigger =
@@ -46,8 +56,53 @@ class IndexWhenChargingWorker
                 }
             }
             Timber.i("Indexing charging work fired: trigger=%s pending=%d", trigger, pending)
-            coordinator.requestAndAwait(trigger, fromBackgroundWait = true)
+            val completed =
+                withTimeoutOrNull(INDEX_WORK_BUDGET_MS) {
+                    coordinator.requestAndAwait(
+                        trigger,
+                        fromBackgroundWait = true,
+                        runInWorker = true,
+                    )
+                }
+            if (completed == null) {
+                val remaining =
+                    try {
+                        runner.pendingCount()
+                    } catch (_: Exception) {
+                        0
+                    }
+                Timber.i(
+                    "Indexing charging work continuing: trigger=%s remaining=%d",
+                    trigger,
+                    remaining,
+                )
+                if (remaining > 0) {
+                    backgroundWait.continueAfterCurrent(trigger, remaining)
+                }
+            } else if (completed) {
+                val progress = coordinator.progress.value
+                if (shouldNotifyCompletion(trigger, progress?.phase)) {
+                    runCatching {
+                        val searchable = searchableCount() ?: vectorIndex.count()
+                        applicationContext
+                            .getSystemService(NotificationManager::class.java)
+                            ?.notify(
+                                IndexingNotifications.DONE_NOTIFICATION_ID,
+                                IndexingNotifications.completion(
+                                    applicationContext,
+                                    searchable = searchable,
+                                    newPhotos = progress?.total ?: 0,
+                                ),
+                            )
+                    }.onFailure { Timber.w(it, "Charging work could not post the completion notification") }
+                }
+            }
             return Result.success()
+        }
+
+        private companion object {
+            /** Below WorkManager's 10-minute execution limit; the checkpoint is one batch. */
+            const val INDEX_WORK_BUDGET_MS = 8 * 60 * 1000L
         }
 
         private fun foregroundInfo(): ForegroundInfo {

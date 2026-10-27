@@ -22,6 +22,9 @@ import javax.inject.Singleton
 interface IndexingRunner {
     suspend fun pendingCount(): Int
 
+    /** All eligible photos, regardless of what is already indexed; drives FIRST_INDEX/REINDEX. */
+    suspend fun eligibleCount(): Int
+
     /** Cheap permission check, used for the backend log line (patch 8.2, item E). */
     fun accessLevel(): PhotoAccess
 
@@ -39,6 +42,8 @@ class RunIndexingRunner
         private val catalog: PhotoCatalog,
     ) : IndexingRunner {
         override suspend fun pendingCount(): Int = runIndexing.pendingCount()
+
+        override suspend fun eligibleCount(): Int = runIndexing.eligibleCount()
 
         override fun accessLevel(): PhotoAccess = catalog.accessLevel()
 

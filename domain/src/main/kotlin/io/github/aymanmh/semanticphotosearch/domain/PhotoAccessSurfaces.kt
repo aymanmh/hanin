@@ -18,7 +18,6 @@ enum class PhotoAccessSubtitle {
  */
 data class PhotoAccessSurfaces(
     val introCard: Boolean = false,
-    val scopeHint: Boolean = false,
     val resultsFooter: Boolean = false,
     val resultsEmpty: Boolean = false,
     val zeroAccess: Boolean = false,
@@ -26,7 +25,7 @@ data class PhotoAccessSurfaces(
 )
 
 /**
- * The one pure decision behind the Home intro card, the scope hint, the Results footer or empty
+ * The one pure decision behind the Home intro card, the Results footer or empty
  * state, the zero-access state and the Settings subtitle (U-PA).
  *
  * [resultCount] is null on Home and non-null on Results. [selectedPhotoCount] is meaningful only
@@ -56,7 +55,6 @@ fun photoAccessSurfaces(
     val onResults = resultCount != null
     return PhotoAccessSurfaces(
         introCard = !onResults && !introDismissed,
-        scopeHint = true,
         resultsFooter = onResults && resultCount > 0,
         resultsEmpty = onResults && resultCount == 0,
         settingsSubtitle = subtitle,

@@ -11,146 +11,175 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * U-WORK (slice 9.1): the "queued" line is derived from the active run's stored diff scope, not
- * from the mere presence of a deferred trigger. Covers access upgrade alone, exclusion alone, both
- * in either order, and both while idle.
- */
+/** U-WORK (slice 9.4): the complete queued-line decision table. */
 class QueuedRunTest {
+    private fun line(
+        active: Boolean = true,
+        waiting: Boolean = false,
+        access: PhotoAccess = PhotoAccess.FULL,
+        queued: IndexTrigger? = IndexTrigger.APP_OPEN,
+        activeAccess: PhotoAccess? = PhotoAccess.PARTIAL,
+        activeEligible: Int? = 5,
+        currentEligible: Int = 10,
+    ): QueuedLine = queuedRunLine(active, waiting, access, queued, activeAccess, activeEligible, currentEligible)
+
     @Test
-    fun idleNeverShowsTheQueuedLine() {
-        assertFalse(
-            queuedRunVisible(
-                active = false,
-                queued = IndexTrigger.APP_OPEN,
-                activeAccess = PhotoAccess.PARTIAL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 10,
-                currentEligible = 100,
-            ),
-        )
+    fun idleNeverShowsTheLine() {
+        assertFalse(line(active = false).visible)
     }
 
     @Test
-    fun aDeferredServiceRunAlwaysQueues() {
-        assertTrue(
-            queuedRunVisible(
-                active = true,
+    fun waitingNeverShowsTheQueuedLine() {
+        assertFalse(line(waiting = true, access = PhotoAccess.PARTIAL).visible)
+        assertFalse(line(waiting = true, access = PhotoAccess.FULL, queued = IndexTrigger.REINDEX).visible)
+    }
+
+    @Test
+    fun runningFullFirstIndexWithAChangedScopeShowsFullLibrary() {
+        val result = line(access = PhotoAccess.FULL, queued = IndexTrigger.FIRST_INDEX)
+        assertTrue(result.visible)
+        assertTrue(result.fullLibrary)
+    }
+
+    @Test
+    fun runningFullFirstIndexWithTheSameScopeShowsNothing() {
+        val result =
+            line(
+                access = PhotoAccess.FULL,
                 queued = IndexTrigger.FIRST_INDEX,
                 activeAccess = PhotoAccess.FULL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 100,
-                currentEligible = 100,
-            ),
-        )
-        assertTrue(
-            queuedRunVisible(
-                active = true,
-                queued = IndexTrigger.REINDEX,
-                activeAccess = PhotoAccess.PARTIAL,
-                currentAccess = PhotoAccess.PARTIAL,
                 activeEligible = 10,
                 currentEligible = 10,
-            ),
-        )
+            )
+        assertFalse(result.visible)
     }
 
     @Test
-    fun anAccessUpgradeQueuesOnlyWhenTheActiveRunSawLimitedAccess() {
-        assertTrue(
-            queuedRunVisible(
-                active = true,
+    fun runningPartialFirstIndexUsesNeutralWording() {
+        val result =
+            line(
+                access = PhotoAccess.PARTIAL,
+                queued = IndexTrigger.FIRST_INDEX,
+                activeAccess = PhotoAccess.PARTIAL,
+                activeEligible = 5,
+                currentEligible = 8,
+            )
+        assertTrue(result.visible)
+        assertFalse(result.fullLibrary)
+    }
+
+    @Test
+    fun runningFullReindexShowsFullLibrary() {
+        val result = line(access = PhotoAccess.FULL, queued = IndexTrigger.REINDEX)
+        assertTrue(result.visible)
+        assertTrue(result.fullLibrary)
+    }
+
+    @Test
+    fun runningPartialReindexUsesNeutralWording() {
+        val result = line(access = PhotoAccess.PARTIAL, queued = IndexTrigger.REINDEX)
+        assertTrue(result.visible)
+        assertFalse(result.fullLibrary)
+    }
+
+    @Test
+    fun runningFullUpdateShowsNeutralWording() {
+        val result =
+            line(
+                access = PhotoAccess.FULL,
                 queued = IndexTrigger.APP_OPEN,
                 activeAccess = PhotoAccess.PARTIAL,
-                currentAccess = PhotoAccess.FULL,
+                activeEligible = 5,
+                currentEligible = 10,
+            )
+        assertTrue(result.visible)
+        assertFalse(result.fullLibrary)
+    }
+
+    @Test
+    fun runningPartialUpdateShowsNeutralWording() {
+        val result =
+            line(
+                access = PhotoAccess.PARTIAL,
+                queued = IndexTrigger.PERIODIC,
+                activeAccess = PhotoAccess.PARTIAL,
+                activeEligible = 5,
+                currentEligible = 8,
+            )
+        assertTrue(result.visible)
+        assertFalse(result.fullLibrary)
+    }
+
+    @Test
+    fun anUpdateWithTheSameScopeShowsNothing() {
+        val result =
+            line(
+                access = PhotoAccess.FULL,
+                queued = IndexTrigger.APP_OPEN,
+                activeAccess = PhotoAccess.FULL,
                 activeEligible = 10,
                 currentEligible = 10,
-            ),
-        )
-        assertFalse(
-            queuedRunVisible(
-                active = true,
-                queued = IndexTrigger.APP_OPEN,
-                activeAccess = PhotoAccess.FULL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 10,
-                currentEligible = 10,
-            ),
-        )
+            )
+        assertFalse(result.visible)
     }
 
     @Test
-    fun anExclusionQueuesOnlyWhenTheActiveRunSawTheOldEligibleSet() {
-        assertTrue(
-            queuedRunVisible(
-                active = true,
-                queued = IndexTrigger.APP_OPEN,
-                activeAccess = PhotoAccess.FULL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 100,
-                currentEligible = 97,
-            ),
-        )
-        assertFalse(
-            queuedRunVisible(
-                active = true,
-                queued = IndexTrigger.APP_OPEN,
-                activeAccess = PhotoAccess.FULL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 97,
-                currentEligible = 97,
-            ),
-        )
+    fun noneAccessShowsNothing() {
+        assertFalse(line(access = PhotoAccess.NONE, activeAccess = PhotoAccess.NONE).visible)
     }
 
     @Test
-    fun bothChangesQueueIfEitherPartIsNotYetInTheRun() {
-        // Upgrade first, then exclusion: the run saw limited access.
-        assertTrue(
-            queuedRunVisible(
-                active = true,
+    fun theLimitedAccessFirstIndexReproShowsNothing() {
+        // Fresh grant: the active first index starts at PARTIAL/5; the deferred APP_OPEN would add
+        // no work, so the old "full library queued" line was wrong.
+        val result =
+            line(
+                access = PhotoAccess.PARTIAL,
                 queued = IndexTrigger.APP_OPEN,
                 activeAccess = PhotoAccess.PARTIAL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 10,
-                currentEligible = 97,
-            ),
-        )
-        // Exclusion first, then upgrade: the run saw full access but the old eligible set.
-        assertTrue(
-            queuedRunVisible(
-                active = true,
-                queued = IndexTrigger.APP_OPEN,
-                activeAccess = PhotoAccess.FULL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 100,
-                currentEligible = 97,
-            ),
-        )
-        // The run already picked up both: this is the reported false message.
-        assertFalse(
-            queuedRunVisible(
-                active = true,
-                queued = IndexTrigger.APP_OPEN,
-                activeAccess = PhotoAccess.FULL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 97,
-                currentEligible = 97,
-            ),
-        )
+                activeEligible = 5,
+                currentEligible = 5,
+            )
+        assertFalse(result.visible)
     }
 
     @Test
-    fun bothChangesWhileIdleDoNotQueue() {
-        assertFalse(
-            queuedRunVisible(
-                active = false,
+    fun theReselectionReproShowsNeutralWordingOnly() {
+        // The active run recorded the old 5-photo scope; reselection adds 3, so a second run
+        // follows and the line is neutral in PARTIAL.
+        val result =
+            line(
+                access = PhotoAccess.PARTIAL,
                 queued = IndexTrigger.APP_OPEN,
                 activeAccess = PhotoAccess.PARTIAL,
-                currentAccess = PhotoAccess.FULL,
-                activeEligible = 10,
-                currentEligible = 97,
-            ),
-        )
+                activeEligible = 5,
+                currentEligible = 8,
+            )
+        assertTrue(result.visible)
+        assertFalse(result.fullLibrary)
+    }
+
+    @Test
+    fun reselectionAndExclusionChangeShareTheUpdateRule() {
+        for (trigger in listOf(IndexTrigger.APP_OPEN, IndexTrigger.PERIODIC, IndexTrigger.RETRY_SKIPPED)) {
+            assertTrue(
+                line(
+                    access = PhotoAccess.FULL,
+                    queued = trigger,
+                    activeAccess = PhotoAccess.FULL,
+                    activeEligible = 100,
+                    currentEligible = 97,
+                ).visible,
+            )
+            assertFalse(
+                line(
+                    access = PhotoAccess.FULL,
+                    queued = trigger,
+                    activeAccess = PhotoAccess.FULL,
+                    activeEligible = 97,
+                    currentEligible = 97,
+                ).visible,
+            )
+        }
     }
 }

@@ -31,8 +31,7 @@ fun chargingWaitMode(inForeground: Boolean): ChargingWaitMode = if (inForeground
  *
  * - Setting off → run now, exactly as before.
  * - "Index now" is a one-shot override for the waiting run only.
- * - FIRST_INDEX and REINDEX wait for charging when the setting is on.
- * - Incremental updates wait only above [CHARGING_THRESHOLD].
+ * - Every trigger waits only above [CHARGING_THRESHOLD]; at or below it runs immediately.
  */
 fun chargingDecision(
     trigger: IndexTrigger,
@@ -42,17 +41,9 @@ fun chargingDecision(
     indexNow: Boolean = false,
 ): ChargingDecision {
     if (!updatesOnlyWhileCharging || charging || indexNow) return ChargingDecision.RUN_NOW
-    return when (trigger) {
-        IndexTrigger.FIRST_INDEX, IndexTrigger.REINDEX -> {
-            ChargingDecision.WAIT_FOR_CHARGER
-        }
-
-        IndexTrigger.APP_OPEN, IndexTrigger.PERIODIC, IndexTrigger.RETRY_SKIPPED -> {
-            if (pendingCount > CHARGING_THRESHOLD) {
-                ChargingDecision.WAIT_FOR_CHARGER
-            } else {
-                ChargingDecision.RUN_NOW
-            }
-        }
+    return if (pendingCount > CHARGING_THRESHOLD) {
+        ChargingDecision.WAIT_FOR_CHARGER
+    } else {
+        ChargingDecision.RUN_NOW
     }
 }

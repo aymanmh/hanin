@@ -13,7 +13,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Per-index-key scoring thresholds (`spec.md` §5.4). Only the 70-token key is calibrated; 140
+ * Per-index-key scoring thresholds (`spec.md` §5.4), including the minimum score floor. Only the
+ * 70-token key is calibrated; 140
  * tokens stays uncalibrated until E-2 (§10 rule 6). Any other key gets the defaults with a warning
  * that names the index key and nothing else, so a model change cannot silently reuse stale numbers.
  */

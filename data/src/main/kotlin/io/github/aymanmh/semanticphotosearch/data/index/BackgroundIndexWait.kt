@@ -28,4 +28,10 @@ interface BackgroundIndexWait {
     )
 
     fun cancel()
+
+    /** Appends a continuation of the current worker run; same unique name/constraint. */
+    fun continueAfterCurrent(
+        trigger: IndexTrigger,
+        pendingCount: Int,
+    )
 }

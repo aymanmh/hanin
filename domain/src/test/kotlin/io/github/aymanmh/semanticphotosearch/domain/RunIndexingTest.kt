@@ -23,6 +23,36 @@ import java.io.IOException
 
 class RunIndexingTest {
     @Test
+    fun theScopeIsRecordedBeforeModelLoadingStarts() =
+        runTest {
+            val env = environment(photos = (1L..3L).map { photo(it) })
+            var seenWhileLoading = false
+            launch {
+                env.runIndexing.run(IndexTrigger.FIRST_INDEX, BackendKind.CPU).collect { progress ->
+                    if (progress.phase == IndexPhase.LOADING_MODEL) {
+                        seenWhileLoading = true
+                        assertEquals(3, env.runStore.eligible)
+                        assertEquals(PhotoAccess.FULL, env.runStore.access)
+                        throw CancellationException("scope recorded")
+                    }
+                }
+            }.join()
+
+            assertTrue(seenWhileLoading)
+        }
+
+    @Test
+    fun theModelLoadPhaseComesBeforeIndexing() =
+        runTest {
+            val env = environment(photos = listOf(photo(1)))
+
+            val phases = env.runForTest().map { it.phase }
+
+            assertTrue(phases.indexOf(IndexPhase.LOADING_MODEL) >= 0)
+            assertTrue(phases.indexOf(IndexPhase.LOADING_MODEL) < phases.indexOf(IndexPhase.INDEXING))
+        }
+
+    @Test
     fun upsertsHappenInBatchesOfSixteen() =
         runTest {
             val env = environment(photos = (1L..20L).map { photo(it) })
@@ -55,6 +85,31 @@ class RunIndexingTest {
 
             assertEquals(listOf(16), env.index.upsertCalls.map { it.size })
             assertEquals(16, env.index.count())
+        }
+
+    @Test
+    fun aCancelledRunResumesFromItsCheckpointWithoutWiping() =
+        runTest {
+            val env = environment(photos = (1L..20L).map { photo(it) })
+            val job =
+                launch {
+                    env.runIndexing.run(IndexTrigger.FIRST_INDEX, BackendKind.CPU).collect { progress ->
+                        if (progress.phase == IndexPhase.INDEXING && progress.done == 18) {
+                            throw CancellationException("worker budget reached")
+                        }
+                    }
+                }
+            job.join()
+
+            assertEquals(16, env.index.count())
+            val resetsAfterStart = env.index.resetCalls.size
+
+            val second = env.runIndexing.run(IndexTrigger.REINDEX, BackendKind.CPU).toList()
+
+            assertEquals(20, env.index.count())
+            assertEquals(IndexPhase.DONE, second.last().phase)
+            assertEquals(resetsAfterStart, env.index.resetCalls.size)
+            assertEquals(listOf(16, 4), env.index.upsertCalls.map { it.size })
         }
 
     @Test

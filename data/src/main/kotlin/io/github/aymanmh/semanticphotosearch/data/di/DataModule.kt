@@ -47,6 +47,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ChargingState
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
+import io.github.aymanmh.semanticphotosearch.domain.IndexReconciler
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
@@ -54,6 +55,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
 import io.github.aymanmh.semanticphotosearch.domain.ScoringConfigProvider
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
@@ -73,6 +75,10 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindModelFiles(impl: ModelFilesImpl): ModelFiles
+
+    @Binds
+    @Singleton
+    abstract fun bindIndexReconciler(impl: ReconcileIndex): IndexReconciler
 }
 
 @Module

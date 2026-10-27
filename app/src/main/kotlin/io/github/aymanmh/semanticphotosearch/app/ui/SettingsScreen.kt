@@ -76,6 +76,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoAccessResult() }
     var photoAccessOpen by remember { mutableStateOf(false) }
+    var allowAllOpen by remember { mutableStateOf(false) }
     var foldersOpen by remember { mutableStateOf(false) }
 
     val permissionState =
@@ -214,6 +215,13 @@ fun SettingsScreen(
                 requestPhotoAccess()
             },
             onAllowAll = requestPhotoAccess,
+            onExplainAllowAll = { allowAllOpen = true },
+        )
+    }
+    if (allowAllOpen) {
+        AllowAllExplainerSheet(
+            onDismiss = { allowAllOpen = false },
+            onOpenSettings = { openAppSettings(context) },
         )
     }
     if (foldersOpen) {

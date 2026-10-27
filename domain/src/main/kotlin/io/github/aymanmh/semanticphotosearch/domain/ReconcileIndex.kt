@@ -51,6 +51,11 @@ internal fun reconcilePlan(
     return ReconcilePlan(removed = removed, indexingNeeded = needsIndexing, purgeAll = false)
 }
 
+/** Testable seam for the permission-result re-check (slice 9.4). */
+fun interface IndexReconciler {
+    suspend operator fun invoke(): ReconcileResult
+}
+
 /** Outcome of [ReconcileIndex]; `Unavailable` leaves everything untouched after a failed query. */
 sealed interface ReconcileResult {
     data object NoChange : ReconcileResult
@@ -115,11 +120,11 @@ class ReconcileIndex
         private val embedderFactory: EmbedderFactory,
         private val settings: SettingsRepository,
         private val clock: Clock,
-    ) {
+    ) : IndexReconciler {
         /** One suspicious exposure is not enough; a rescan usually settles within this window. */
         private var firstSuspiciousAtMs: Long? = null
 
-        suspend operator fun invoke(): ReconcileResult {
+        override suspend operator fun invoke(): ReconcileResult {
             val access = catalog.accessLevel()
             val indexed = vectorIndex.indexedGenerations()
             if (access == PhotoAccess.NONE) {

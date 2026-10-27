@@ -24,6 +24,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 2.8 (2026-10-25, slice 7 planning):** Viewer details (§4.5): snapshot of the results, runtime version in use (not stored), missing-file checks on open and resume, error logging without messages. Two decision-log entries.
 >
 > **Rev. 3.1 (2026-10-25, slice 7 closed):** D-10 passed. The Viewer's top bar has no title (§4.5, patch 7.1). Patch 7.2 fixed a race in the coordinator tests (test-only). Three decision-log entries: Viewer title, Compose keys, deterministic coroutine tests. Next: slice 8.
+>
+> **Rev. 3.2 (2026-10-27, slice 9.4):** one size-based charging rule (all triggers wait only above 100 pending, §4.7); minimum score 0.58 and the reachable no-match state (§5.4); the top "Searching N selected photos · Manage" line is removed; the allow-all explainer sheet; model-loading phases; the queued-line table; app-wide access re-check; worker continuation for `index_when_charging`.
 
 ## Document set
 
@@ -116,7 +118,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Both orientations, adaptive grid columns.
 - English only, all strings in resources (translation-ready). Material accessibility defaults.
 - Search works on a partial index (including during the first bulk index) with an "X% indexed" notice. Indexing runs newest first, so recent photos become searchable first.
-- Android 14+ "selected photos only": lighter surfaces instead of a warning banner. Copy always says "selected photos" and never "N of M": a neutral intro card on Home (dismissible), a scope hint on Home and Results, an end-of-results nudge, and a zero-access state. The Settings row always shows the current state. See §4.3, §4.4 and §4.7.
+- Android 14+ "selected photos only": lighter surfaces instead of a warning banner. Copy always says "selected photos" and never "N of M": a neutral intro card on Home (dismissible), an end-of-results nudge, and a zero-access state. The Settings row always shows the current state. See §4.3, §4.4 and §4.7.
 - Model missing: search and indexing are disabled with a **Download model** / **Import from file** action; the index is kept (`runtime-behaviour.md` §5.4). A search returns the model-missing state, never an empty result that looks like "no matches".
 - Screen changes are instantaneous: no navigation animation, and the window background follows light/dark so no flash leaks between screens. Home's banner/intro/history area renders nothing until its state has really loaded, and the Home ViewModel survives navigation to Settings/Advanced/About and back.
 
@@ -137,7 +139,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - The search-bar placeholder is always the normal "Describe a photo…"; it is a single line with an ellipsis and never says "Search your N selected photos". Limited-scope messaging stays in the intro card and the Results footer.
 - **No photo grid on Home.** (The original plan had a "recent grid"; dropped for the search-centric shell. The system gallery already does that.)
 - Excluded folders are a Settings concern: Home and Results do not show exclusion hints.
-- Collapsible indexing banner: progress, ETA or pause reason. Expanded, it shows the status details (there is no separate Status screen):
+- Collapsible indexing banner: progress, ETA or pause reason. Before indexing it shows "Loading model…" and, for GPU, "Preparing GPU…"; both are indeterminate, so it never sits at a determinate 0. Expanded, it shows the status details (there is no separate Status screen):
   - indexed / pending / skipped / excluded counts. *Excluded* is the number of photos in excluded folders at the last diff. *Pending* is total − done while a run is active, otherwise eligible − indexed − skipped, never below 0
   - backend and speed
   - current thermal state (a warm phone starts slower)
@@ -156,7 +158,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Long-press enters multi-select: Share (any number of photos), Open with (one photo only; `ACTION_VIEW` takes a single item).
 - "Find similar" in each photo's menu reuses this screen, with the source photo as a thumbnail chip in the search bar; filters apply. Disabled for photos not yet indexed.
 - **Filter persistence**: filters stay while the user edits or retypes the query. They reset on: back to Home, clearing with ×, tapping a recent search, or starting "find similar".
-- **Partial access:** a header line "Searching N selected photos · **Manage**" (Manage opens the photo-access sheet). With results, a footnote after the last item: "Not finding it? You're searching N selected photos." with **Add photos**. With no results: "No matches in your N selected photos." with **Add photos** / **Allow all**. Never dismissible.
+- **Partial access:** no top scope line (removed in 9.4). With results, a footnote after the last item: "Not finding it? You're searching N selected photos." with **Add photos**. With no results: "No matches in your N selected photos." with **Add photos** / **Allow all**. Never dismissible.
 - **Scroll:** a new result set — text search, filter change or find similar — starts the grid at the top, whatever the previous scroll position. A configuration change or a recomposition of the same result set does not move it.
 - **Match scores:** Advanced can draw a "Match N.NN" label on each result thumbnail (`showMatchScores`, off by default). File-name matches show none. This works in every build.
 
@@ -172,21 +174,22 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes, including a first index that was interrupted and resumed (§6.5). Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
 
 ### 4.7 Settings
-- Photo access: current state (All photos / N selected photos / No photos). The access level comes only from the system permission, never from exclusions or index counts. Tap opens the photo-access sheet:
+- Photo access: current state (All photos / N selected photos / No photos). The access level comes only from the system permission, never from exclusions or index counts. The permission result and every app resume re-check access app-wide (not only on Home), so a reselection made from Settings starts indexing while Settings is still visible and the row updates immediately. Tap opens the photo-access sheet:
   - **FULL:** "All photos are available to search." and at most a link to the app's system permission settings. No change-selection or allow-all action.
-  - **PARTIAL:** the current selection, **Add or change selected photos** (requests `READ_MEDIA_VISUAL_USER_SELECTED` plus `READ_MEDIA_IMAGES`, showing the system multi-select), and **Allow access to all photos**, which always opens the app's permission settings with "Choose Photos and videos → Allow all". Re-requesting the permission cannot show an allow-all dialog in this state.
-  - **NONE:** the normal permission request; when permanently denied, the app's system settings instead.
+  - **PARTIAL:** the current selection, **Add or change selected photos** (requests `READ_MEDIA_VISUAL_USER_SELECTED` plus `READ_MEDIA_IMAGES`, showing the system multi-select), and **Allow access to all photos**, which first shows the explainer sheet and then opens the app's permission settings with "Choose Photos and videos → Allow all". Re-requesting the permission cannot show an allow-all dialog in this state.
+  - **NONE:** the normal permission request; when permanently denied, the small allow-all explainer sheet instead.
+  - In PARTIAL and NONE with permanent denial, **Allow all** first opens a small sheet with "Permissions → Photos and videos → Allow all", **Open settings** (`ACTION_APPLICATION_DETAILS_SETTINGS`) and Cancel. In NONE, not permanently denied, the normal system permission dialog is used with no sheet. The same rule applies from the Home intro card, zero-access state, the no-match state and the Settings sheet.
 - Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The sheet opens at full height and its LazyColumn scrolls every folder, including 45+; each row shows the folder name and photo count.
 - Search history: toggle, clear.
 - Storage used (model, index).
 - Retry skipped photos.
 - **Advanced**, behind a clear warning:
   - **Index status** (read-only, all builds): photo access, photos in library, photos indexed, database rows, skipped, pending, current state, progress, backend and pause reason.
-  - **Index large batches only while charging** (default on): "Small updates still run right away". FIRST_INDEX and REINDEX wait for the charger; an incremental update waits only above 100 pending photos. At or below 100 it runs immediately. In the foreground the in-app banner shows "Waiting for charger · N photos" with **Index now**; plugging in starts it. With no visible UI the wait becomes a charging-constrained one-shot, so no service, worker or notification stays up; the banner reappears when the app is foreground. **Index now**, an in-app plug-in run, turning the setting off, `ChangeModel`, Clear index and Delete model cancel the pending wait. Unplugging after the run starts does not stop it.
+  - **Index large batches only while charging** (default on): "Small batches still run right away". Every trigger, including FIRST_INDEX and REINDEX, waits only above 100 pending photos; at or below 100 it runs immediately. Pending for FIRST_INDEX/REINDEX is all eligible photos; for an update it is new/changed photos. In the foreground the in-app banner shows "Waiting for charger · N photos" with **Index now**; plugging in starts it. With no visible UI the wait becomes a charging-constrained one-shot, so no service, worker or notification stays up; the banner reappears when the app is foreground. **Index now**, an in-app plug-in run, turning the setting off, `ChangeModel`, Clear index and Delete model cancel the pending wait. Unplugging after the run starts does not stop it.
   - Backend: Auto / GPU / CPU. Auto = GPU for the bulk index, CPU otherwise.
   - Quality: 70 / 140 vision tokens (default 70). Changing it wipes and rebuilds the index; 140 roughly doubles the time (~5 h per 10k photos on the S22, estimated from the measured ~2.5 h at 70) and helps with small text in scenes. The warning says so.
   - **Clear index**, with a confirmation. It is destructive, so it sits behind the same warning gate.
-  - **Show match scores** (default off): "Shows how closely each result matches the search". It is available in every build.
+  - **Show match scores** (default off): "Shows how closely each result matches the search". It is available in every build. Every Advanced row uses the same `ListItem` padding as main Settings, so text starts at the same x in portrait, landscape and large font.
   - **Model management**: download/replace the model, import from a file, delete the model (with confirmation). The model-missing banner on Home is unchanged.
 - No LAN settings. No in-app update check (Obtainium handles updates).
 
@@ -235,7 +238,7 @@ Scores are cosine similarities. Observed with 70 tokens on the private eval set:
 | Typical (most) | ~0.70 | Smooth slide (0.7x, 0.6x, 0.5x) |
 | Generic ("traffic") | 0.66–0.69 | Relevant results below 0.70 |
 
-Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much lower; below 0.60 it is irrelevant.
+Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much lower; below 0.60 it is irrelevant. Text search hides semantic results below **0.58** (`ScoringConfig.minScore`); if none remain, the no-match state is shown. The floor is part of the per-index-key config next to the model/quantization key and is not user-editable. Find similar does not apply it.
 
 - **Rule:** `divider = max(FLOOR, best − GAP)`. Starting values **FLOOR 0.64, GAP 0.09** (calibrate in 0.08–0.10).
   - Specific, best 0.82 → line near 0.73 (catches the cliff). Typical, best 0.70 → 0.64. Generic, best 0.69 → 0.64, so 0.66–0.69 stay above.
@@ -296,7 +299,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Service runs and app-open runs pause in place and resume by themselves. Background worker runs stop instead; the next app open or periodic run continues the work.
 
 ### 6.8 Updates
-- On app open, plus a periodic WorkManager job (every 6 h; charging + idle by default), on CPU.
+- On app open, plus a periodic WorkManager job (every 6 h; no WorkManager charging constraint — the size-based charging gate decides), on CPU.
 - More than 50 photos → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** (The threshold was set for ~5 s/photo CPU. D-6c confirmed that a CPU run in the background still takes ~5–6 s/photo on 0.18.1, so 500 photos ≈ 45–50 min; 500 stays.) An `APP_OPEN` run starts at ~1.1 s/photo while the app is visible and slows ~5x once the user leaves it.
 - A periodic run with nothing to embed still runs its diff, so deletions and folder exclusions are applied without opening the app (patch 6.6).
 - One run at a time; extra triggers are dropped, and each drop is logged with its reason.
@@ -323,7 +326,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Variants:
   - **debug**.
   - **release**: R8 code and resource shrinking; keep rules for LiteRT-LM.
-  - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release; includes the dev tools. The match-score overlay, index-status section and model-management strings are in release too; other dev-tools strings stay in debug/benchmark.
+  - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release; includes the dev tools. The match-score overlay, index-status section, model-management, queued-line, allow-all explainer and loading-phase strings are in release too; other dev-tools strings stay in debug/benchmark.
 - Libraries: Hilt, Navigation 3, Room (platform SQLite), DataStore, WorkManager, Coil 3, Telephoto, OkHttp, Coroutines/Flow, LiteRT-LM, Timber. Nothing else without a spec change.
 
 ### 8.2 Quality

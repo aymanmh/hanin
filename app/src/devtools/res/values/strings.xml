@@ -99,6 +99,8 @@
     <string name="devtools_index_counts_pending_unknown">Indexed: %1$d · Skipped: %2$d · Pending: —</string>
     <string name="devtools_index_phase">Phase: %1$s</string>
     <string name="devtools_index_phase_diffing">checking photos</string>
+    <string name="devtools_index_phase_loading">loading model</string>
+    <string name="devtools_index_phase_preparing_gpu">preparing GPU</string>
     <string name="devtools_index_phase_indexing">indexing</string>
     <string name="devtools_index_phase_paused">paused</string>
     <string name="devtools_index_phase_switching">switching backend</string>

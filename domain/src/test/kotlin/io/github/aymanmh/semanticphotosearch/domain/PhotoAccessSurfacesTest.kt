@@ -13,11 +13,10 @@ import org.junit.Test
 /** U-PA: the pure limited-access presentation rules. */
 class PhotoAccessSurfacesTest {
     @Test
-    fun partialWithSelectedPhotosShowsIntroAndScopeHint() {
+    fun partialWithSelectedPhotosShowsIntro() {
         val surfaces = photoAccessSurfaces(PhotoAccess.PARTIAL, selectedPhotoCount = 5, introDismissed = false, resultCount = null)
 
         assertTrue(surfaces.introCard)
-        assertTrue(surfaces.scopeHint)
         assertFalse(surfaces.resultsFooter)
         assertFalse(surfaces.resultsEmpty)
         assertFalse(surfaces.zeroAccess)
@@ -25,11 +24,10 @@ class PhotoAccessSurfacesTest {
     }
 
     @Test
-    fun dismissedIntroLeavesOnlyTheScopeHint() {
+    fun dismissedIntroHidesTheIntro() {
         val surfaces = photoAccessSurfaces(PhotoAccess.PARTIAL, selectedPhotoCount = 5, introDismissed = true, resultCount = null)
 
         assertFalse(surfaces.introCard)
-        assertTrue(surfaces.scopeHint)
         assertFalse(surfaces.zeroAccess)
     }
 
@@ -39,13 +37,11 @@ class PhotoAccessSurfacesTest {
         assertTrue(empty.resultsEmpty)
         assertFalse(empty.resultsFooter)
         assertFalse(empty.introCard)
-        assertTrue(empty.scopeHint)
 
         val results = photoAccessSurfaces(PhotoAccess.PARTIAL, selectedPhotoCount = 5, introDismissed = false, resultCount = 12)
         assertTrue(results.resultsFooter)
         assertFalse(results.resultsEmpty)
         assertFalse(results.introCard)
-        assertTrue(results.scopeHint)
     }
 
     @Test
@@ -53,7 +49,6 @@ class PhotoAccessSurfacesTest {
         val none = photoAccessSurfaces(PhotoAccess.NONE, selectedPhotoCount = 0, introDismissed = false, resultCount = null)
         assertTrue(none.zeroAccess)
         assertFalse(none.introCard)
-        assertFalse(none.scopeHint)
         assertFalse(none.resultsFooter)
         assertFalse(none.resultsEmpty)
         assertEquals(PhotoAccessSubtitle.NO_PHOTOS, none.settingsSubtitle)
@@ -61,7 +56,6 @@ class PhotoAccessSurfacesTest {
         val partialEmpty = photoAccessSurfaces(PhotoAccess.PARTIAL, selectedPhotoCount = 0, introDismissed = false, resultCount = null)
         assertTrue(partialEmpty.zeroAccess)
         assertFalse(partialEmpty.introCard)
-        assertFalse(partialEmpty.scopeHint)
         assertEquals(PhotoAccessSubtitle.NO_PHOTOS, partialEmpty.settingsSubtitle)
     }
 
@@ -70,7 +64,6 @@ class PhotoAccessSurfacesTest {
         val surfaces = photoAccessSurfaces(PhotoAccess.FULL, selectedPhotoCount = 0, introDismissed = false, resultCount = 0)
 
         assertFalse(surfaces.introCard)
-        assertFalse(surfaces.scopeHint)
         assertFalse(surfaces.resultsFooter)
         assertFalse(surfaces.resultsEmpty)
         assertFalse(surfaces.zeroAccess)

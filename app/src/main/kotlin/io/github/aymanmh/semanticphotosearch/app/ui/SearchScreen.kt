@@ -129,12 +129,13 @@ fun SearchScreen(
             selectedPhotoCount = state.selectedPhotoCount,
         )
     val permanentlyDenied = permissionState == PhotoPermissionState.DENIED_PERMANENT
+    var allowAllOpen by remember { mutableStateOf(false) }
     // PARTIAL can only reach full access from the app's system settings; re-requesting the
     // permission would show the selection screen again. NONE uses the normal request unless the
     // permission is permanently denied.
     val onAllowAll: () -> Unit = {
         if (state.access == PhotoAccess.PARTIAL || permanentlyDenied) {
-            openAppSettings(context)
+            allowAllOpen = true
         } else {
             requestPhotoAccess()
         }
@@ -224,12 +225,6 @@ fun SearchScreen(
                 }
 
                 else -> {
-                    if (surfaces.scopeHint) {
-                        ResultsScopeHint(
-                            count = state.selectedPhotoCount,
-                            onManage = { photoAccessOpen = true },
-                        )
-                    }
                     FilterChips(
                         state = state,
                         viewModel = viewModel,
@@ -261,6 +256,13 @@ fun SearchScreen(
                 requestPhotoAccess()
             },
             onAllowAll = requestPhotoAccess,
+            onExplainAllowAll = { allowAllOpen = true },
+        )
+    }
+    if (allowAllOpen) {
+        AllowAllExplainerSheet(
+            onDismiss = { allowAllOpen = false },
+            onOpenSettings = { openAppSettings(context) },
         )
     }
     if (foldersOpen) {
@@ -336,32 +338,6 @@ private fun PartialAccessIntroCard(
                     Text(stringResource(R.string.partial_intro_allow_all))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ResultsScopeHint(
-    count: Int,
-    onManage: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.partial_scope_results, count),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = stringResource(R.string.partial_scope_separator),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TextButton(onClick = onManage) {
-            Text(stringResource(R.string.partial_manage))
         }
     }
 }

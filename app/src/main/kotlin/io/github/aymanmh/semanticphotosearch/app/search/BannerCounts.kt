@@ -51,22 +51,45 @@ object BannerCountsRule {
         }
 }
 
+/** The queued line decision (slice 9.4): shown only while a second run really adds work. */
+internal data class QueuedLine(
+    val visible: Boolean,
+    val fullLibrary: Boolean,
+)
+
 /**
- * Slice 9.1: "queued" means a second job will actually add work after the active run. A deferred
- * service trigger always starts a full service run. A deferred update is only worth showing when
- * the active run's last diff used a different access level or a different eligible set (the repro:
- * a run that already picked up full access plus the new exclusions must not claim "full library
- * queued"). The flag itself stays in the coordinator; this is the display decision.
+ * Complete queued-line table (`runtime-behaviour.md` §1): idle and waiting never show it; a
+ * running context run shows it only when the deferred run's scope differs; a REINDEX always does
+ * work. FULL + FIRST_INDEX/REINDEX is the only "Full library" wording.
  */
-internal fun queuedRunVisible(
+internal fun queuedRunLine(
     active: Boolean,
+    waiting: Boolean,
+    access: PhotoAccess,
     queued: IndexTrigger?,
     activeAccess: PhotoAccess?,
-    currentAccess: PhotoAccess,
-    activeEligible: Int,
+    activeEligible: Int?,
     currentEligible: Int,
-): Boolean {
-    if (!active || queued == null) return false
-    if (queued == IndexTrigger.FIRST_INDEX || queued == IndexTrigger.REINDEX) return true
-    return activeAccess != currentAccess || activeEligible != currentEligible
+): QueuedLine {
+    if (waiting || !active || queued == null || access == PhotoAccess.NONE) {
+        return QueuedLine(visible = false, fullLibrary = false)
+    }
+    val scopeDiffers =
+        activeAccess != null &&
+            activeEligible != null &&
+            (activeAccess != access || activeEligible != currentEligible)
+    val full = access == PhotoAccess.FULL
+    return when (queued) {
+        IndexTrigger.REINDEX -> {
+            QueuedLine(visible = true, fullLibrary = full)
+        }
+
+        IndexTrigger.FIRST_INDEX -> {
+            QueuedLine(visible = scopeDiffers, fullLibrary = full)
+        }
+
+        IndexTrigger.APP_OPEN, IndexTrigger.PERIODIC, IndexTrigger.RETRY_SKIPPED -> {
+            QueuedLine(visible = scopeDiffers, fullLibrary = false)
+        }
+    }
 }

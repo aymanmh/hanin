@@ -49,6 +49,45 @@ class SearchPhotosTest {
         }
 
     @Test
+    fun semanticResultsBelowTheMinimumScoreAreHidden() =
+        runTest {
+            val env = Environment()
+            env.search.seed(photo(1, name = "sunset_1.jpg"), score = 0.90f)
+            env.search.seed(photo(2, name = "sunset_2.jpg"), score = 0.58f)
+            env.search.seed(photo(3, name = "sunset_3.jpg"), score = 0.57f)
+
+            val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
+
+            assertEquals(listOf(MediaId(1), MediaId(2)), result.semantic.map { it.id })
+        }
+
+    @Test
+    fun allResultsBelowTheMinimumMakeTheSemanticListEmpty() =
+        runTest {
+            val env = Environment()
+            env.search.seed(photo(1, name = "sunset_1.jpg"), score = 0.40f)
+            env.search.seed(photo(2, name = "sunset_2.jpg"), score = 0.20f)
+
+            val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
+
+            assertTrue(result.semantic.isEmpty())
+            assertNull(result.dividerIndex)
+        }
+
+    @Test
+    fun findSimilarDoesNotApplyTheMinimumScore() =
+        runTest {
+            val env = Environment()
+            env.index.seed(indexedPhoto(1))
+            env.search.seed(photo(1), score = 0.80f)
+            env.search.seed(photo(2), score = 0.20f)
+
+            val result = env.searchPhotos(SearchInput.Similar(MediaId(1)), SearchFilters())
+
+            assertEquals(listOf(MediaId(2)), result.semantic.map { it.id })
+        }
+
+    @Test
     fun filtersApplyToNameMatchesAndSemanticResults() =
         runTest {
             val env = Environment()

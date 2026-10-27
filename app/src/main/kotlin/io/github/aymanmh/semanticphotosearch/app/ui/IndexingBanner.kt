@@ -27,6 +27,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.search.IndexingBannerState
+import io.github.aymanmh.semanticphotosearch.app.search.QueuedBannerText
+import io.github.aymanmh.semanticphotosearch.app.search.queuedText
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
@@ -84,9 +86,16 @@ fun IndexingBanner(
                     Text(stringResource(R.string.banner_index_now))
                 }
             }
-            if (banner.queuedVisible) {
+            banner.queuedText?.let { queued ->
                 Text(
-                    text = stringResource(R.string.banner_run_queued),
+                    text =
+                        stringResource(
+                            if (queued == QueuedBannerText.FULL_LIBRARY) {
+                                R.string.banner_run_queued
+                            } else {
+                                R.string.banner_more_queued
+                            },
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -268,6 +277,14 @@ private fun summary(banner: IndexingBannerState): String {
         return when (banner.phase) {
             IndexPhase.DIFFING -> {
                 stringResource(R.string.banner_checking)
+            }
+
+            IndexPhase.LOADING_MODEL -> {
+                stringResource(R.string.banner_loading_model)
+            }
+
+            IndexPhase.PREPARING_GPU -> {
+                stringResource(R.string.banner_preparing_gpu)
             }
 
             IndexPhase.SWITCHING_BACKEND -> {

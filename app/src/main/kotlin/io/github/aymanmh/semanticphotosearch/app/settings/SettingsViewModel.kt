@@ -28,6 +28,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -93,6 +94,7 @@ class SettingsViewModel
         private val searchHistory: SearchHistory,
         private val indexing: IndexingControl,
         private val changeModel: ChangeModel,
+        private val recheckAccess: RecheckAccess,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val mutableState = MutableStateFlow(SettingsUiState())
@@ -110,6 +112,7 @@ class SettingsViewModel
 
         fun refresh() {
             scope.launch {
+                recheckAccess()
                 val access = catalog.accessLevel()
                 val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allPhotos() }.orEmpty()
                 val selected = if (access == PhotoAccess.PARTIAL) photos.size else 0

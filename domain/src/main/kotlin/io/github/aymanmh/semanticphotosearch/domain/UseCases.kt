@@ -11,8 +11,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import javax.inject.Inject
+import javax.inject.Singleton
 
 class SearchPhotos
     @Inject
@@ -53,12 +56,13 @@ class SearchPhotos
                                 cap = config.nameMatchCap,
                             )
                         val semantic =
-                            vectorSearch.topK(
-                                query = embedding,
-                                filters = filters,
-                                k = config.topK,
-                                exclude = nameMatches.toSet(),
-                            )
+                            vectorSearch
+                                .topK(
+                                    query = embedding,
+                                    filters = filters,
+                                    k = config.topK,
+                                    exclude = nameMatches.toSet(),
+                                ).filter { it.score >= config.minScore }
                         SearchResult(
                             nameMatches = nameMatches,
                             semantic = semantic,
@@ -134,6 +138,13 @@ class RunIndexing
         private val clock: Clock,
         private val stageTimings: StageTimings = StageTimings.NONE,
     ) {
+        /** All eligible photos (catalog minus exclusions), for the size-based charging gate. */
+        suspend fun eligibleCount(): Int {
+            val photos = catalog.allPhotos()
+            val excluded = settings.settings.first().excludedBucketIds
+            return photos.count { it.bucketId !in excluded }
+        }
+
         /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
         suspend fun pendingCount(): Int {
             val photos = catalog.allPhotos()
@@ -211,6 +222,15 @@ class RunIndexing
                     emit(aborted(AbortReason.INDEX_MISMATCH, actualBackend, skippedCount))
                     return@flow
                 }
+                // Record the scope the run covers at the start, before the model/GPU load, so the
+                // banner's queued decision never compares against a stale previous run (9.4).
+                runStore.setLastEligibleCount(
+                    photos.count { it.bucketId !in appSettings.excludedBucketIds },
+                )
+                runStore.setLastExcludedCount(
+                    photos.count { it.bucketId in appSettings.excludedBucketIds },
+                )
+                runStore.setLastAccessLevel(access)
 
                 val plan =
                     IndexDiff.plan(
@@ -253,16 +273,6 @@ class RunIndexing
                     return@flow
                 }
 
-                emit(
-                    progress(
-                        phase = IndexPhase.INDEXING,
-                        done = 0,
-                        total = total,
-                        skipped = skippedCount,
-                        backend = actualBackend,
-                    ),
-                )
-
                 var done = 0
                 var batch = mutableListOf<IndexedPhoto>()
                 var activeMs = 0L
@@ -270,10 +280,40 @@ class RunIndexing
                 val samples = mutableListOf<RateSample>()
                 val durations = ArrayDeque<Long>()
 
+                emit(
+                    progress(
+                        phase = IndexPhase.LOADING_MODEL,
+                        done = 0,
+                        total = total,
+                        skipped = skippedCount,
+                        backend = actualBackend,
+                    ),
+                )
+
                 try {
                     engine.use(Engine.INDEXER, backend) { embedder ->
                         // Report the backend that actually embeds, not the requested one.
                         actualBackend = embedder.backend
+                        if (actualBackend == BackendKind.GPU) {
+                            emit(
+                                progress(
+                                    phase = IndexPhase.PREPARING_GPU,
+                                    done = 0,
+                                    total = total,
+                                    skipped = skippedCount,
+                                    backend = actualBackend,
+                                ),
+                            )
+                        }
+                        emit(
+                            progress(
+                                phase = IndexPhase.INDEXING,
+                                done = 0,
+                                total = total,
+                                skipped = skippedCount,
+                                backend = actualBackend,
+                            ),
+                        )
                         for (id in idsToProcess) {
                             currentCoroutineContext().ensureActive()
 
@@ -608,6 +648,8 @@ data class IndexProgress(
 
 enum class IndexPhase {
     DIFFING,
+    LOADING_MODEL,
+    PREPARING_GPU,
     INDEXING,
     PAUSED,
     SWITCHING_BACKEND,
@@ -630,6 +672,30 @@ enum class AbortReason {
     ENGINE_FAILED,
     INDEX_MISMATCH,
 }
+
+/**
+ * Re-checks access after a permission result / resume and requests the update only when the
+ * reconciled index actually needs one (slice 9.4). Idempotent and serialized; Home no longer
+ * requests from its own re-check.
+ */
+@Singleton
+class RecheckAccess
+    @Inject
+    constructor(
+        private val reconcile: IndexReconciler,
+        private val indexing: IndexingControl,
+    ) {
+        private val mutex = Mutex()
+
+        suspend operator fun invoke() {
+            mutex.withLock {
+                val result = reconcile()
+                if (result is ReconcileResult.Changed && result.indexingNeeded) {
+                    indexing.request(IndexTrigger.APP_OPEN)
+                }
+            }
+        }
+    }
 
 class ChangeModel
     @Inject

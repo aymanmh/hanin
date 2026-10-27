@@ -8,6 +8,7 @@ package io.github.aymanmh.semanticphotosearch.app.indexing
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -87,27 +88,51 @@ class WorkManagerBackgroundIndexWait
             pendingCount: Int,
         ) {
             try {
-                val request =
-                    OneTimeWorkRequestBuilder<IndexWhenChargingWorker>()
-                        .setConstraints(
-                            Constraints
-                                .Builder()
-                                .setRequiresCharging(true)
-                                .build(),
-                        ).setInputData(
-                            workDataOf(
-                                IndexWhenChargingWork.KEY_TRIGGER to trigger.name,
-                                IndexWhenChargingWork.KEY_PENDING to pendingCount,
-                            ),
-                        ).addTag(IndexWhenChargingWork.TAG_TRIGGER + trigger.name)
-                        .addTag(IndexWhenChargingWork.TAG_PENDING + pendingCount)
-                        .build()
-                // REPLACE: one unique wait; the newest trigger/pending scope wins. The policy is
-                // re-evaluated when it fires, so a stale trigger can never bypass the setting.
-                workManager.enqueueUniqueWork(IndexWhenChargingWork.NAME, ExistingWorkPolicy.REPLACE, request)
+                // REPLACE: one unique wait; the newest trigger/pending scope wins.
+                workManager.enqueueUniqueWork(
+                    IndexWhenChargingWork.NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request(trigger, pendingCount),
+                )
                 Timber.i("Indexing charging work scheduled: trigger=%s pending=%d", trigger, pendingCount)
             } catch (t: Throwable) {
                 Timber.w(t, "Could not schedule the charging work")
+            }
+        }
+
+        private fun request(
+            trigger: IndexTrigger,
+            pendingCount: Int,
+        ): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<IndexWhenChargingWorker>()
+                .setConstraints(
+                    Constraints
+                        .Builder()
+                        .setRequiresCharging(true)
+                        .build(),
+                ).setInputData(
+                    workDataOf(
+                        IndexWhenChargingWork.KEY_TRIGGER to trigger.name,
+                        IndexWhenChargingWork.KEY_PENDING to pendingCount,
+                    ),
+                ).addTag(IndexWhenChargingWork.TAG_TRIGGER + trigger.name)
+                .addTag(IndexWhenChargingWork.TAG_PENDING + pendingCount)
+                .build()
+
+        override fun continueAfterCurrent(
+            trigger: IndexTrigger,
+            pendingCount: Int,
+        ) {
+            try {
+                val request = request(trigger, pendingCount)
+                workManager.enqueueUniqueWork(
+                    IndexWhenChargingWork.NAME,
+                    ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    request,
+                )
+                Timber.i("Indexing charging work continued: trigger=%s pending=%d", trigger, pendingCount)
+            } catch (t: Throwable) {
+                Timber.w(t, "Could not continue the charging work")
             }
         }
 

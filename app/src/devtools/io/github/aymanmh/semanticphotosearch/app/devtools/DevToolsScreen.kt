@@ -666,6 +666,8 @@ private fun accessLabel(access: PhotoAccess): String =
 private fun phaseLabel(phase: IndexPhase): String =
     when (phase) {
         IndexPhase.DIFFING -> stringResource(R.string.devtools_index_phase_diffing)
+        IndexPhase.LOADING_MODEL -> stringResource(R.string.devtools_index_phase_loading)
+        IndexPhase.PREPARING_GPU -> stringResource(R.string.devtools_index_phase_preparing_gpu)
         IndexPhase.INDEXING -> stringResource(R.string.devtools_index_phase_indexing)
         IndexPhase.PAUSED -> stringResource(R.string.devtools_index_phase_paused)
         IndexPhase.SWITCHING_BACKEND -> stringResource(R.string.devtools_index_phase_switching)

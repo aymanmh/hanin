@@ -26,6 +26,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 >
 > **Rev. 2.11 (2026-10-27, slice 9.2):** new `ChargingState` port (§1.5a) and pure `chargingDecision` / `CHARGING_THRESHOLD` (§1.8). Every indexing start goes through that policy in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. `PhotoAccess` is the system permission state only (`PhotoCatalog.accessLevel()`), never exclusions or counts. Advanced gains the read-only index status, model management and the charging toggle; Settings keeps photo access, folders, history, storage, retry, Advanced and About. Reconcile ignores photos in excluded folders when deciding `indexingNeeded`.
 >
+> **Rev. 2.13 (2026-10-27, slice 9.4):** `ScoringConfig` gains `minScore` (0.58); text search hides semantic results below it, find similar does not. `IndexPhase` gains `LOADING_MODEL`/`PREPARING_GPU`. New `IndexReconciler` seam and `RecheckAccess` use case. `BackgroundIndexWait` gains `continueAfterCurrent`; the one-shot worker runs every trigger locally (`runInWorker`) and appends a continuation before WorkManager's limit. The queued-line rule is a complete table in `runtime-behaviour.md`; the run scope is written at run start. `PhotoAccessSurfaces` no longer carries the top scope hint; the allow-all explainer sheet is a UI flow over `ACTION_APPLICATION_DETAILS_SETTINGS`.
+>
 > **Rev. 2.12 (2026-10-27, slice 9.3):** new pure `chargingWaitMode` (§1.8) and the `:data` wait ports `ForegroundState`, `BackgroundIndexWait`/`BackgroundWait` (§1.5b). A wait is in-process only with a visible foreground app; otherwise it is the unique charging-constrained `index_when_charging` one-shot and takes no run slot. `ServiceStarter.start` gains `forceNow` for **Index now** on a service trigger. `withIndexingStopped` cancels both wait kinds. Additive except the `ServiceStarter` defaulted parameter.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
@@ -382,6 +384,8 @@ interface BackgroundIndexWait {
     val pending: StateFlow<BackgroundWait?>
     fun schedule(trigger: IndexTrigger, pendingCount: Int)
     fun cancel()
+    /** Appends a continuation of the current worker run (same unique work/constraint). */
+    fun continueAfterCurrent(trigger: IndexTrigger, pendingCount: Int)
 }
 
 interface ServiceStarter {
@@ -440,10 +444,11 @@ data class YearSuggestion(val year: Int, val queryWithoutYear: String)
 data class ScoringConfig(
     val floor: Float,          // 0.64
     val gap: Float,            // 0.09
+    val minScore: Float = 0.58f, // hide text search semantic results below this; find similar ignores it
     val topK: Int = 100,
     val nameMatchCap: Int = 20,
 ) {
-    companion object { val DEFAULT = ScoringConfig(floor = 0.64f, gap = 0.09f) }
+    companion object { val DEFAULT = ScoringConfig(floor = 0.64f, gap = 0.09f, minScore = 0.58f) }
 }
 
 /**
@@ -624,7 +629,7 @@ data class IndexProgress(
     val pause: PauseReason?,
     val abort: AbortReason?,         // non-null only when phase == ABORTED
 )
-enum class IndexPhase { DIFFING, INDEXING, PAUSED, SWITCHING_BACKEND, DONE, ABORTED }
+enum class IndexPhase { DIFFING, LOADING_MODEL, PREPARING_GPU, INDEXING, PAUSED, SWITCHING_BACKEND, DONE, ABORTED }
 enum class PauseReason { THERMAL, LOW_BATTERY, BATTERY_SAVER, USER }
 enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MISSING, ENGINE_FAILED, INDEX_MISMATCH }
 ```
@@ -687,14 +692,19 @@ applied here, so a folder whose vectors have not been removed yet does not infla
 Runs at app start and on every resume (patch 8.2, item D).
 
 ```kotlin
+/** Testable permission-result seam; `ReconcileIndex` implements it. */
+fun interface IndexReconciler {
+    suspend operator fun invoke(): ReconcileResult
+}
+
 class ReconcileIndex @Inject constructor(
     private val catalog: PhotoCatalog,
     private val vectorIndex: VectorIndex,
     private val embedderFactory: EmbedderFactory,
     private val settings: SettingsRepository,
     private val clock: Clock,
-) {
-    suspend operator fun invoke(): ReconcileResult
+) : IndexReconciler {
+    override suspend operator fun invoke(): ReconcileResult
 }
 
 sealed interface ReconcileResult {
@@ -713,6 +723,18 @@ sealed interface ReconcileResult {
 - Otherwise it compares both directions: indexed − exposed is pruned except vectors on an unmounted volume; exposed − indexed (or a changed generation) means `indexingNeeded`.
 - A failed catalog read returns `Unavailable` and deletes nothing.
 - `mountedVolumes()`/`indexedVolumes()` supply the unmounted-volume guard.
+
+#### `RecheckAccess`
+
+```kotlin
+class RecheckAccess @Inject constructor(
+    private val reconcile: IndexReconciler,
+    private val indexing: IndexingControl,
+) {
+    /** Serialized, idempotent; requests APP_OPEN only when Changed.indexingNeeded. */
+    suspend operator fun invoke()
+}
+```
 
 #### `ChangeModel`
 
@@ -891,5 +913,5 @@ File: `settings.preferences_pb`.
 | Excluded-folders subtitle | `None` when the set is empty; `N folders` otherwise; add `· M photos` only from the already-loaded folder counts (no extra scan). |
 | Match-score overlay | `AppSettings.showMatchScores` (default false) is the only state; the toggle is in Advanced in every build, and the overlay label is `search_match_score`. The old debug SharedPreferences store is removed. |
 | Photo access | Only `PhotoCatalog.accessLevel()` (the system permission) decides FULL/PARTIAL/NONE. Exclusions and indexed/eligible counts never feed it. |
-| Charging gate | `chargingDecision` runs in `IndexingCoordinator` before every local run; FIRST_INDEX/REINDEX wait while the setting is on and unplugged, update triggers wait only above `CHARGING_THRESHOLD` (100). A waiting job holds the run slot and observes the process-wide charging flow plus the one-shot "Index now" override. |
+| Charging gate | `chargingDecision` runs in `IndexingCoordinator` before every local run. With the setting on and unplugged, every trigger waits only above `CHARGING_THRESHOLD` (100); FIRST_INDEX/REINDEX pending is all eligible, update pending is new/changed. A foreground wait holds the run slot; a background wait is the charging one-shot. Both observe "Index now". |
 | Waiting UI | `IndexingCoordinatorState.waitingForCharger/waitingTrigger/waitingPending`; the banner shows "Waiting for charger · N photos" with **Index now**. The final unplug rule: only the start is gated, a started run continues. |
