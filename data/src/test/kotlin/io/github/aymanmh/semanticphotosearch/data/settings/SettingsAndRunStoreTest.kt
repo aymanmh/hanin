@@ -61,6 +61,7 @@ class SettingsAndRunStoreTest {
     fun defaultsEqualAppSettings() =
         runBlocking {
             assertEquals(AppSettings(), settings.settings.first())
+            assertFalse(settings.settings.first().showMatchScores)
         }
 
     @Test
@@ -78,6 +79,7 @@ class SettingsAndRunStoreTest {
                     photoPermissionAsked = true,
                     onboardingStep = 4,
                     partialAccessIntroDismissed = true,
+                    showMatchScores = true,
                 )
 
             settings.update { expected }

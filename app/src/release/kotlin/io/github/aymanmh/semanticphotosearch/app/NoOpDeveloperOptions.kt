@@ -12,9 +12,6 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,16 +20,8 @@ class NoOpDeveloperOptions
     constructor() : DeveloperOptions {
         override val isAvailable: Boolean = false
 
-        private val overlay = MutableStateFlow(false)
-        override val scoreOverlay: StateFlow<Boolean> = overlay.asStateFlow()
-
-        override fun setScoreOverlay(enabled: Boolean) = Unit
-
         @Composable
         override fun DeveloperEntry(onOpen: (NavKey) -> Unit) = Unit
-
-        @Composable
-        override fun ScoreOverlayAction() = Unit
 
         override fun registerEntries(
             scope: EntryProviderScope<NavKey>,

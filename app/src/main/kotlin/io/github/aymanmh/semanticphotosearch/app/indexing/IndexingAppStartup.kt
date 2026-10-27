@@ -63,7 +63,7 @@ class IndexingAppStartup
                     Timber.i("App-open indexing skipped: reason=onboarding")
                     return@launch
                 }
-                scheduleUpdates(appSettings.updatesOnlyWhileCharging)
+                scheduleUpdates()
                 if (modelFiles.status() != ModelStatus.READY) {
                     Timber.i("App-open indexing skipped: reason=model_missing")
                     return@launch
@@ -145,11 +145,8 @@ class IndexingAppStartup
             }
         }
 
-        private fun scheduleUpdates(updatesOnlyWhileCharging: Boolean) {
-            updateScheduler.schedule(
-                previousCharging = null,
-                updatesOnlyWhileCharging = updatesOnlyWhileCharging,
-            )
+        private fun scheduleUpdates() {
+            updateScheduler.schedule()
         }
     }
 

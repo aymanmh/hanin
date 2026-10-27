@@ -5,12 +5,10 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.devtools
 
-import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -32,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -41,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -56,7 +50,6 @@ import androidx.navigation3.runtime.NavKey
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
-import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
@@ -74,9 +67,6 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import java.util.Locale
 import javax.inject.Inject
@@ -85,22 +75,10 @@ import javax.inject.Singleton
 @Serializable
 data object DevTools : NavKey
 
-@Singleton
 class DevToolsDeveloperOptions
     @Inject
-    constructor(
-        @ApplicationContext context: Context,
-    ) : DeveloperOptions {
-        private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        private val overlay = MutableStateFlow(preferences.getBoolean(KEY_SCORE_OVERLAY, false))
-
+    constructor() : DeveloperOptions {
         override val isAvailable: Boolean = true
-        override val scoreOverlay: StateFlow<Boolean> = overlay.asStateFlow()
-
-        override fun setScoreOverlay(enabled: Boolean) {
-            overlay.value = enabled
-            preferences.edit().putBoolean(KEY_SCORE_OVERLAY, enabled).apply()
-        }
 
         @OptIn(ExperimentalMaterial3Api::class)
         @Composable
@@ -111,60 +89,19 @@ class DevToolsDeveloperOptions
             )
         }
 
-        @Composable
-        override fun ScoreOverlayAction() {
-            val enabled by scoreOverlay.collectAsState()
-            var open by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { open = true }) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_more_vert),
-                        contentDescription = stringResource(R.string.devtools_score_overlay_menu),
-                    )
-                }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (enabled) {
-                                        R.string.devtools_score_overlay_hide
-                                    } else {
-                                        R.string.devtools_score_overlay_show
-                                    },
-                                ),
-                            )
-                        },
-                        onClick = {
-                            setScoreOverlay(!enabled)
-                            open = false
-                        },
-                    )
-                }
-            }
-        }
-
         override fun registerEntries(
             scope: EntryProviderScope<NavKey>,
             onBack: () -> Unit,
         ) {
             scope.entry<DevTools> {
-                DevToolsScreen(onBack = onBack, developerOptions = this)
+                DevToolsScreen(onBack = onBack)
             }
-        }
-
-        private companion object {
-            const val PREFERENCES_NAME = "devtools"
-            const val KEY_SCORE_OVERLAY = "score_overlay"
         }
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DevToolsScreen(
-    onBack: () -> Unit,
-    developerOptions: DeveloperOptions,
-) {
+fun DevToolsScreen(onBack: () -> Unit) {
     val viewModel: DevToolsViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
     val storageViewModel: StorageViewModel = hiltViewModel()
@@ -235,8 +172,6 @@ fun DevToolsScreen(
             HorizontalDivider()
             OnboardingPanel(onReset = { confirmResetOnboarding = true })
             HorizontalDivider()
-            OverlayPanel(developerOptions = developerOptions)
-            HorizontalDivider()
             EnginePanel(state = state, viewModel = viewModel)
             HorizontalDivider()
             EvalPanel(state = state, viewModel = viewModel)
@@ -292,25 +227,6 @@ private fun OnboardingPanel(onReset: () -> Unit) {
     OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.devtools_reset_onboarding))
     }
-}
-
-@Composable
-private fun OverlayPanel(developerOptions: DeveloperOptions) {
-    val enabled by developerOptions.scoreOverlay.collectAsState()
-    Text(
-        stringResource(R.string.devtools_score_overlay_title),
-        style = MaterialTheme.typography.titleMedium,
-    )
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.devtools_score_overlay)) },
-        supportingContent = { Text(stringResource(R.string.devtools_score_overlay_body)) },
-        trailingContent = {
-            Switch(
-                checked = enabled,
-                onCheckedChange = developerOptions::setScoreOverlay,
-            )
-        },
-    )
 }
 
 @Composable

@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -166,6 +167,17 @@ class IndexingService : Service() {
                     updateNotification()
                 }
             }
+        // Slice 9.2: a run waiting for the charger is not doing work; do not hold the wake lock.
+        val waitingJob =
+            scope.launch {
+                coordinator.state.collect { state ->
+                    if (state.waitingForCharger) {
+                        releaseWakeLock()
+                    } else if (state.active) {
+                        acquireWakeLock()
+                    }
+                }
+            }
         val pauseJob =
             scope.launch {
                 coordinator.pauseReasons.collect { reasons ->
@@ -181,6 +193,7 @@ class IndexingService : Service() {
         coordinator.state.first { !it.active }
 
         progressJob.cancel()
+        waitingJob.cancel()
         pauseJob.cancel()
         userPauseJob.cancel()
 

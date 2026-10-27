@@ -265,10 +265,10 @@ object IndexingNotifications {
     ): String =
         context.getString(
             when (reason) {
-                PauseReason.THERMAL -> R.string.devtools_index_pause_thermal
-                PauseReason.LOW_BATTERY -> R.string.devtools_index_pause_low_battery
-                PauseReason.BATTERY_SAVER -> R.string.devtools_index_pause_battery_saver
-                PauseReason.USER -> R.string.devtools_index_pause_user
+                PauseReason.THERMAL -> R.string.pause_thermal
+                PauseReason.LOW_BATTERY -> R.string.pause_low_battery
+                PauseReason.BATTERY_SAVER -> R.string.pause_battery_saver
+                PauseReason.USER -> R.string.pause_user
             },
         )
 }

@@ -9,22 +9,11 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
-import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** U-UI 6: banner pending/excluded counts (patch 6.1). */
 class BannerCountsTest {
-    @Test
-    fun fTheQueuedRunHintIsShownOnlyWhileARunHoldsTheSlot() {
-        assertTrue(queuedRunVisible(active = true, queued = IndexTrigger.APP_OPEN))
-        assertTrue(queuedRunVisible(active = true, queued = IndexTrigger.FIRST_INDEX))
-        assertFalse(queuedRunVisible(active = true, queued = null))
-        assertFalse(queuedRunVisible(active = false, queued = IndexTrigger.APP_OPEN))
-    }
-
     @Test
     fun uUi6ActiveRunUsesTotalMinusDone() {
         val counts =

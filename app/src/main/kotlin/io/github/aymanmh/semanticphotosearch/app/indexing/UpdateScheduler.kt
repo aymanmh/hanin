@@ -5,9 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.indexing
 
-import android.annotation.SuppressLint
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -18,8 +16,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Owns the periodic `UpdateWorker` constraints. The startup path schedules with `KEEP`; Settings
- * re-enqueues with `UPDATE` when "updates only while charging" changes.
+ * Owns the periodic `UpdateWorker` schedule. Charging is no longer a WorkManager constraint: the
+ * worker always runs at its interval and `IndexingCoordinator` applies the one charging policy to
+ * every trigger (slice 9.2), so small updates run immediately while large ones wait for the charger.
  */
 @Singleton
 class UpdateScheduler
@@ -27,39 +26,18 @@ class UpdateScheduler
     constructor(
         @ApplicationContext private val context: Context,
     ) {
-        @SuppressLint("IdleBatteryChargingConstraints")
-        fun schedule(
-            previousCharging: Boolean?,
-            updatesOnlyWhileCharging: Boolean,
-        ) {
+        fun schedule() {
             try {
-                val schedule = updateSchedule(previousCharging, updatesOnlyWhileCharging)
-                val constraints =
-                    Constraints
-                        .Builder()
-                        .apply {
-                            if (schedule.requiresCharging) {
-                                setRequiresCharging(true)
-                                setRequiresDeviceIdle(true)
-                            }
-                        }.build()
                 val request =
                     PeriodicWorkRequestBuilder<UpdateWorker>(UPDATE_INTERVAL_HOURS, TimeUnit.HOURS)
-                        .setConstraints(constraints)
                         .build()
                 WorkManager
                     .getInstance(context)
-                    .enqueueUniquePeriodicWork(WORK_NAME, schedule.policy.toWorkPolicy(), request)
+                    .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
             } catch (t: Throwable) {
                 Timber.w(t, "Could not schedule the index update worker")
             }
         }
-
-        private fun UpdateWorkPolicy.toWorkPolicy(): ExistingPeriodicWorkPolicy =
-            when (this) {
-                UpdateWorkPolicy.KEEP -> ExistingPeriodicWorkPolicy.KEEP
-                UpdateWorkPolicy.UPDATE -> ExistingPeriodicWorkPolicy.UPDATE
-            }
 
         private companion object {
             const val WORK_NAME = "index-updates"

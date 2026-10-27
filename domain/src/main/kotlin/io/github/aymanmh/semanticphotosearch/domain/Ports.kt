@@ -6,6 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.domain
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 /** Ranking over the in-memory search cache (§3.5). Implemented by SearchCache in :data. */
 interface VectorSearch {
@@ -115,4 +116,9 @@ interface ModelDownloadPrefs {
     val mobileDataAllowed: Flow<Boolean>
 
     suspend fun setMobileDataAllowed(value: Boolean)
+}
+
+/** Process-wide charging state, seeded at process start (slice 9.2). */
+interface ChargingState {
+    val charging: StateFlow<Boolean>
 }

@@ -27,7 +27,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.search.IndexingBannerState
-import io.github.aymanmh.semanticphotosearch.app.search.queuedRunVisible
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
@@ -50,6 +49,7 @@ fun IndexingBanner(
     onOpenSkipped: () -> Unit,
     onDownloadModel: () -> Unit,
     onImportModel: () -> Unit,
+    onIndexNow: () -> Unit,
     showBatteryExemptionAction: Boolean,
     onRequestBatteryExemption: () -> Unit,
 ) {
@@ -79,7 +79,12 @@ fun IndexingBanner(
                     )
                 }
             }
-            if (queuedRunVisible(banner.active, banner.queuedTrigger)) {
+            if (banner.waitingForCharger) {
+                Button(onClick = onIndexNow) {
+                    Text(stringResource(R.string.banner_index_now))
+                }
+            }
+            if (banner.queuedVisible) {
                 Text(
                     text = stringResource(R.string.banner_run_queued),
                     style = MaterialTheme.typography.bodySmall,
@@ -254,6 +259,9 @@ private fun AbortAction(
 
 @Composable
 private fun summary(banner: IndexingBannerState): String {
+    if (banner.waitingForCharger) {
+        return stringResource(R.string.banner_waiting_charger, banner.waitingPending)
+    }
     banner.abort?.let { return abortText(it) }
     banner.pauseReason?.let { return stringResource(R.string.banner_paused, pauseText(it)) }
     if (banner.active) {
@@ -331,8 +339,8 @@ fun durationText(ms: Long): String {
 fun backendText(backend: BackendKind): String =
     stringResource(
         when (backend) {
-            BackendKind.GPU -> R.string.devtools_gpu
-            BackendKind.CPU -> R.string.devtools_cpu
+            BackendKind.GPU -> R.string.backend_gpu
+            BackendKind.CPU -> R.string.backend_cpu
         },
     )
 
@@ -340,10 +348,10 @@ fun backendText(backend: BackendKind): String =
 fun pauseText(reason: PauseReason): String =
     stringResource(
         when (reason) {
-            PauseReason.THERMAL -> R.string.devtools_index_pause_thermal
-            PauseReason.LOW_BATTERY -> R.string.devtools_index_pause_low_battery
-            PauseReason.BATTERY_SAVER -> R.string.devtools_index_pause_battery_saver
-            PauseReason.USER -> R.string.devtools_index_pause_user
+            PauseReason.THERMAL -> R.string.pause_thermal
+            PauseReason.LOW_BATTERY -> R.string.pause_low_battery
+            PauseReason.BATTERY_SAVER -> R.string.pause_battery_saver
+            PauseReason.USER -> R.string.pause_user
         },
     )
 

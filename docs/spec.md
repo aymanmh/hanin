@@ -118,6 +118,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Search works on a partial index (including during the first bulk index) with an "X% indexed" notice. Indexing runs newest first, so recent photos become searchable first.
 - Android 14+ "selected photos only": lighter surfaces instead of a warning banner. Copy always says "selected photos" and never "N of M": a neutral intro card on Home (dismissible), a scope hint on Home and Results, an end-of-results nudge, and a zero-access state. The Settings row always shows the current state. See §4.3, §4.4 and §4.7.
 - Model missing: search and indexing are disabled with a **Download model** / **Import from file** action; the index is kept (`runtime-behaviour.md` §5.4). A search returns the model-missing state, never an empty result that looks like "no matches".
+- Screen changes are instantaneous: no navigation animation, and the window background follows light/dark so no flash leaks between screens. Home's banner/intro/history area renders nothing until its state has really loaded, and the Home ViewModel survives navigation to Settings/Advanced/About and back.
 
 ### 4.2 Onboarding
 1. Photo permission.
@@ -132,8 +133,10 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Home and Results are **one screen**. With no query, no find-similar source and no filter it shows the Home state (hint, recent searches, banner); otherwise it shows results. System back from results clears the search (query, filters, find-similar source) and returns to the Home state; a second back leaves the app.
 - Search bar with search-as-you-type.
 - Hint text ("Describe a photo…") plus recent text searches (newest first, max 20). Delete one, or clear all. "Find similar" searches are not stored. History on by default, toggle in Settings.
-- **Partial access:** with at least one selected photo, a neutral intro card below the search bar ("You've shared N photos", **Add photos** / **Allow all**, ×) appears until dismissed or acted on, and the search-bar placeholder says "Search your N selected photos". With no access or no selected photos, a zero-access state replaces the Home content: "No photos to search yet" / "Choose which photos to search, or allow access to all of them." with **Choose photos** / **Allow all**. The intro flag is cleared when access becomes full or none, so a later downgrade shows the card once more.
+- **Partial access:** with at least one selected photo, a neutral intro card below the search bar ("You've shared N photos", **Add photos** / **Allow all**, ×) appears until dismissed or acted on. With no access or no selected photos, a zero-access state replaces the Home content: "No photos to search yet" / "Choose which photos to search, or allow access to all of them." with **Choose photos** / **Allow all**. The intro flag is cleared when access becomes full or none, so a later downgrade shows the card once more.
+- The search-bar placeholder is always the normal "Describe a photo…"; it is a single line with an ellipsis and never says "Search your N selected photos". Limited-scope messaging stays in the intro card and the Results footer.
 - **No photo grid on Home.** (The original plan had a "recent grid"; dropped for the search-centric shell. The system gallery already does that.)
+- Excluded folders are a Settings concern: Home and Results do not show exclusion hints.
 - Collapsible indexing banner: progress, ETA or pause reason. Expanded, it shows the status details (there is no separate Status screen):
   - indexed / pending / skipped / excluded counts. *Excluded* is the number of photos in excluded folders at the last diff. *Pending* is total − done while a run is active, otherwise eligible − indexed − skipped, never below 0
   - backend and speed
@@ -154,6 +157,8 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - "Find similar" in each photo's menu reuses this screen, with the source photo as a thumbnail chip in the search bar; filters apply. Disabled for photos not yet indexed.
 - **Filter persistence**: filters stay while the user edits or retypes the query. They reset on: back to Home, clearing with ×, tapping a recent search, or starting "find similar".
 - **Partial access:** a header line "Searching N selected photos · **Manage**" (Manage opens the photo-access sheet). With results, a footnote after the last item: "Not finding it? You're searching N selected photos." with **Add photos**. With no results: "No matches in your N selected photos." with **Add photos** / **Allow all**. Never dismissible.
+- **Scroll:** a new result set — text search, filter change or find similar — starts the grid at the top, whatever the previous scroll position. A configuration change or a recomposition of the same result set does not move it.
+- **Match scores:** Advanced can draw a "Match N.NN" label on each result thumbnail (`showMatchScores`, off by default). File-name matches show none. This works in every build.
 
 ### 4.5 Viewer
 - Swipe through the current result list. Zoom (subsampled), Share, Open with, Find similar.
@@ -167,15 +172,22 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Bulk-index progress with ETA and pause reason. Completion notification when the first index finishes, including a first index that was interrupted and resumed (§6.5). Auto-pauses shown in the notification and the banner. Channels: `runtime-behaviour.md` §6.3.
 
 ### 4.7 Settings
-- Photo access: current state (All photos / N selected photos / No photos). Tap opens the photo-access sheet: the state in one sentence, **Add or change selected photos**, **Allow access to all photos** (the app's system settings when permanently denied), and "Photos never leave your device."
-- Excluded folders.
+- Photo access: current state (All photos / N selected photos / No photos). The access level comes only from the system permission, never from exclusions or index counts. Tap opens the photo-access sheet:
+  - **FULL:** "All photos are available to search." and at most a link to the app's system permission settings. No change-selection or allow-all action.
+  - **PARTIAL:** the current selection, **Add or change selected photos** (requests `READ_MEDIA_VISUAL_USER_SELECTED` plus `READ_MEDIA_IMAGES`, showing the system multi-select), and **Allow access to all photos**, which always opens the app's permission settings with "Choose Photos and videos → Allow all". Re-requesting the permission cannot show an allow-all dialog in this state.
+  - **NONE:** the normal permission request; when permanently denied, the app's system settings instead.
+- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan).
 - Search history: toggle, clear.
 - Storage used (model, index).
-- Clear index. Delete or replace the model. Retry skipped photos.
+- Retry skipped photos.
 - **Advanced**, behind a clear warning:
-  - Updates only while charging (default on).
+  - **Index status** (read-only, all builds): photo access, photos in library, photos indexed, database rows, skipped, pending, current state, progress, backend and pause reason.
+  - **Index large batches only while charging** (default on): "Small updates still run right away". FIRST_INDEX and REINDEX wait for the charger; an incremental update waits only above 100 pending photos. At or below 100 it runs immediately. A waiting run shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it.
   - Backend: Auto / GPU / CPU. Auto = GPU for the bulk index, CPU otherwise.
   - Quality: 70 / 140 vision tokens (default 70). Changing it wipes and rebuilds the index; 140 roughly doubles the time (~5 h per 10k photos on the S22, estimated from the measured ~2.5 h at 70) and helps with small text in scenes. The warning says so.
+  - **Clear index**, with a confirmation. It is destructive, so it sits behind the same warning gate.
+  - **Show match scores** (default off): "Shows how closely each result matches the search". It is available in every build.
+  - **Model management**: download/replace the model, import from a file, delete the model (with confirmation). The model-missing banner on Home is unchanged.
 - No LAN settings. No in-app update check (Obtainium handles updates).
 
 ### 4.8 About
@@ -311,7 +323,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Variants:
   - **debug**.
   - **release**: R8 code and resource shrinking; keep rules for LiteRT-LM.
-  - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release; includes the dev tools, so the debug score overlay can be exercised here as well as in debug.
+  - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release; includes the dev tools. The match-score overlay, index-status section and model-management strings are in release too; other dev-tools strings stay in debug/benchmark.
 - Libraries: Hilt, Navigation 3, Room (platform SQLite), DataStore, WorkManager, Coil 3, Telephoto, OkHttp, Coroutines/Flow, LiteRT-LM, Timber. Nothing else without a spec change.
 
 ### 8.2 Quality

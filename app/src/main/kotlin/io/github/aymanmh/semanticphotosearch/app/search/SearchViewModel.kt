@@ -201,6 +201,16 @@ class SearchViewModel
                     modelDownloadAction = downloadAction(lastDownloadState, partBytes()),
                 )
             }
+            // Slice 9.2: read the intro flag before the catalog load. The load sets
+            // photosLoaded=true; setting it first would flash the Home intro card from the default
+            // false value on a recreated state.
+            val flagged = quietly { settings.settings.first().partialAccessIntroDismissed } ?: false
+            mutableState.update {
+                it.copy(
+                    partialAccessIntroDismissed = flagged,
+                    accessStateLoaded = true,
+                )
+            }
             // Refresh the catalog whenever the visible set can have changed (selection or
             // access level), so the limits and counts never use an outdated cache (8.4).
             val catalogChanged =
@@ -219,7 +229,6 @@ class SearchViewModel
             // Reset rule: FULL/NONE/0-selected clears the intro flag, so a later downgrade to
             // partial access shows the intro card once more (slice 9). A failed catalog read is
             // not "0 selected", so a PARTIAL re-check without a catalog leaves the flag alone.
-            val flagged = quietly { settings.settings.first().partialAccessIntroDismissed } ?: false
             val afterRecheck =
                 if (access == PhotoAccess.PARTIAL && !loaded) {
                     flagged
@@ -363,6 +372,9 @@ class SearchViewModel
 
         fun resumeIndexing() = coordinator.resume()
 
+        /** Slice 9.2: start the waiting run immediately; the setting stays on. */
+        fun indexNow() = coordinator.indexNow()
+
         fun retryIndexing() {
             coordinator.request(IndexTrigger.APP_OPEN)
         }
@@ -441,7 +453,7 @@ class SearchViewModel
         private fun observeHistory() {
             scope.launch {
                 searchHistory.recent.collect { recent ->
-                    mutableState.update { it.copy(recentSearches = recent) }
+                    mutableState.update { it.copy(recentSearches = recent, historyLoaded = true) }
                 }
             }
         }
@@ -479,14 +491,15 @@ class SearchViewModel
                 settings.settings
                     .map { it.excludedBucketIds }
                     .distinctUntilChanged()
-                    .collect {
+                    .collect { excluded ->
+                        mutableState.update { it.copy(excludedBucketIds = excluded) }
                         refreshCounts()
                         refreshSearch()
                     }
             }
         }
 
-        /** The slice-9 intro flag and the "asked before" fact used by the photo-access sheet. */
+        /** The slice-9 intro flag, the "asked before" fact and the slice-9.1 score setting. */
         private fun observeAccessSettings() {
             scope.launch {
                 settings.settings.collect { appSettings ->
@@ -494,6 +507,8 @@ class SearchViewModel
                         it.copy(
                             partialAccessIntroDismissed = appSettings.partialAccessIntroDismissed,
                             askedPhotoPermission = appSettings.photoPermissionAsked,
+                            showMatchScores = appSettings.showMatchScores,
+                            accessStateLoaded = true,
                         )
                     }
                 }
@@ -547,8 +562,10 @@ class SearchViewModel
 
         private fun applyCoordinatorState(state: IndexingCoordinatorState) {
             var runEnded = false
+            var queuedChanged = false
             mutableState.update {
                 runEnded = it.banner.active && !state.active
+                queuedChanged = it.banner.queuedTrigger != state.queuedTrigger
                 val banner =
                     it.banner.copy(
                         active = state.active,
@@ -558,6 +575,12 @@ class SearchViewModel
                         samsungDelayHint = state.samsungDelayHint,
                         escalationPostponed = state.escalationPostponed,
                         queuedTrigger = state.queuedTrigger,
+                        queuedVisible = if (state.active) it.banner.queuedVisible else false,
+                        waitingForCharger = state.waitingForCharger,
+                        waitingPending = state.waitingPending,
+                        // A real run/wait is known state even before its first counts land.
+                        indexingStateKnown =
+                            it.banner.indexingStateKnown || state.active || state.waitingForCharger,
                         pauseReason =
                             if (state.active) {
                                 mostImportantPause(coordinator.pauseReasons.value)
@@ -577,6 +600,7 @@ class SearchViewModel
                         ),
                 )
             }
+            if (queuedChanged) scope.launch { refreshCounts() }
             if (runEnded) {
                 // 8.4: a run may have indexed photos the cached catalog lacks. Reload before the
                 // count so the limited-access banner never lags behind the index.
@@ -720,6 +744,24 @@ class SearchViewModel
             val excluded = quietly { runStore.lastExcludedCount() } ?: 0
             val fraction =
                 if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceAtMost(1f)
+            val current = mutableState.value
+            val activeAccess = quietly { runStore.lastAccessLevel() }
+            val currentEligible =
+                (
+                    current.folders.sumOf { it.photoCount } -
+                        current.folders
+                            .filter { it.bucketId in current.excludedBucketIds }
+                            .sumOf { it.photoCount }
+                ).coerceAtLeast(0)
+            val queuedVisible =
+                queuedRunVisible(
+                    active = current.banner.active,
+                    queued = current.banner.queuedTrigger,
+                    activeAccess = activeAccess,
+                    currentAccess = current.access,
+                    activeEligible = eligible,
+                    currentEligible = currentEligible,
+                )
             mutableState.update {
                 val counts =
                     BannerCountsRule.derive(
@@ -739,6 +781,8 @@ class SearchViewModel
                             excluded = counts.excluded,
                             eligible = eligible,
                             indexedFraction = fraction,
+                            queuedVisible = queuedVisible,
+                            indexingStateKnown = true,
                         ),
                 )
             }

@@ -21,6 +21,10 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.8 (2026-10-27, patch 8.3):** `AppSettings` gains `onboardingStep` (§1.6) and a new DataStore key `onboarding_step` (§4), so a swipe-away resumes at the furthest-reached onboarding stage instead of the first unmet prerequisite. New `SearchableCount` use case (§1.9), shared by the banner and the completion notification.
 >
 > **Rev. 2.9 (2026-10-27, slice 9):** `AppSettings` gains `partialAccessIntroDismissed` (§1.6) and a new DataStore key `partial_access_intro_dismissed` (§4), so the limited-access intro card can be dismissed and reset. Additive; no existing signature changes.
+>
+> **Rev. 2.10 (2026-10-27, slice 9.1):** `AppSettings` gains `showMatchScores` (§1.6) and a new DataStore key `show_match_scores` (§4); the debug-only SharedPreferences score store is removed and this key is the only source. The results grid scrolls when `SearchUiState.appliedResultsRevision` changes (the `resultsRevision` request generation is committed on `SearchSucceeded`). The queued-run line is derived from the active run's stored access/eligible scope, not from the deferred-trigger flag alone. `Clear index` moves to Advanced; the excluded-folders subtitle is defined in §5.
+>
+> **Rev. 2.11 (2026-10-27, slice 9.2):** new `ChargingState` port (§1.5a) and pure `chargingDecision` / `CHARGING_THRESHOLD` (§1.8). Every indexing start goes through that policy in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. `PhotoAccess` is the system permission state only (`PhotoCatalog.accessLevel()`), never exclusions or counts. Advanced gains the read-only index status, model management and the charging toggle; Settings keeps photo access, folders, history, storage, retry, Advanced and About. Reconcile ignores photos in excluded folders when deciding `indexingNeeded`.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -366,6 +370,7 @@ interface ModelDownloadPrefs {
 data class AppSettings(
     val excludedBucketIds: Set<Long> = emptySet(),
     val historyEnabled: Boolean = true,
+    /** "Index large batches only while charging": gated by chargingDecision (§1.8). */
     val updatesOnlyWhileCharging: Boolean = true,
     val backendMode: BackendMode = BackendMode.AUTO,
     val visionTokens: Int = 70,
@@ -376,6 +381,8 @@ data class AppSettings(
     val onboardingStep: Int = 0,
     /** Slice 9: the limited-access intro card was dismissed or acted on; cleared for FULL/NONE/0 selected. */
     val partialAccessIntroDismissed: Boolean = false,
+    /** Slice 9.1: draw the match score on result thumbnails; available in every build, off by default. */
+    val showMatchScores: Boolean = false,
 )
 enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU otherwise
 ```
@@ -503,7 +510,21 @@ sealed interface Eta {
     data class Range(val minMs: Long, val maxMs: Long) : Eta
     data class Single(val ms: Long) : Eta
 }
+
+/** The one charging policy for every indexing start (slice 9.2). */
+const val CHARGING_THRESHOLD = 100
+enum class ChargingDecision { RUN_NOW, WAIT_FOR_CHARGER }
+fun chargingDecision(
+    trigger: IndexTrigger,
+    pendingCount: Int,
+    updatesOnlyWhileCharging: Boolean,
+    charging: Boolean,
+    indexNow: Boolean = false,
+): ChargingDecision
 ```
+
+The access level (`PhotoAccess`) comes only from `PhotoCatalog.accessLevel()` (the system
+permission state). Excluded folders, indexed counts and eligible counts never change it.
 
 ### 1.9 Use cases
 
@@ -797,7 +818,7 @@ File: `settings.preferences_pb`.
 |---|---|---|---|
 | `excluded_bucket_ids` | `Set<String>` | empty | `AppSettings.excludedBucketIds` (Long as string) |
 | `history_enabled` | Boolean | true | `historyEnabled` |
-| `updates_only_charging` | Boolean | true | `updatesOnlyWhileCharging` |
+| `updates_only_charging` | Boolean | true | `updatesOnlyWhileCharging`: "Index large batches only while charging" (the key name is historical; the policy is `chargingDecision` in §1.8) |
 | `backend_mode` | String | `AUTO` | `backendMode` |
 | `vision_tokens` | Int | 70 | `visionTokens` |
 | `onboarding_done` | Boolean | false | `onboardingDone` |
@@ -805,6 +826,7 @@ File: `settings.preferences_pb`.
 | `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog returned at least once (permanent-denial inference) |
 | `onboarding_step` | Int | 0 | `AppSettings.onboardingStep`: furthest-reached onboarding step ordinal; cleared on completion and by reset-onboarding |
 | `partial_access_intro_dismissed` | Boolean | false | `AppSettings.partialAccessIntroDismissed`: the limited-access intro card was dismissed or acted on; reset to false when access is FULL, NONE or PARTIAL with 0 selected |
+| `show_match_scores` | Boolean | false | `AppSettings.showMatchScores`: draw the two-decimal match score on result thumbnails; the only source for the overlay (the old debug store is gone) |
 | `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
 | `bulk_index_trigger` | String | "" | `IndexRunStore.bulkIndexTrigger`: an `IndexTrigger` name, written and cleared together with `bulk_index_in_progress` (patch 6.6) |
 | `user_paused` | Boolean | false | `IndexRunStore.userPaused`: survives process death |
@@ -834,3 +856,10 @@ File: `settings.preferences_pb`.
 | Debounce | 200 ms (in the ViewModel) |
 | Use-case location | `:domain`, against port interfaces (§1.5a) |
 | Pause state | One hot `StateFlow` per process with one hysteresis rule; signals registered once at process start (patches 6.4–6.5) |
+| Results scroll-to-top | `SearchUiState.resultsRevision` increments per request; `appliedResultsRevision` is set when `SearchSucceeded` applies the result set. The grid scrolls to item 0 when the applied generation changes; a configuration change or recomposition does not. |
+| Queued-run line | `queuedRunVisible(active, queued, activeAccess, currentAccess, activeEligible, currentEligible)`: a deferred service trigger always shows; a deferred update shows only when the active run's stored diff used a different access level or eligible count. |
+| Excluded-folders subtitle | `None` when the set is empty; `N folders` otherwise; add `· M photos` only from the already-loaded folder counts (no extra scan). |
+| Match-score overlay | `AppSettings.showMatchScores` (default false) is the only state; the toggle is in Advanced in every build, and the overlay label is `search_match_score`. The old debug SharedPreferences store is removed. |
+| Photo access | Only `PhotoCatalog.accessLevel()` (the system permission) decides FULL/PARTIAL/NONE. Exclusions and indexed/eligible counts never feed it. |
+| Charging gate | `chargingDecision` runs in `IndexingCoordinator` before every local run; FIRST_INDEX/REINDEX wait while the setting is on and unplugged, update triggers wait only above `CHARGING_THRESHOLD` (100). A waiting job holds the run slot and observes the process-wide charging flow plus the one-shot "Index now" override. |
+| Waiting UI | `IndexingCoordinatorState.waitingForCharger/waitingTrigger/waitingPending`; the banner shows "Waiting for charger · N photos" with **Index now**. The final unplug rule: only the start is gated, a started run continues. |

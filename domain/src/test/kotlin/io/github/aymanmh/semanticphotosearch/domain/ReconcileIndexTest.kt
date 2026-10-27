@@ -267,6 +267,43 @@ class ReconcileIndexTest {
         assertTrue(plan.indexingNeeded)
     }
 
+    @Test
+    fun excludedPhotosNeverAskForAnIndexingRun() {
+        val excluded = setOf(MediaId(1), MediaId(2))
+        val unindexedExcluded =
+            reconcilePlan(
+                access = PhotoAccess.FULL,
+                indexed = emptyMap(),
+                exposed = mapOf(MediaId(1) to 1L, MediaId(2) to 2L),
+                indexedVolumes = emptyMap(),
+                mountedVolumes = setOf("external_primary"),
+                excludedIds = excluded,
+            )
+        assertFalse(unindexedExcluded.indexingNeeded)
+
+        val changedExcludedOnly =
+            reconcilePlan(
+                access = PhotoAccess.FULL,
+                indexed = mapOf(MediaId(1) to 9L),
+                exposed = mapOf(MediaId(1) to 1L),
+                indexedVolumes = emptyMap(),
+                mountedVolumes = setOf("external_primary"),
+                excludedIds = excluded,
+            )
+        assertFalse(changedExcludedOnly.indexingNeeded)
+
+        val changedEligible =
+            reconcilePlan(
+                access = PhotoAccess.FULL,
+                indexed = mapOf(MediaId(3) to 9L),
+                exposed = mapOf(MediaId(3) to 1L),
+                indexedVolumes = emptyMap(),
+                mountedVolumes = setOf("external_primary"),
+                excludedIds = excluded,
+            )
+        assertTrue(changedEligible.indexingNeeded)
+    }
+
     private fun photo(
         id: Long,
         generationModified: Long = 1,

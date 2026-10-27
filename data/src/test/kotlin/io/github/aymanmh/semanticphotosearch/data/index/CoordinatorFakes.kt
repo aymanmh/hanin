@@ -9,6 +9,7 @@ import io.github.aymanmh.semanticphotosearch.data.fake.FakeEmbedder
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.ChargingState
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Embedder
 import io.github.aymanmh.semanticphotosearch.domain.Engine
@@ -26,6 +27,7 @@ import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -141,6 +143,17 @@ internal class FakeCoordinatorPauses(
 
     fun set(reasons: Set<PauseReason>) {
         mutableActive.value = reasons
+    }
+}
+
+internal class FakeCoordinatorCharging(
+    initial: Boolean = true,
+) : ChargingState {
+    private val mutable = MutableStateFlow(initial)
+    override val charging: StateFlow<Boolean> = mutable
+
+    fun set(value: Boolean) {
+        mutable.value = value
     }
 }
 

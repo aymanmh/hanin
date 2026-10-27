@@ -848,6 +848,7 @@ class IndexingCoordinatorTest {
         val settings: FakeCoordinatorSettings = FakeCoordinatorSettings(),
         val engine: FakeCoordinatorEngine = FakeCoordinatorEngine(),
         val pauses: FakeCoordinatorPauses = FakeCoordinatorPauses(),
+        val charging: FakeCoordinatorCharging = FakeCoordinatorCharging(),
         val serviceStarter: FakeServiceStarter = FakeServiceStarter(),
         val diagnostics: FakeIndexDiagnostics = FakeIndexDiagnostics(),
         val clock: FakeCoordinatorClock = FakeCoordinatorClock(),
@@ -862,6 +863,7 @@ class IndexingCoordinatorTest {
                 pauses = pauses,
                 serviceStarter = serviceStarter,
                 diagnostics = diagnostics,
+                charging = charging,
                 clock = clock,
                 dispatcher = dispatcher,
             )

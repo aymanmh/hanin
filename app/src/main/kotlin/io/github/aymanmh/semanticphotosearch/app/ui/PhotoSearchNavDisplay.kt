@@ -5,6 +5,9 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.ui
 
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -16,6 +19,7 @@ import androidx.navigation3.ui.NavDisplay
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
 import io.github.aymanmh.semanticphotosearch.app.onboarding.OnboardingScreen
 import io.github.aymanmh.semanticphotosearch.app.onboarding.OnboardingViewModel
+import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
 import io.github.aymanmh.semanticphotosearch.app.viewer.ViewerScreen
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import kotlinx.serialization.Serializable
@@ -55,15 +59,24 @@ fun PhotoSearchNavDisplay(developerOptions: DeveloperOptions) {
 @Composable
 private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
     val backStack = rememberNavBackStack(Home)
+    // Hoisted above NavDisplay: the Home entry is disposed when Settings is on top, but this
+    // ViewModel and its indexing/access state must survive the round trip (slice 9.2).
+    val searchViewModel: SearchViewModel = hiltViewModel()
 
     NavDisplay(
         backStack = backStack,
         onBack = { backStack.removeLastOrNull() },
+        // Slice 9.1: no screen-to-screen flash; the app uses no navigation animation.
+        transitionSpec = { ContentTransform(EnterTransition.None, ExitTransition.None) },
+        popTransitionSpec = { ContentTransform(EnterTransition.None, ExitTransition.None) },
+        predictivePopTransitionSpec = { _ ->
+            ContentTransform(EnterTransition.None, ExitTransition.None)
+        },
         entryProvider =
             entryProvider<NavKey> {
                 entry<Home> {
                     SearchScreen(
-                        developerOptions = developerOptions,
+                        viewModel = searchViewModel,
                         onOpenSettings = { backStack.add(Settings) },
                         onOpenSkippedPhotos = { backStack.add(SkippedPhotos) },
                         onOpenViewer = { snapshotToken, id ->

@@ -141,7 +141,7 @@ object SearchReducer {
             }
 
             SearchEvent.SearchStarted -> {
-                // Every new search (text, filter change, find similar) starts the grid at the top.
+                // A new request; the grid scrolls when its results are applied, not here.
                 SearchReduction(
                     state.copy(
                         searching = true,
@@ -286,6 +286,9 @@ object SearchReducer {
             // removed, so it gets no chip.
             yearSuggestion = result.yearSuggestion?.takeIf { it.queryWithoutYear.isNotBlank() },
             indexedIds = event.indexedIds,
+            // Slice 9.1: the result set is now applied; this is what the grid hangs its
+            // scroll-to-top off, so it never races the request that produced it.
+            appliedResultsRevision = state.resultsRevision,
         )
     }
 

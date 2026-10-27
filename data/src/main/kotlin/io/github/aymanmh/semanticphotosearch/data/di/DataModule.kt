@@ -23,6 +23,7 @@ import io.github.aymanmh.semanticphotosearch.data.db.PhotoVectorDao
 import io.github.aymanmh.semanticphotosearch.data.db.SearchHistoryDao
 import io.github.aymanmh.semanticphotosearch.data.engine.ModelEngineImpl
 import io.github.aymanmh.semanticphotosearch.data.index.AndroidIndexDiagnostics
+import io.github.aymanmh.semanticphotosearch.data.index.ChargingStateImpl
 import io.github.aymanmh.semanticphotosearch.data.index.FailureLogImpl
 import io.github.aymanmh.semanticphotosearch.data.index.IndexDiagnostics
 import io.github.aymanmh.semanticphotosearch.data.index.IndexStageStats
@@ -42,6 +43,7 @@ import io.github.aymanmh.semanticphotosearch.data.settings.ModelDownloadPrefsImp
 import io.github.aymanmh.semanticphotosearch.data.settings.SettingsRepositoryImpl
 import io.github.aymanmh.semanticphotosearch.data.settings.settingsDataStore
 import io.github.aymanmh.semanticphotosearch.data.time.SystemClock
+import io.github.aymanmh.semanticphotosearch.domain.ChargingState
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
@@ -115,6 +117,10 @@ abstract class StorageModule {
     @Binds
     @Singleton
     abstract fun bindPauseConditions(impl: PauseConditionsImpl): PauseConditions
+
+    @Binds
+    @Singleton
+    abstract fun bindChargingState(impl: ChargingStateImpl): ChargingState
 
     @Binds
     @Singleton

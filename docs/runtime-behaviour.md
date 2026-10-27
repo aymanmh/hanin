@@ -42,6 +42,13 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > **Rev. 2.7 (2026-10-27, patch 8.4):**
 > - The always-visible limited-access banner's number is the shared `SearchableCount` (indexed ∩ eligible: access level, exclusions), so excluding M of N selected photos shows N−M. Its layout, buttons and visibility are unchanged (the redesign stays in slice 9).
 > - The Search screen recomputes that figure when `excluded_bucket_ids`, the selected set, the access level or the index changes, and reloads the catalog when a run ends or the visible set changes (§7.2).
+>
+> **Rev. 2.8 (2026-10-27, slice 9.1):**
+> - The queued line is a display decision, not the deferred-trigger flag: a deferred `FIRST_INDEX`/`REINDEX` always shows; a deferred update shows only while the active run's stored diff used a different access level or eligible count. A run that already picked up full access plus new exclusions no longer says "Full library queued" (§1, §7.2).
+>
+> **Rev. 2.9 (2026-10-27, slice 9.2):**
+> - One charging policy gates every indexing start in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. FIRST_INDEX/REINDEX wait while the setting is on and the device is unplugged; update triggers wait only above 100 pending photos. The waiting run holds the slot and shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it (§1, §2).
+> - Reconcile no longer treats photos in excluded folders as missing from the index, so a resume with exclusions does not start a no-op run (§7.2).
 
 ---
 
@@ -61,6 +68,15 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 
 **Collision rules.**
 - A trigger that arrives while a run is active is **dropped**, not queued (the active run's diff already covers it, or the next trigger will). Exception (patches 8.2–8.3): a dropped trigger is remembered and replayed once that run ends — an update trigger (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED`) so an access change is not lost, and `FIRST_INDEX`/`REINDEX` so a first index requested during a run is not lost. A service trigger outranks a deferred update. The replay waits ~1 s so the finished run's notification is posted first. A deferred service trigger re-arms `bulk_index_in_progress` before the replay, so a process death in the window still resumes it on app start.
+- The queued banner line (`Full library queued…`) is not the presence of that deferred trigger. It is shown for a deferred service trigger, or for a deferred update only while the active run's stored diff scope (`last_access_level`, `last_eligible_count`) differs from the current access/eligible count. The replay itself is unchanged; this only stops a run that already picked up the new scope from claiming a second job is queued (slice 9.1).
+
+**Charging gate (slice 9.2).** Every start path goes through `IndexingCoordinator`: service FIRST_INDEX/REINDEX, app-open, periodic, retry, escalated updates and deferred replays. With "Index large batches only while charging" on and the device unplugged:
+- FIRST_INDEX and REINDEX wait.
+- An incremental update waits only when its pending count is above 100; at or below 100 it runs immediately.
+- The waiting run holds the active-run slot, so no second run can start. Its state carries `waitingForCharger`, `waitingTrigger` and `waitingPending`; the banner shows "Waiting for charger · N photos" with an **Index now** action.
+- Plugging in resumes it; **Index now** resumes it for that run only (the setting stays on); turning the setting off also resumes it.
+- Unplugging after the run has started does not stop it. Only the start is gated.
+- `UpdateScheduler` no longer adds a WorkManager charging constraint, so a small periodic update can run on battery; the coordinator makes the decision. If the process dies while waiting, the next app open/periodic run re-evaluates; a service run's bulk flag still resumes it on the next start.
 - Exception: `FIRST_INDEX`/`REINDEX` arriving while a CPU update run is active: the update run stops at the next batch boundary, then the service run starts.
 - `UpdateWorker` returns `Result.success()` immediately if a run is active.
 - While `IndexingControl.withIndexingStopped` is running (`ChangeModel`), every trigger is dropped.
@@ -107,6 +123,7 @@ IDLE ──► DIFFING ──► INDEXING ──► SWITCHING_BACKEND ──► 
             └──► DONE  (plan is empty)
 ```
 
+- **Waiting for charger (slice 9.2).** Before DIFFING, a gated run holds the slot with `waitingForCharger=true`, no progress and no `IndexPhase`. It moves to DIFFING when the charger connects, **Index now** is tapped, or the setting is turned off. Cancelling it while waiting ends the run like any cancellation; a service run's bulk flag stays set. The banner line and an **Index now** action are driven by the coordinator state.
 - **DIFFING.** Check the model file and access level, read the catalog (§4), check the index metadata, compute `IndexDiff.plan`, apply removals (with the guards in §4.4), then go to INDEXING. A null index metadata row is initialised from the current descriptor; a different key aborts the run (INDEX_MISMATCH). Order of work: re-index edited photos first, then new photos, both newest first. Exact order of checks: `code-contracts.md` §1.9 `RunIndexing`. DIFFING also stores the eligible count, the excluded count (catalog photos in excluded folders) and the access level, which the banner reads.
 - **INDEXING.** Batches of 16. Per photo: read + preprocess → embed → collect. Per batch: one `upsert` transaction (the checkpoint), failures recorded, progress emitted. Cancellation and pause conditions are checked **between photos**. The ETA clock counts active time only. Progress carries the backend that actually embeds (`code-contracts.md` §1.9).
 - **PAUSED.** The run keeps its plan in memory and resumes from the next unprocessed photo. Conditions in §3. Worker-path runs stop instead of pausing (§1).
@@ -361,7 +378,7 @@ The visible step is a function of persisted state plus `SavedStateHandle`, not o
 ### 7.2 Index reconcile and results
 
 - `ReconcileIndex` runs at app start (`IndexingAppStartup`) and on every resume (`SearchViewModel`), off the main thread; the rescan guard is in §4.4.
-- While a trigger waits for an active or paused run, the banner says "Full library queued, starts when the current run finishes". This is text only; the run is not preempted (8.3).
-- It compares indexed IDs with the exposed catalog in both directions, prunes rows that are gone (unmounted volumes kept), purges the index on `NONE` access, and requests `APP_OPEN` when photos were added or edited. A trigger that arrives while a run is active is replayed (see §1).
+- While a trigger waits for an active or paused run, the banner shows "Full library queued, starts when the current run finishes" only when the active run's stored scope does not already cover the new one, or when the deferred trigger is a service run. This is text only; the run is not preempted (8.3, slice 9.1).
+- It compares indexed IDs with the exposed catalog in both directions, prunes rows that are gone (unmounted volumes kept), purges the index on `NONE` access, and requests `APP_OPEN` when photos were added or edited. Photos in excluded folders are not expected in the index and never request a run (slice 9.2: before this, every resume with an exclusion started a no-op run and flashed the banner). A trigger that arrives while a run is active is replayed (see §1).
 - The results grid only shows rows the loaded catalog knows; unknown rows are dropped by the reducer and, if one still reaches the layout, it renders the missing-photo placeholder without building a URI. A catalog reload refreshes the loaded rows and drops the vanished ones.
 - Limited access is deliberately **not** a warning (slice 9): the intro card, scope hint, end-of-results nudge and zero-access state come from the pure `photoAccessSurfaces` function in `:domain`, and the intro flag resets when access is FULL, NONE or PARTIAL with 0 selected. The completion notification and the indexing banner still read the shared `SearchableCount`.

@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 
 data class BannerCounts(
     val indexed: Int,
@@ -51,10 +52,21 @@ object BannerCountsRule {
 }
 
 /**
- * F: while a run (running or paused) holds the slot and a trigger waits to be replayed, the banner
- * says the run is queued. No scheduling change; the trigger still starts when the run ends.
+ * Slice 9.1: "queued" means a second job will actually add work after the active run. A deferred
+ * service trigger always starts a full service run. A deferred update is only worth showing when
+ * the active run's last diff used a different access level or a different eligible set (the repro:
+ * a run that already picked up full access plus the new exclusions must not claim "full library
+ * queued"). The flag itself stays in the coordinator; this is the display decision.
  */
 internal fun queuedRunVisible(
     active: Boolean,
     queued: IndexTrigger?,
-): Boolean = active && queued != null
+    activeAccess: PhotoAccess?,
+    currentAccess: PhotoAccess,
+    activeEligible: Int,
+    currentEligible: Int,
+): Boolean {
+    if (!active || queued == null) return false
+    if (queued == IndexTrigger.FIRST_INDEX || queued == IndexTrigger.REINDEX) return true
+    return activeAccess != currentAccess || activeEligible != currentEligible
+}

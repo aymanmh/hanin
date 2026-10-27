@@ -11,7 +11,6 @@ import androidx.lifecycle.ViewModel
 import androidx.work.WorkInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.aymanmh.semanticphotosearch.app.indexing.UpdateScheduler
 import io.github.aymanmh.semanticphotosearch.app.search.foldersOf
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
@@ -94,7 +93,6 @@ class SettingsViewModel
         private val searchHistory: SearchHistory,
         private val indexing: IndexingControl,
         private val changeModel: ChangeModel,
-        private val updateScheduler: UpdateScheduler,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val mutableState = MutableStateFlow(SettingsUiState())
@@ -136,6 +134,10 @@ class SettingsViewModel
             scope.launch { quietly { settings.update { it.copy(historyEnabled = enabled) } } }
         }
 
+        fun setShowMatchScores(enabled: Boolean) {
+            scope.launch { quietly { settings.update { it.copy(showMatchScores = enabled) } } }
+        }
+
         fun clearHistory() {
             scope.launch { quietly { searchHistory.clear() } }
         }
@@ -150,16 +152,9 @@ class SettingsViewModel
         }
 
         fun setChargingOnly(enabled: Boolean) {
-            // Capture before the settings flow can deliver the new value: the schedule decision
-            // is about whether this toggle actually changed the setting.
-            val previous = mutableState.value.settings.updatesOnlyWhileCharging
-            scope.launch {
-                quietly { settings.update { it.copy(updatesOnlyWhileCharging = enabled) } }
-                updateScheduler.schedule(
-                    previousCharging = previous,
-                    updatesOnlyWhileCharging = enabled,
-                )
-            }
+            // The coordinator reads this setting at every run start and also while a run waits,
+            // so no WorkManager re-enqueue is needed (slice 9.2).
+            scope.launch { quietly { settings.update { it.copy(updatesOnlyWhileCharging = enabled) } } }
         }
 
         fun setBackendMode(mode: BackendMode) {

@@ -83,12 +83,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import io.github.aymanmh.semanticphotosearch.R
-import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
 import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
 import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
@@ -99,23 +98,22 @@ import io.github.aymanmh.semanticphotosearch.app.search.SearchError
 import io.github.aymanmh.semanticphotosearch.app.search.SearchReducer
 import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
-import io.github.aymanmh.semanticphotosearch.app.search.debugScoreLabel
-import io.github.aymanmh.semanticphotosearch.app.search.scoreOverlayVisible
+import io.github.aymanmh.semanticphotosearch.app.search.matchScoreLabel
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccessSurfaces
 import io.github.aymanmh.semanticphotosearch.domain.photoAccessSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
-    developerOptions: DeveloperOptions,
+    viewModel: SearchViewModel,
     onOpenSettings: () -> Unit,
     onOpenSkippedPhotos: () -> Unit,
     onOpenViewer: (Long, MediaId) -> Unit,
 ) {
-    val viewModel: SearchViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoPermissionResult() }
@@ -124,8 +122,6 @@ fun SearchScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) viewModel.importModel(uri)
         }
-    val overlayEnabled by developerOptions.scoreOverlay.collectAsState()
-    val showScores = scoreOverlayVisible(developerOptions.isAvailable, overlayEnabled)
     val permissionState =
         rememberPhotoPermissionState(
             access = state.access,
@@ -133,8 +129,15 @@ fun SearchScreen(
             selectedPhotoCount = state.selectedPhotoCount,
         )
     val permanentlyDenied = permissionState == PhotoPermissionState.DENIED_PERMANENT
+    // PARTIAL can only reach full access from the app's system settings; re-requesting the
+    // permission would show the selection screen again. NONE uses the normal request unless the
+    // permission is permanently denied.
     val onAllowAll: () -> Unit = {
-        if (permanentlyDenied) openAppSettings(context) else requestPhotoAccess()
+        if (state.access == PhotoAccess.PARTIAL || permanentlyDenied) {
+            openAppSettings(context)
+        } else {
+            requestPhotoAccess()
+        }
     }
     val surfaces =
         photoAccessSurfaces(
@@ -168,7 +171,7 @@ fun SearchScreen(
                     onOpenWith = { selected.firstOrNull()?.let { openWith(context, it) } },
                 )
             } else {
-                HomeTopBar(developerOptions = developerOptions, onOpenSettings = onOpenSettings)
+                HomeTopBar(onOpenSettings = onOpenSettings)
             }
         },
     ) { innerPadding ->
@@ -176,14 +179,9 @@ fun SearchScreen(
             SearchField(
                 state = state,
                 viewModel = viewModel,
-                placeholder =
-                    if (state.isHome && surfaces.scopeHint) {
-                        stringResource(R.string.partial_scope_home, state.selectedPhotoCount)
-                    } else {
-                        stringResource(R.string.home_hint)
-                    },
+                placeholder = stringResource(R.string.home_hint),
             )
-            if (state.isHome && state.photosLoaded && surfaces.introCard) {
+            if (state.isHome && state.photosLoaded && state.accessStateLoaded && surfaces.introCard) {
                 PartialAccessIntroCard(
                     count = state.selectedPhotoCount,
                     onAddPhotos = requestPhotoAccess,
@@ -201,7 +199,7 @@ fun SearchScreen(
                     onDismissImportResult = viewModel::clearModelImportResult,
                 )
             }
-            val zeroAccess = state.isHome && state.photosLoaded && surfaces.zeroAccess
+            val zeroAccess = state.isHome && state.photosLoaded && state.accessStateLoaded && surfaces.zeroAccess
             when {
                 zeroAccess -> {
                     ZeroAccessContent(
@@ -245,7 +243,7 @@ fun SearchScreen(
                         onOpenViewer = onOpenViewer,
                         onAddPhotos = requestPhotoAccess,
                         onAllowAll = onAllowAll,
-                        showScores = showScores,
+                        showScores = state.showMatchScores,
                     )
                 }
             }
@@ -286,14 +284,10 @@ fun SearchScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeTopBar(
-    developerOptions: DeveloperOptions,
-    onOpenSettings: () -> Unit,
-) {
+private fun HomeTopBar(onOpenSettings: () -> Unit) {
     TopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
-            developerOptions.ScoreOverlayAction()
             IconButton(onClick = onOpenSettings) {
                 Icon(
                     painter = painterResource(R.drawable.ic_settings),
@@ -518,7 +512,7 @@ private fun SearchField(
             value = state.query,
             onValueChange = viewModel::onQueryChange,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(placeholder) },
+            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = {
                 Icon(
                     painter = painterResource(R.drawable.ic_search),
@@ -642,51 +636,54 @@ private fun HomeContent(
             onOpenSkipped = onOpenSkipped,
             onDownloadModel = onDownloadModel,
             onImportModel = onImportModel,
+            onIndexNow = viewModel::indexNow,
             showBatteryExemptionAction = !state.batteryExempt,
             onRequestBatteryExemption = onRequestBatteryExemption,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.home_recent_title),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            if (state.recentSearches.isNotEmpty()) {
-                TextButton(onClick = viewModel::onClearRecentSearches) {
-                    Text(stringResource(R.string.home_recent_clear_all))
+        if (state.historyLoaded) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.home_recent_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (state.recentSearches.isNotEmpty()) {
+                    TextButton(onClick = viewModel::onClearRecentSearches) {
+                        Text(stringResource(R.string.home_recent_clear_all))
+                    }
                 }
             }
-        }
-        if (state.recentSearches.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
-                Text(
-                    text = stringResource(R.string.home_recent_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(state.recentSearches, key = { it }) { query ->
-                    ListItem(
-                        headlineContent = { Text(query) },
-                        modifier =
-                            Modifier.clickable {
-                                focusManager.clearFocus()
-                                viewModel.onRecentSearch(query)
-                            },
-                        trailingContent = {
-                            IconButton(onClick = { viewModel.onDeleteRecentSearch(query) }) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = stringResource(R.string.home_recent_remove),
-                                )
-                            }
-                        },
+            if (state.recentSearches.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
+                    Text(
+                        text = stringResource(R.string.home_recent_empty),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    HorizontalDivider()
+                }
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(state.recentSearches, key = { it }) { query ->
+                        ListItem(
+                            headlineContent = { Text(query) },
+                            modifier =
+                                Modifier.clickable {
+                                    focusManager.clearFocus()
+                                    viewModel.onRecentSearch(query)
+                                },
+                            trailingContent = {
+                                IconButton(onClick = { viewModel.onDeleteRecentSearch(query) }) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = stringResource(R.string.home_recent_remove),
+                                    )
+                                }
+                            },
+                        )
+                        HorizontalDivider()
+                    }
                 }
             }
         }
@@ -796,13 +793,14 @@ private fun ResultsContent(
     showScores: Boolean,
 ) {
     val gridState = rememberLazyGridState()
-    // Every new search bumps the revision, including "find similar" from the Viewer. The last
-    // handled revision is saved, so a plain return from the Viewer keeps the restored grid
-    // position while a new result set scrolls to the top.
-    var lastHandledRevision by rememberSaveable { mutableLongStateOf(state.resultsRevision) }
-    LaunchedEffect(state.resultsRevision) {
-        if (state.resultsRevision != lastHandledRevision) {
-            lastHandledRevision = state.resultsRevision
+    // Slice 9.1: the applied generation changes only when a new result set is in the lists
+    // (text search, filter change or find-similar). The saved value keeps a plain return from the
+    // Viewer and a configuration change in place; a deliberate re-emission of the same result set
+    // does not scroll.
+    var lastHandledRevision by rememberSaveable { mutableLongStateOf(state.appliedResultsRevision) }
+    LaunchedEffect(state.appliedResultsRevision) {
+        if (state.appliedResultsRevision != lastHandledRevision) {
+            lastHandledRevision = state.appliedResultsRevision
             gridState.scrollToItem(0)
         }
     }
@@ -970,9 +968,9 @@ private fun PhotoCell(
             )
         }
         if (showScore) {
-            debugScoreLabel(item.score, overlayEnabled = true)?.let { label ->
+            matchScoreLabel(item.score)?.let { label ->
                 Text(
-                    text = label,
+                    text = stringResource(R.string.search_match_score, label),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier =

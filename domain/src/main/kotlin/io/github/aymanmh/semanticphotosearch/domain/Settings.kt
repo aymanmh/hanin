@@ -18,6 +18,8 @@ data class AppSettings(
     val onboardingStep: Int = 0,
     /** The limited-access intro card was dismissed or acted on; cleared when access is FULL/NONE. */
     val partialAccessIntroDismissed: Boolean = false,
+    /** Slice 9.1: draw the similarity score on result thumbnails (all builds, off by default). */
+    val showMatchScores: Boolean = false,
 )
 
 /** AUTO = GPU for bulk index, CPU otherwise. */

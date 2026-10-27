@@ -28,6 +28,8 @@ internal data class ReconcilePlan(
  * - Rows no longer exposed are pruned, except photos on an unmounted volume (the §4.4 guard: an
  *   SD card that is out must not wipe its vectors).
  * - Photos the catalog exposes but the index lacks (or whose generation changed) need a run.
+ *   Photos in excluded folders are not expected in the index and never trigger that run (slice
+ *   9.2: they caused a no-op APP_OPEN on every resume).
  */
 internal fun reconcilePlan(
     access: PhotoAccess,
@@ -35,6 +37,7 @@ internal fun reconcilePlan(
     exposed: Map<MediaId, Long>,
     indexedVolumes: Map<MediaId, String>,
     mountedVolumes: Set<String>,
+    excludedIds: Set<MediaId> = emptySet(),
 ): ReconcilePlan {
     if (access == PhotoAccess.NONE) {
         return ReconcilePlan(removed = emptySet(), indexingNeeded = false, purgeAll = true)
@@ -43,7 +46,8 @@ internal fun reconcilePlan(
         (indexed.keys - exposed.keys)
             .filterNot { id -> indexedVolumes[id]?.let { it !in mountedVolumes } == true }
             .toSet()
-    val needsIndexing = exposed.any { (id, generation) -> indexed[id] != generation }
+    val needsIndexing =
+        exposed.any { (id, generation) -> id !in excludedIds && indexed[id] != generation }
     return ReconcilePlan(removed = removed, indexingNeeded = needsIndexing, purgeAll = false)
 }
 
@@ -131,13 +135,21 @@ class ReconcileIndex
                 )
                 return ReconcileResult.Changed(removed = hadVectors, purged = true, indexingNeeded = false)
             }
-            val exposed =
+            val excludedBucketIds = settings.settings.first().excludedBucketIds
+            val photos =
                 try {
-                    catalog.allPhotos().associate { it.id to it.generationModified }
+                    catalog.allPhotos()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     return ReconcileResult.Unavailable
+                }
+            val exposed = photos.associate { it.id to it.generationModified }
+            val excludedIds =
+                if (excludedBucketIds.isEmpty()) {
+                    emptySet()
+                } else {
+                    photos.filter { it.bucketId in excludedBucketIds }.mapTo(mutableSetOf()) { it.id }
                 }
             // An empty catalog with full access is the documented "failed read" case, never a
             // reason to wipe the index (§4.4 rule 1).
@@ -151,6 +163,7 @@ class ReconcileIndex
                     exposed = exposed,
                     indexedVolumes = vectorIndex.indexedVolumes(),
                     mountedVolumes = catalog.mountedVolumes(),
+                    excludedIds = excludedIds,
                 )
             // D1: never prune on the first suspicious pass after a reboot/rescan. The arm is
             // process-local, so a process restart re-arms and cannot wipe the index by accident.

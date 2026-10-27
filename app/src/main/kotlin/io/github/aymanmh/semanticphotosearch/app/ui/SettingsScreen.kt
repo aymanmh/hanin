@@ -6,8 +6,6 @@
 package io.github.aymanmh.semanticphotosearch.app.ui
 
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,11 +39,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -61,7 +58,6 @@ import io.github.aymanmh.semanticphotosearch.app.settings.SettingsUiState
 import io.github.aymanmh.semanticphotosearch.app.settings.SettingsViewModel
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.Folder
-import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.photoAccessSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,14 +73,8 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoAccessResult() }
-    val importModel =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) viewModel.importModel(uri)
-        }
     var photoAccessOpen by remember { mutableStateOf(false) }
     var foldersOpen by remember { mutableStateOf(false) }
-    var confirmClearIndex by rememberSaveable { mutableStateOf(false) }
-    var confirmDeleteModel by rememberSaveable { mutableStateOf(false) }
 
     val permissionState =
         rememberPhotoPermissionState(
@@ -153,7 +143,7 @@ fun SettingsScreen(
             HorizontalDivider()
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_excluded_folders)) },
-                supportingContent = { Text(stringResource(R.string.settings_excluded_folders_body)) },
+                supportingContent = { Text(excludedFoldersSummary(state)) },
                 modifier = Modifier.clickable { foldersOpen = true },
             )
             HorizontalDivider()
@@ -187,24 +177,6 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            HorizontalDivider()
-
-            SettingsSection(title = stringResource(R.string.settings_index)) {
-                OutlinedButton(
-                    onClick = { confirmClearIndex = true },
-                    enabled = !state.busy,
-                ) {
-                    Text(stringResource(R.string.settings_clear_index))
-                }
-            }
-            HorizontalDivider()
-
-            ModelSection(
-                state = state,
-                onDownload = { viewModel.downloadModel(replace = state.modelStatus == ModelStatus.READY) },
-                onImport = { importModel.launch(arrayOf("*/*")) },
-                onDelete = { confirmDeleteModel = true },
-            )
             HorizontalDivider()
 
             SettingsSection(title = stringResource(R.string.settings_retry_skipped)) {
@@ -250,85 +222,22 @@ fun SettingsScreen(
             onToggle = viewModel::toggleExcludedFolder,
         )
     }
-    if (confirmClearIndex) {
-        ConfirmDialog(
-            title = stringResource(R.string.settings_clear_index_confirm_title),
-            text = stringResource(R.string.settings_clear_index_confirm_text),
-            confirm = stringResource(R.string.settings_clear_index_confirm),
-            onDismiss = { confirmClearIndex = false },
-            onConfirm = {
-                confirmClearIndex = false
-                viewModel.clearIndex()
-            },
-        )
-    }
-    if (confirmDeleteModel) {
-        ConfirmDialog(
-            title = stringResource(R.string.settings_model_delete_confirm_title),
-            text = stringResource(R.string.settings_model_delete_confirm_text),
-            confirm = stringResource(R.string.settings_model_delete_confirm),
-            onDismiss = { confirmDeleteModel = false },
-            onConfirm = {
-                confirmDeleteModel = false
-                viewModel.deleteModel()
-            },
-        )
-    }
 }
 
 @Composable
-private fun ModelSection(
-    state: SettingsUiState,
-    onDownload: () -> Unit,
-    onImport: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    SettingsSection(title = stringResource(R.string.settings_model)) {
-        Text(
-            text =
-                stringResource(
-                    if (state.modelStatus == ModelStatus.READY) {
-                        R.string.settings_model_installed
-                    } else {
-                        R.string.settings_model_missing
-                    },
-                ),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        if (state.downloading) {
-            Text(stringResource(R.string.settings_model_downloading), style = MaterialTheme.typography.bodySmall)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onDownload, enabled = !state.busy && !state.downloading) {
-                Text(
-                    stringResource(
-                        if (state.modelStatus == ModelStatus.READY) {
-                            R.string.settings_model_replace
-                        } else {
-                            R.string.settings_model_download
-                        },
-                    ),
-                )
-            }
-            OutlinedButton(onClick = onImport, enabled = !state.busy) {
-                Text(stringResource(R.string.settings_model_import))
-            }
-        }
-        if (state.modelStatus == ModelStatus.READY) {
-            OutlinedButton(onClick = onDelete, enabled = !state.busy) {
-                Text(stringResource(R.string.settings_model_delete))
-            }
-        }
-        state.importResult?.let { result ->
-            if (result != ModelImportResult.INSTALLED) {
-                Text(
-                    text = stringResource(importResultMessage(result)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-    }
+private fun excludedFoldersSummary(state: SettingsUiState): String {
+    val folderCount = state.settings.excludedBucketIds.size
+    if (folderCount == 0) return stringResource(R.string.settings_excluded_folders_none)
+
+    val folders = pluralStringResource(R.plurals.settings_excluded_folders_count, folderCount, folderCount)
+    // The photo count comes from the already-loaded folder list; no extra MediaStore scan.
+    val photos =
+        state.folders
+            .filter { it.bucketId in state.settings.excludedBucketIds }
+            .sumOf { it.photoCount }
+    if (photos <= 0) return folders
+    val photosText = pluralStringResource(R.plurals.settings_excluded_photos_count, photos, photos)
+    return stringResource(R.string.settings_excluded_folders_summary, folders, photosText)
 }
 
 @Composable
@@ -394,27 +303,6 @@ private fun ExcludedFoldersSheet(
             }
         }
     }
-}
-
-@Composable
-private fun ConfirmDialog(
-    title: String,
-    text: String,
-    confirm: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(text) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(confirm) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.onboarding_cancel)) }
-        },
-    )
 }
 
 private fun importResultMessage(result: ModelImportResult): Int =

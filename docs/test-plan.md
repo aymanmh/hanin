@@ -325,9 +325,19 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 3. `resetFor` runs inside `withIndexingStopped`; no upsert with the old token budget happens after it.
 4. `engine.unload()` is called before `REINDEX` is requested.
 
-**U-WORK: periodic worker constraints** (slice 9, pure helper)
-1. `updatesOnlyWhileCharging = true` → constraints charging + idle; `false` → no charging/idle requirement.
-2. A change of the setting yields a re-enqueue with `ExistingPeriodicWorkPolicy.UPDATE`; an unchanged setting does not.
+**U-WORK: charging policy** (slice 9.2, pure `:domain` function)
+1. Setting off → every trigger runs now.
+2. Charging → every trigger runs now.
+3. `FIRST_INDEX` and `REINDEX` wait while unplugged.
+4. Incremental triggers (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED`) run at exactly 100 pending and wait at 101.
+5. `indexNow = true` overrides a wait for every trigger type.
+
+**U-WORK: queued-run message** (slice 9.1, pure helper)
+1. Access upgrade alone: queue only while the active run's stored access is still `PARTIAL`; once it is `FULL` and the eligible count matches, no queue.
+2. Exclusion alone: queue only while the active run's stored eligible count is the old one; once it matches the current eligible count, no queue.
+3. Both changes in either order: queue if either the access or the eligible scope is not yet in the active run; no queue if both are.
+4. Both while idle: no queue.
+5. A deferred `FIRST_INDEX`/`REINDEX` always queues (a service run follows).
 
 **U-PA: limited-access presentation** (slice 9, `:domain`, pure function)
 1. `PARTIAL`, N ≥ 1, not dismissed → intro card and scope hint.
@@ -337,11 +347,17 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 5. `FULL` → no limited-access surfaces.
 6. Reset rule: `FULL` or `NONE` (and `PARTIAL` with 0 selected) clears the flag; the next `PARTIAL` shows the intro card again.
 
-### Debug tools (`:app`, slice 9)
+### Score overlay and results (`:app`, slice 9.1)
 
-**U-DBG: similarity score overlay** (debug and benchmark builds)
-1. The score label is a pure function: two decimals, locale-independent (a decimal point, never a comma), `null` (a file-name match) → no label.
-2. Toggle off → the overlay is not composed and nothing extra is computed; toggle on does not change row order, the divider or the tap target.
+**U-DBG: match-score overlay** (all builds; persisted in `AppSettings.showMatchScores`)
+1. `AppSettings.showMatchScores` defaults to `false` and round-trips through DataStore. The overlay is composed only when it is `true`.
+2. The numeric label is a pure function: two decimals, locale-independent (a decimal point, never a comma), `null` (a file-name match) → no label. The UI prefixes the resource "Match".
+3. Toggle on does not change row order, the divider or the tap target; toggle off composes no label. Benchmark/macrobenchmark setup must start with `showMatchScores = false`, or reset it before measuring, because the setting is persisted.
+
+**Scroll-to-top** (slice 9.1, pure reducer)
+1. `resultsRevision` increments on every `SearchStarted` (text, filter change, find similar).
+2. `appliedResultsRevision` is set when `SearchSucceeded` applies the result set, and it does not change on a recomposition/re-emission of the same state or on `PhotosReloaded`.
+3. The grid scrolls to item 0 only when the applied generation changes; a configuration change or a plain return from the Viewer keeps the position.
 
 ---
 
@@ -395,5 +411,10 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-12 | 8 | Android 14+ partial access: select 10 photos, then select more, then narrow | Index follows the selection |
 | D-13 | 9 | Change tokens 70 → 140 → 70 | Index wiped and rebuilt each time; search works meanwhile |
 | D-14 | 9 | **Release build check**: R8 build loads the model, embeds a photo and a query, every screen opens | No crash, no missing-class errors |
-| D-15 | 9 | **Limited access** (Android 14+): with 5 photos selected, open the app. Then dismiss the intro card (×) and restart; run a query with no match; tap **Add photos** in the footer; deselect everything; allow all; downgrade to selected photos again; check the Settings row in each state; with full access permanently denied, tap **Allow all** | Intro card; × survives a restart and the placeholder shows the count; "No matches in your 5 selected photos"; **Add photos** updates the count and the index; zero-access state; no limited-access UI after allowing all; the intro card returns after a downgrade; the Settings subtitle is right in each state; **Allow all** opens the app's system settings when permanently denied |
-| D-16 | 9 | **Debug score overlay** (debug or benchmark build): turn the toggle on from the dev tools and from the results screen, run a search, `adb shell am kill`, reopen | Every result thumbnail shows its score (two decimals), highest first within the strong group; file-name-only rows show none; the toggle state survives the kill; the release build has no toggle |
+| D-15 | 9 / 9.2 | **Limited access** (Android 14+): with 5 photos selected, open the app. Then dismiss the intro card (×) and restart; run a query with no match; tap **Add photos** in the footer; deselect everything; allow all; downgrade to selected photos again; check the Settings row in each state; with full access permanently denied, tap **Allow all**. Queue repro (slice 9.1): with limited access and an indexing run active, grant full access, then exclude a folder; watch the banner. Sheet cases (9.2): (A) grant FULL, exclude a folder, open Settings → Photo access; (B) in PARTIAL open Settings → Photo access and tap each action, then return. | Intro card; × survives a restart; "No matches in your 5 selected photos"; **Add photos** updates the count and the index; zero-access state; no limited-access UI after allowing all; the intro card returns after a downgrade; the Settings subtitle is right in each state; **Allow all** opens the app's system settings when permanently denied. Queue repro: no "Full library queued" once the run's count already covers the full library minus exclusions. **(A)** FULL shows "All photos" and only a system-settings link; no change-selection or allow-all action. **(B)** **Add or change selected photos** opens the system multi-select every time; **Allow access to all photos** always opens the app's permission settings with "Choose Photos and videos → Allow all" (never the selection screen); returning from settings updates the state |
+| D-16 | 9.1 | **Match-score toggle** (debug, benchmark and release): Settings → Advanced → acknowledge the warning → turn on **Show match scores**; run a search; `adb shell am kill`; reopen; turn it off again. Benchmark starts with the toggle off. | Every semantic thumbnail shows "Match N.NN" (two decimals, highest first within the strong group); file-name-only rows show none; the toggle and the labels exist in all three builds; the setting survives the kill; with it off nothing is composed and the layout is unchanged |
+| D-17 | 9.1 | **Results scroll-to-top**: scroll to the bottom of a result list; run a text search; run find similar; run find similar again from a different photo; change a filter; rotate the phone or otherwise recompose without a new result set. | Each new result set shows its first result at the top, whatever the previous scroll position; a configuration change/recomposition of the same result set keeps the position and does not scroll |
+| D-18 | 9.2 | **Charging policy and Home flash** (benchmark build, unplugged unless stated): turn on **Index large batches only while charging**. (1) Add 100 pending photos and trigger an update → it runs immediately. (2) Add 101 → the banner shows "Waiting for charger · 101 photos"; tap **Index now** → it starts (setting stays on). (3) Repeat 101, then plug in → it starts by itself; unplug mid-run → it continues. (4) Start a FIRST_INDEX or REINDEX unplugged → waits; plug in → starts. (5) With indexing idle and no results, go Home → Settings → back, then with results, in light and dark mode. | (1) runs at 100; (2) waits at 101 and **Index now** overrides only that run; (3) plug-in starts the waiting run and unplugging does not stop a started run; (4) first index/reindex wait for the charger; (5) the banner/intro/history area below the search bar does not visibly change on the Home ↔ Settings round trip in either theme |
+| D-19 | 9.2 | **Settings/Advanced layout**: open Settings, then Advanced (acknowledge the warning). Check the index-status section; download/import/delete the model from Advanced; check the Home model-missing banner; return to Settings. | Main Settings has photo access, excluded folders, history, storage, retry skipped, Advanced and About, with no model actions; Advanced shows the read-only index status (access, library/indexed/database counts, skipped, pending, state) and the model actions; the Home model-missing banner still offers Download/Import; delete keeps the index and confirms first |
+
+**Release resource check (aapt2, slice 9.1/9.2):** `aapt2 dump resources app-release.apk` must contain `string/search_match_score`, `string/index_status_title` and `string/settings_model`; it must not contain any `string/devtools_*`, `string/developer_options_*` or `string/storage_*`.

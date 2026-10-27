@@ -154,16 +154,29 @@ class SearchReducerTest {
     }
 
     @Test
-    fun resultsRevisionIncrementsOnSearchStartedAndOnNothingElse() {
+    fun resultsRevisionIncrementsOnSearchStartedAndTheAppliedRevisionOnSuccess() {
         val start =
             SearchUiState(
                 query = "beach",
                 resultsRevision = 3,
+                appliedResultsRevision = 3,
                 selectedIds = setOf(MediaId(1)),
                 yearSuggestion = YearSuggestion(2023, "beach"),
             )
 
-        assertEquals(4L, reduce(start, SearchEvent.SearchStarted).resultsRevision)
+        val started = reduce(start, SearchEvent.SearchStarted)
+        assertEquals(4L, started.resultsRevision)
+        assertEquals(3L, started.appliedResultsRevision)
+
+        val succeeded = reduce(started, SearchEvent.SearchSucceeded(emptyResult(), emptyMap(), emptySet()))
+        assertEquals(4L, succeeded.resultsRevision)
+        assertEquals(4L, succeeded.appliedResultsRevision)
+
+        // Re-emitting/recomposing the same result set must not move the grid.
+        assertEquals(
+            4L,
+            reduce(succeeded, SearchEvent.PhotosReloaded(emptyMap())).appliedResultsRevision,
+        )
 
         val others =
             listOf(
@@ -172,7 +185,6 @@ class SearchReducerTest {
                 SearchEvent.BackToHome,
                 SearchEvent.RecentSearchTapped("holiday"),
                 SearchEvent.FindSimilarStarted(SimilarSource(id = MediaId(2), photo = null)),
-                SearchEvent.SearchSucceeded(emptyResult(), emptyMap(), emptySet()),
                 SearchEvent.SearchFailed(SearchError.Failure),
                 SearchEvent.SearchSubmitted,
                 SearchEvent.ResultOpened,
@@ -188,6 +200,11 @@ class SearchReducerTest {
             )
         for (event in others) {
             assertEquals("$event changed the results revision", 3L, reduce(start, event).resultsRevision)
+            assertEquals(
+                "$event changed the applied results revision",
+                3L,
+                reduce(start, event).appliedResultsRevision,
+            )
         }
     }
 

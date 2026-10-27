@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -124,14 +125,42 @@ fun PhotoAccessSheet(
                     },
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(onClick = onRequestSelection, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.partial_sheet_add))
-            }
-            OutlinedButton(
-                onClick = { if (permanentlyDenied) openAppSettings(context) else onAllowAll() },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.partial_sheet_allow_all))
+            when (access) {
+                PhotoAccess.FULL -> {
+                    // Already full: no change-selection or allow-all action. A link to the
+                    // system permission page is the most the sheet may offer.
+                    TextButton(onClick = { openAppSettings(context) }) {
+                        Text(stringResource(R.string.partial_sheet_open_settings))
+                    }
+                }
+
+                PhotoAccess.PARTIAL -> {
+                    Button(onClick = onRequestSelection, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.partial_sheet_add))
+                    }
+                    OutlinedButton(
+                        onClick = { openAppSettings(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.partial_sheet_allow_all))
+                    }
+                    Text(
+                        text = stringResource(R.string.partial_sheet_allow_all_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                PhotoAccess.NONE -> {
+                    Button(
+                        onClick = {
+                            if (permanentlyDenied) openAppSettings(context) else onAllowAll()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.partial_sheet_allow_all))
+                    }
+                }
             }
             Text(
                 text = stringResource(R.string.partial_sheet_privacy),

@@ -8,6 +8,8 @@ package io.github.aymanmh.semanticphotosearch.data.index
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.ChargingDecision
+import io.github.aymanmh.semanticphotosearch.domain.ChargingState
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Engine
 import io.github.aymanmh.semanticphotosearch.domain.EngineState
@@ -20,6 +22,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import io.github.aymanmh.semanticphotosearch.domain.chargingDecision
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +39,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -59,6 +64,10 @@ data class IndexingCoordinatorState(
     val samsungDelayHint: Boolean = false,
     /** A trigger deferred because a run held the slot; replayed when that run ends (8.3). */
     val queuedTrigger: IndexTrigger? = null,
+    /** Slice 9.2: a run is waiting for the charger before its first photo. */
+    val waitingForCharger: Boolean = false,
+    val waitingTrigger: IndexTrigger? = null,
+    val waitingPending: Int = 0,
 )
 
 /** Shared decision for the app-open check, used by `IndexingAppStartup` and a service restart. */
@@ -95,6 +104,7 @@ class IndexingCoordinator
         private val serviceStarter: ServiceStarter,
         private val diagnostics: IndexDiagnostics,
         private val stageStats: IndexStageStats = IndexStageStats(),
+        private val charging: ChargingState,
         private val clock: Clock,
         dispatcher: CoroutineDispatcher,
     ) : IndexingControl {
@@ -112,6 +122,7 @@ class IndexingCoordinator
             serviceStarter: ServiceStarter,
             diagnostics: IndexDiagnostics,
             stageStats: IndexStageStats,
+            charging: ChargingState,
             clock: Clock,
         ) : this(
             runner = runner,
@@ -122,6 +133,7 @@ class IndexingCoordinator
             serviceStarter = serviceStarter,
             diagnostics = diagnostics,
             stageStats = stageStats,
+            charging = charging,
             clock = clock,
             dispatcher = Dispatchers.Default,
         )
@@ -137,6 +149,9 @@ class IndexingCoordinator
 
         /** A trigger dropped because a run was active, replayed when that run ends (patch 8.2). */
         private var replayTrigger: IndexTrigger? = null
+
+        /** Slice 9.2: one-shot override while a run waits for the charger. */
+        private val indexNow = MutableStateFlow(false)
 
         private var runSequence = 0L
 
@@ -209,6 +224,11 @@ class IndexingCoordinator
             scope.launch { runStore.setUserPaused(false) }
         }
 
+        /** Banner "Index now": start the waiting run immediately; the setting stays on. */
+        fun indexNow() {
+            if (mutableState.value.waitingForCharger) indexNow.value = true
+        }
+
         /** Stops the active run at its next checkpoint. Used when the service is destroyed. */
         fun cancelActive() {
             scope.launch {
@@ -270,10 +290,13 @@ class IndexingCoordinator
                     synchronized(activeLock) { activeRun = null }
                 }
 
+                var updatePending: Int? = null
                 if (fromService) {
                     runStore.setBulkIndexInProgress(true, trigger)
                 } else {
-                    if (trigger == IndexTrigger.APP_OPEN && runStore.bulkIndexInProgress.first()) {
+                    if (trigger == IndexTrigger.APP_OPEN &&
+                        runStore.bulkIndexInProgress.first()
+                    ) {
                         val resumeTrigger = persistedBulkTrigger()
                         Timber.i(
                             "Indexing trigger skipped: trigger=%s reason=bulk_index_in_progress resume=%s",
@@ -293,6 +316,7 @@ class IndexingCoordinator
 
                     if (trigger in UPDATE_TRIGGERS) {
                         val pending = pendingCount()
+                        updatePending = pending
                         if (pending > ESCALATION_THRESHOLD) {
                             if (trigger == IndexTrigger.PERIODIC && !serviceStarter.canStartFromBackground()) {
                                 Timber.i(
@@ -316,8 +340,31 @@ class IndexingCoordinator
                     }
                 }
 
+                // Slice 9.2: one policy for every run that actually starts here. Service runs
+                // start through this same method, so FIRST_INDEX/REINDEX are covered too.
+                val appSettings = settings.settings.first()
+                val pendingForPolicy =
+                    when {
+                        !appSettings.updatesOnlyWhileCharging || charging.charging.value -> 0
+                        updatePending != null -> updatePending
+                        else -> pendingCount()
+                    }
+                val waitForCharger =
+                    chargingDecision(
+                        trigger = trigger,
+                        pendingCount = pendingForPolicy,
+                        updatesOnlyWhileCharging = appSettings.updatesOnlyWhileCharging,
+                        charging = charging.charging.value,
+                    ) == ChargingDecision.WAIT_FOR_CHARGER
+
                 mutableState.update { it.copy(escalationPostponed = false, usingCpuFallback = false) }
-                startRun(trigger, backendFor(trigger, fromService), fromService)
+                startRun(
+                    trigger = trigger,
+                    decision = backendFor(trigger, fromService),
+                    fromService = fromService,
+                    waitForCharging = waitForCharger,
+                    waitingPending = pendingForPolicy,
+                )
             }
 
         private fun startService(trigger: IndexTrigger) {
@@ -403,6 +450,8 @@ class IndexingCoordinator
             trigger: IndexTrigger,
             decision: BackendDecision,
             fromService: Boolean,
+            waitForCharging: Boolean = false,
+            waitingPending: Int = 0,
         ): Job {
             val backend = decision.backend
             val jobId = ++runSequence
@@ -410,7 +459,7 @@ class IndexingCoordinator
                 scope.launch(start = CoroutineStart.LAZY) {
                     val pauseJob = launch { observePauses() }
                     try {
-                        execute(trigger, backend, fromService)
+                        execute(trigger, backend, fromService, waitForCharging, waitingPending)
                     } finally {
                         pauseJob.cancel()
                     }
@@ -424,7 +473,10 @@ class IndexingCoordinator
                     active = true,
                     trigger = trigger,
                     backend = backend,
-                    phase = IndexPhase.DIFFING,
+                    phase = if (waitForCharging) null else IndexPhase.DIFFING,
+                    waitingForCharger = waitForCharging,
+                    waitingTrigger = if (waitForCharging) trigger else null,
+                    waitingPending = if (waitForCharging) waitingPending else 0,
                 )
             }
             Timber.i(
@@ -444,11 +496,37 @@ class IndexingCoordinator
             trigger: IndexTrigger,
             backend: BackendKind,
             fromService: Boolean,
+            waitForCharging: Boolean,
+            waitingPending: Int,
         ) {
             var currentBackend = backend
             var backendHandled = false
             var stoppedForPause = false
             try {
+                if (waitForCharging) {
+                    mutableState.update {
+                        it.copy(
+                            waitingForCharger = true,
+                            waitingTrigger = trigger,
+                            waitingPending = waitingPending,
+                            phase = null,
+                        )
+                    }
+                    Timber.i("Indexing run waiting for charger: trigger=%s pending=%d", trigger, waitingPending)
+                    try {
+                        awaitChargingOrForced()
+                    } finally {
+                        indexNow.value = false
+                        mutableState.update {
+                            it.copy(
+                                waitingForCharger = false,
+                                waitingTrigger = null,
+                                waitingPending = 0,
+                                phase = IndexPhase.DIFFING,
+                            )
+                        }
+                    }
+                }
                 while (true) {
                     // A run attempt starts a fresh minute for the stage medians.
                     stageStats.snapshotAndReset()
@@ -526,6 +604,7 @@ class IndexingCoordinator
                 }
                 val finalPhase = mutableState.value.phase
                 synchronized(activeLock) { activeRun = null }
+                indexNow.value = false
                 Timber.i(
                     "Indexing run end: trigger=%s phase=%s stoppedForPause=%s",
                     trigger,
@@ -535,10 +614,25 @@ class IndexingCoordinator
                 if (stoppedForPause) {
                     mutableProgress.value = null
                     mutableState.update {
-                        it.copy(active = false, trigger = null, backend = null, phase = null)
+                        it.copy(
+                            active = false,
+                            trigger = null,
+                            backend = null,
+                            phase = null,
+                            waitingForCharger = false,
+                            waitingTrigger = null,
+                            waitingPending = 0,
+                        )
                     }
                 } else {
-                    mutableState.update { it.copy(active = false) }
+                    mutableState.update {
+                        it.copy(
+                            active = false,
+                            waitingForCharger = false,
+                            waitingTrigger = null,
+                            waitingPending = 0,
+                        )
+                    }
                 }
                 val replay =
                     if (currentCoroutineContext().isActive && !stopped) {
@@ -600,6 +694,21 @@ class IndexingCoordinator
             } catch (_: Exception) {
                 // Switching is best effort: the index run itself is already complete.
             }
+        }
+
+        /**
+         * Waits until the charger is connected, the setting is turned off, or the user taps
+         * "Index now". The waiting job keeps the run slot, so no second run can start; unplugging
+         * after this point does not stop the run (only the start is gated).
+         */
+        private suspend fun awaitChargingOrForced() {
+            combine(
+                charging.charging,
+                settings.settings.map { it.updatesOnlyWhileCharging },
+                indexNow,
+            ) { isCharging, setting, forced ->
+                !setting || isCharging || forced
+            }.first { it }
         }
 
         private suspend fun recordDiagnostics(progress: IndexProgress) {

@@ -63,8 +63,15 @@ data class IndexingBannerState(
     val usingCpuFallback: Boolean = false,
     val samsungDelayHint: Boolean = false,
     val escalationPostponed: Boolean = false,
-    /** A trigger waiting for the active (or paused) run to end; shown as "queued" (8.3, item F). */
+    /** A trigger waiting for the active (or paused) run to end. */
     val queuedTrigger: IndexTrigger? = null,
+    /** Slice 9.1: show the "queued" line only when the queued run will actually add work. */
+    val queuedVisible: Boolean = false,
+    /** Slice 9.2: the banner area renders nothing until real indexing state has been read. */
+    val indexingStateKnown: Boolean = false,
+    /** Slice 9.2: a run is holding the slot while it waits for the charger. */
+    val waitingForCharger: Boolean = false,
+    val waitingPending: Int = 0,
     val thermalStatus: Int = 0,
     val indexed: Int = 0,
     val pending: Int = 0,
@@ -77,14 +84,18 @@ data class IndexingBannerState(
 
     val visible: Boolean
         get() =
-            active ||
-                abort != null ||
-                userPaused ||
-                indexedFraction < 1f ||
-                skipped > 0 ||
-                usingCpuFallback ||
-                samsungDelayHint ||
-                escalationPostponed
+            indexingStateKnown &&
+                (
+                    waitingForCharger ||
+                        active ||
+                        abort != null ||
+                        userPaused ||
+                        indexedFraction < 1f ||
+                        skipped > 0 ||
+                        usingCpuFallback ||
+                        samsungDelayHint ||
+                        escalationPostponed
+                )
 }
 
 data class SimilarSource(
@@ -100,13 +111,19 @@ data class SearchUiState(
     val dividerIndex: Int? = null,
     val searched: Boolean = false,
     val searching: Boolean = false,
-    /** Incremented by every [SearchEvent.SearchStarted]; the results grid scrolls to the top. */
+    /** Incremented by every [SearchEvent.SearchStarted], including find-similar. */
     val resultsRevision: Long = 0,
+    /** The request generation whose results are now in the lists; drives the scroll-to-top. */
+    val appliedResultsRevision: Long = 0,
     val error: SearchError? = null,
     val filters: SearchFilters = SearchFilters(),
     val datePreset: DatePreset? = null,
     val folders: List<Folder> = emptyList(),
+    /** Current exclusions; used for the queued-run decision and the Settings subtitle. */
+    val excludedBucketIds: Set<Long> = emptySet(),
     val recentSearches: List<String> = emptyList(),
+    /** Slice 9.2: the Home recent-searches area waits for the history flow's first value. */
+    val historyLoaded: Boolean = false,
     val selectedIds: Set<MediaId> = emptySet(),
     val indexedIds: Set<MediaId> = emptySet(),
     val indexedFraction: Float? = null,
@@ -117,8 +134,12 @@ data class SearchUiState(
     val selectedPhotoCount: Int = 0,
     /** The catalog was read at least once, so the zero-access state is not a first-frame guess. */
     val photosLoaded: Boolean = false,
+    /** Slice 9.2: settings (intro flag, permission, score) have been read at least once. */
+    val accessStateLoaded: Boolean = false,
     val partialAccessIntroDismissed: Boolean = false,
     val askedPhotoPermission: Boolean = false,
+    /** Slice 9.1: the user-facing overlay setting; available in every build. */
+    val showMatchScores: Boolean = false,
     val rebuildingIndex: Boolean = false,
     val modelStatus: ModelStatus = ModelStatus.MISSING,
     val batteryExempt: Boolean = false,
