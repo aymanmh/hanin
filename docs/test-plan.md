@@ -33,6 +33,8 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 >
 > **Rev. 3.1 (2026-10-25, slice 7 closed):** U-VIEW 9 added (duplicate IDs). D-10 passed and gains step (10), revoked photo permission while the Viewer is open. U-COORD tests are deterministic after patch 7.2 (a test race, not a coordinator bug); the coordinator tests no longer use real delays.
 
+> **Rev. 3.2 (2026-10-27, slice 8 closed):** Device QA for patches 8.2–8.4 is recorded in `manual-qa.md` (run log at its end); the slice-8 items verified on device and the ones covered by JVM tests only are listed in `slices/08-onboarding-model.md` (closing notes). New for slice 9: U-DBG 1–2 and D-16 (debug similarity score overlay).
+
 Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `RulePauseConditions` (a hot fake that applies the real pause rule, for hysteresis), `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
 
 Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, no real `delay` or polling, and waits on the event under test rather than an earlier state flag.
@@ -297,6 +299,23 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 1. AUTO: `FIRST_INDEX`/`REINDEX`/service runs → GPU; `APP_OPEN`/`PERIODIC`/`RETRY_SKIPPED` → CPU; forced modes win.
 2. A GPU failure falls back to CPU with an explicit reason for that run only; a new run is recomputed from scratch.
 3. A result row the catalog cannot open is not surfaced; a reload refreshes rows and drops vanished ones.
+4. A result from an excluded folder is not surfaced while its vector remains (patch 8.3).
+
+**U-SEARCH: searchable count (patch 8.3)**
+1. `indexed ∩ eligible`: excluded folders and pending removals are not counted; `NONE` access is 0; a failed catalog read returns null.
+2. The banner and the completion notification both read the same `SearchableCount`; `completionSummary` is fed from it.
+3. The queued-run banner label is visible only while a run holds the slot and a trigger waits.
+4. The limited-access banner count is the shared count: 15 selected with 2 excluded → 13; a selection change and an exclusion change recompute (patch 8.4).
+
+**U-ONB additions (patch 8.3)**
+5. The furthest-reached step is persisted: a cold start with a READY model resumes at the persisted step, never at MODEL; a revoked permission or a missing model clamps back; Back never lowers it; completion and reset write 0.
+6. The "asked before" flag is written when the permission dialog returns, so a process death while it is open stays `DENIED_CAN_ASK`.
+
+**U-REC additions (patch 8.3)**
+6. A rescan-like exposure (empty or below half the index) defers the prune on the first pass; a later pass after the confirmation window prunes; a normal pass clears the arm; an empty full-access catalog never prunes.
+
+**U-BE additions (patch 8.3)**
+4. A `FIRST_INDEX`/`REINDEX` dropped while a run holds the slot is replayed after that run, and the bulk flag is re-armed before the replay so a process death still resumes it.
 
 ### Settings (`:domain`, slice 9)
 
@@ -309,6 +328,12 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 **U-WORK: periodic worker constraints** (slice 9, pure helper)
 1. `updatesOnlyWhileCharging = true` → constraints charging + idle; `false` → no charging/idle requirement.
 2. A change of the setting yields a re-enqueue with `ExistingPeriodicWorkPolicy.UPDATE`; an unchanged setting does not.
+
+### Debug tools (`:app`, slice 9)
+
+**U-DBG: similarity score overlay** (debug and benchmark builds)
+1. The score label is a pure function: two decimals, locale-independent (a decimal point, never a comma), `null` (a file-name match) → no label.
+2. Toggle off → the overlay is not composed and nothing extra is computed; toggle on does not change row order, the divider or the tap target.
 
 ---
 
@@ -362,3 +387,4 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-12 | 8 | Android 14+ partial access: select 10 photos, then select more, then narrow | Index follows the selection |
 | D-13 | 9 | Change tokens 70 → 140 → 70 | Index wiped and rebuilt each time; search works meanwhile |
 | D-14 | 9 | **Release build check**: R8 build loads the model, embeds a photo and a query, every screen opens | No crash, no missing-class errors |
+| D-16 | 9 | **Debug score overlay** (debug or benchmark build): turn the toggle on from the dev tools and from the results screen, run a search, `adb shell am kill`, reopen | Every result thumbnail shows its score (two decimals), highest first within the strong group; file-name-only rows show none; the toggle state survives the kill; the release build has no toggle |

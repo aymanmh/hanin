@@ -1,12 +1,12 @@
 # Slice 9: Settings, About and release
 
-**Prerequisites:** slices 0–8 (including 1a). **Next:** none (phase 1 complete, pending the open items in `spec.md` §11).
+**Prerequisites:** slices 0–8 (including 1a). Slice 8 closed 2026-10-27; read its closing notes for what was deferred to this slice. **Next:** none (phase 1 complete, pending the open items in `spec.md` §11).
 
 ## Read first
 - `spec.md` §4.1 (partial-access banner), §4.7, §4.8, §5.3 (model change), §8.3, §12
 - `code-contracts.md` §1.5a (`IndexingControl`, `ModelFiles`), §1.6, §1.9 (`ChangeModel`)
 - `runtime-behaviour.md` §6.4
-- `slices/08-onboarding-model.md` (partial-access banner and on-resume re-check)
+- `slices/08-onboarding-model.md` (partial-access banner, on-resume re-check, closing notes)
 - `test-plan.md` U-CHANGE, U-WORK, D-13, D-14
 
 ## Goal
@@ -60,6 +60,16 @@ Data and domain:
 
 Docs to update with this change: `spec.md` §4.1 (replace the "persistent banner" line), §4.3 and §4.4 (the hint and nudge), §4.7 (Photo access row); `code-contracts.md` §4 key table and `AppSettings`; `test-plan.md` U-PA and D-15.
 
+**Debug: similarity score overlay (`:app`, debug and benchmark builds only)**
+
+A quick way to check search quality on the phone: a toggle that draws each result's similarity score on its thumbnail.
+- Reuse the overlay already implemented in the benchmark app instead of writing a new one. First locate it and report where it lives (the separate spike app or the `benchmark` build type) and whether it can be shared without copying.
+- Present only in debug and benchmark builds. The release build contains no toggle, no overlay code path that can be switched on, and no new strings.
+- Toggle: a switch in the dev tools, plus a quick toggle on the results screen (for example a menu item or a long-press), also debug/benchmark only. The state persists across restarts in a debug-only store; if it needs a key in `AppSettings`, flag that as a contract addition.
+- The score is the one `topK` already returned. Check whether the result row model carries it; if not, add it as an app-internal field (no `:domain` signature change without flagging it first).
+- The overlay shows the score with two decimals on the thumbnail corner. It must not change layout, ranking, the divider or tap behaviour. Rows found only by file name have no similarity score and show nothing. Open question: show the score in the Viewer too.
+- With the toggle off nothing is composed and no extra work is done.
+
 **About (`:app`)**
 - Version name/code.
 - GPL-3.0 notice with a link to the license, and the GitHub link.
@@ -81,11 +91,24 @@ Docs to update with this change: `spec.md` §4.1 (replace the "persistent banner
   The script stops at the first failure; the tag is created only after the build succeeded.
 - Review `proguard-rules.pro`; add rules only for problems found in D-14.
 
+## Carried over from slice 8
+
+The slice-8 limited-access banner (`PartialAccessBanner`) is replaced by the surfaces above. Notes from the slice-8 patches:
+- Patch 8.4 fed the banner from `SearchableCount` (indexed ∩ eligible), so it read 0 until indexing started. The new copy deliberately says "selected photos", so none of that carries over. Remove the composable; check whether `SearchUiState.searchableCount` is still used by the indexing banner before removing it. `SearchableCount` itself stays.
+- The "Select more" flow must keep working without an app restart: the resume re-check requests `APP_OPEN` (verified in slice 8, `manual-qa.md` case 5).
+- The first-time "Photo access" sheet reuses the permission states from slice 8 (`PhotoPermissionState`: full, partial, partial-empty, denied-can-ask, denied-permanent), including the "Open Settings" path.
+
+Optional, only if wanted (none is required for this slice):
+1. **Top-K exclusion filtering** (contract change): see the slice-8 closing notes. Worth doing if users see short result lists after excluding a large folder.
+2. **Auto-resume after a kill** instead of Retry. Confirm the cause with the `ModelDownloadPhases` log first.
+3. **On-device checks** for the JVM-only slice-8 items, once there is a way to trigger them.
+4. **Update-run backend threshold:** reconsider the CPU rule for update runs below 500 pending photos.
+
 ## Not in this slice
 - Public eval set and calibration, Play/F-Droid packaging.
 
 ## Tests
-U-CHANGE (1–4), in `:domain`. U-WORK (1–2), the pure constraint helper. U-PA (1–6), the pure limited-access presentation function, in `:domain`:
+U-CHANGE (1–4), in `:domain`. U-WORK (1–2), the pure constraint helper. U-DBG (1–2), the debug score overlay, in `:app`. U-PA (1–6), the pure limited-access presentation function, in `:domain`:
 1. `PARTIAL`, N ≥ 1, not dismissed → intro card and scope hint.
 2. `PARTIAL`, N ≥ 1, dismissed → scope hint only.
 3. `PARTIAL` on Results: 0 results → empty variant; results → footer.
@@ -97,5 +120,6 @@ U-CHANGE (1–4), in `:domain`. U-WORK (1–2), the pure constraint helper. U-PA
 - [ ] `./gradlew check` passes.
 - [ ] D-13 (human): 70 → 140 → 70 rebuilds the index each time; search works on the partial index meanwhile.
 - [ ] D-14 (human): release APK installs, loads the model, embeds a photo and a query, every screen opens.
+- [ ] D-16 (human, debug or benchmark build): the score overlay toggle works from the dev tools and the results screen, survives `am kill`, and is absent from the release build.
 - [ ] D-15 (human, Android 14+): limited access with 5 photos → intro card; × survives a restart and the placeholder shows the count. A query with no match shows "No matches in your 5 selected photos". **Add photos** from the footer updates the count and the index. Deselect everything → zero-access state. Allow all → no limited-access UI; downgrade to selected photos in system settings → intro card again. The Settings row subtitle is right in each state. With full access permanently denied, **Allow all** opens the app's system settings.
 - [ ] `scripts/release.sh` run once against a test tag on a fork or a draft release.

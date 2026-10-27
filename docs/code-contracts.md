@@ -17,6 +17,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.6 (2026-10-25, slice 7 planning):** `runtimeVersion` is not stored; the Viewer shows the runtime in use (§1.3). The Viewer's per-photo details come from a `:data`-only `MediaDetailsSource` (`slices/07-viewer.md`), which is not a contract and leaves `PhotoCatalog` unchanged.
 >
 > **Rev. 2.7 (2026-10-27, patch 8.2):** `AppSettings` gains `photoPermissionAsked` (§1.6) and a new DataStore key `photo_permission_asked` (§4), needed to tell "never asked" from "permanently denied" for the photo permission. New `ReconcileIndex` use case (§1.9). Nothing else changes; the backend choice stays internal to `:data`.
+>
+> **Rev. 2.8 (2026-10-27, patch 8.3):** `AppSettings` gains `onboardingStep` (§1.6) and a new DataStore key `onboarding_step` (§4), so a swipe-away resumes at the furthest-reached onboarding stage instead of the first unmet prerequisite. New `SearchableCount` use case (§1.9), shared by the banner and the completion notification.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -368,6 +370,8 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
     val photoPermissionAsked: Boolean = false,
+    /** Furthest-reached onboarding step ordinal (`OnboardingStep` in :app); 0 = PHOTOS. */
+    val onboardingStep: Int = 0,
 )
 enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU otherwise
 ```
@@ -605,6 +609,24 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
 `bulkIndexInProgress`, `bulkIndexTrigger` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
 
+#### `SearchableCount`
+
+The one searchable-count definition (patch 8.3, item C), used by the banner and the completion notification.
+
+```kotlin
+class SearchableCount @Inject constructor(
+    private val catalog: PhotoCatalog,
+    private val vectorIndex: VectorIndex,
+    private val settings: SettingsRepository,
+) {
+    /** indexed ∩ currently eligible (access level, excluded folders). Null when the catalog cannot be read. */
+    suspend operator fun invoke(exposed: Collection<Photo>? = null): Int?
+}
+```
+
+`exposed` lets a caller pass a catalog it already holds; null reads MediaStore. Excluded folders are
+applied here, so a folder whose vectors have not been removed yet does not inflate the count.
+
 #### `ReconcileIndex`
 
 Runs at app start and on every resume (patch 8.2, item D).
@@ -776,7 +798,8 @@ File: `settings.preferences_pb`.
 | `vision_tokens` | Int | 70 | `visionTokens` |
 | `onboarding_done` | Boolean | false | `onboardingDone` |
 | `battery_exemption_asked` | Boolean | false | `batteryExemptionAsked` |
-| `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog was shown at least once (permanent-denial inference) |
+| `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog returned at least once (permanent-denial inference) |
+| `onboarding_step` | Int | 0 | `AppSettings.onboardingStep`: furthest-reached onboarding step ordinal; cleared on completion and by reset-onboarding |
 | `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
 | `bulk_index_trigger` | String | "" | `IndexRunStore.bulkIndexTrigger`: an `IndexTrigger` name, written and cleared together with `bulk_index_in_progress` (patch 6.6) |
 | `user_paused` | Boolean | false | `IndexRunStore.userPaused`: survives process death |
