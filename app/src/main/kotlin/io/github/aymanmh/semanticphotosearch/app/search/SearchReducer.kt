@@ -37,6 +37,8 @@ sealed interface SearchEvent {
         val result: SearchResult,
         val photos: Map<MediaId, Photo>,
         val indexedIds: Set<MediaId>,
+        /** Excluded folders: their vectors can survive until the next run, so filter here too. */
+        val excludedBucketIds: Set<Long> = emptySet(),
     ) : SearchEvent
 
     /** The catalog reloaded on resume: refresh the photos and drop rows the user can no longer open. */
@@ -250,15 +252,19 @@ object SearchReducer {
         val result = event.result
         // An index row the catalog cannot open (revoked access, narrowed selection, photo deleted)
         // is never surfaced: no unreadable URI reaches the grid (patch 8.2, item D).
+        val isSearchable = { id: MediaId ->
+            val photo = event.photos[id]
+            photo != null && photo.bucketId !in event.excludedBucketIds
+        }
         val nameItems =
             result.nameMatches
-                .filter { event.photos.containsKey(it) }
+                .filter { isSearchable(it) }
                 .map { id ->
                     ResultItem(id = id, photo = event.photos[id], nameMatch = true, score = null, dimmed = false)
                 }
         val semanticItems =
             result.semantic
-                .filter { event.photos.containsKey(it.id) }
+                .filter { isSearchable(it.id) }
                 .mapIndexed { index, scored ->
                     ResultItem(
                         id = scored.id,

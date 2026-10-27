@@ -76,7 +76,8 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
     }
     val requestPhotoAccess =
         rememberPhotoPermissionLauncher {
-            viewModel.refresh(canAskAgain())
+            // D3: the "asked before" flag is written when the dialog returns, not when it opens.
+            viewModel.onPhotoPermissionResult(canAskAgain())
         }
     val requestNotifications =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -98,10 +99,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
             )
         }
     }
-    val requestPermission: () -> Unit = {
-        viewModel.onPhotoPermissionRequested()
-        requestPhotoAccess()
-    }
+    val requestPermission: () -> Unit = { requestPhotoAccess() }
 
     LifecycleResumeEffect(Unit) {
         viewModel.refresh(canAskAgain())

@@ -17,23 +17,37 @@ enum class OnboardingStep {
 }
 
 /**
- * The step the onboarding screen shows after a recreation or a process restart (patch 8.2, item A).
- * It is a function of persisted state, not of ViewModel memory: no permission → PHOTOS, no model →
- * MODEL (this is the "returned mid-download" case), otherwise the farthest step the user had
- * reached, kept in `SavedStateHandle`. A stale saved step never moves backwards past an unmet
- * prerequisite, and a granted permission advances past the photo step.
+ * The step the onboarding screen shows after a recreation or a process restart (patch 8.3, item A).
+ * It is a function of persisted state, not of ViewModel memory:
+ *
+ * - no permission → PHOTOS;
+ * - model not READY → MODEL (the "returned mid-download" case);
+ * - a restored in-session step (activity recreation / system process death) wins, clamped by the
+ *   prerequisites, so Back still reaches PHOTOS;
+ * - otherwise the furthest persisted step. A READY model never lands on MODEL: the persisted step
+ *   at or below MODEL becomes FOLDERS.
  */
 internal fun deriveOnboardingStep(
     access: PhotoAccess,
     modelStatus: ModelStatus,
     savedStep: OnboardingStep?,
-): OnboardingStep =
-    when {
-        access == PhotoAccess.NONE -> OnboardingStep.PHOTOS
-        modelStatus != ModelStatus.READY -> OnboardingStep.MODEL
-        savedStep != null && savedStep.ordinal > OnboardingStep.MODEL.ordinal -> savedStep
-        else -> OnboardingStep.MODEL
+    persistedStep: OnboardingStep?,
+): OnboardingStep {
+    if (access == PhotoAccess.NONE) return OnboardingStep.PHOTOS
+    if (modelStatus != ModelStatus.READY) return OnboardingStep.MODEL
+    if (savedStep != null) {
+        val clamped = clampOnboardingStep(savedStep, access, modelStatus)
+        return if (clamped == OnboardingStep.MODEL) OnboardingStep.FOLDERS else clamped
     }
+    val furthest = persistedStep ?: OnboardingStep.MODEL
+    return if (furthest.ordinal <= OnboardingStep.MODEL.ordinal) OnboardingStep.FOLDERS else furthest
+}
+
+/** The furthest step is persisted; going Back never lowers it (patch 8.3, item A). */
+internal fun furthestStep(
+    persistedOrdinal: Int,
+    step: OnboardingStep,
+): Int = maxOf(persistedOrdinal, step.ordinal)
 
 /** Adds [bucketId] to the excluded set, or removes it when it is already there. */
 internal fun toggleExcluded(

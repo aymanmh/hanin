@@ -45,6 +45,16 @@ class PhotoPermissionStateTest {
     }
 
     @Test
+    fun aProcessDeathWhileTheDialogIsOpenDoesNotMarkPermanent() {
+        // The flag is written when the dialog returns; if the process dies mid-dialog the state is
+        // still "never asked", so the next launch offers the dialog again.
+        assertEquals(
+            PhotoPermissionState.DENIED_CAN_ASK,
+            photoPermissionState(PhotoAccess.NONE, 36, askedBefore = false, canAskAgain = false, selectedPhotoCount = 0),
+        )
+    }
+
+    @Test
     fun aSecondDenialIsPermanent() {
         assertEquals(
             PhotoPermissionState.DENIED_PERMANENT,

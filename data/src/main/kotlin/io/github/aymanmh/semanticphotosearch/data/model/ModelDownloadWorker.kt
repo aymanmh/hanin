@@ -7,7 +7,6 @@ package io.github.aymanmh.semanticphotosearch.data.model
 
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.os.Process
 import android.os.SystemClock
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
@@ -26,7 +25,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -54,12 +52,8 @@ class ModelDownloadWorker
 
         override suspend fun doWork(): Result =
             withContext(Dispatchers.IO) {
-                // Item F: how long after the process started the worker actually began, to explain
-                // the "waiting for Wi-Fi" gap after a kill. No file data in the log.
-                Timber.i(
-                    "Model download worker start: sinceProcessStartMs=%d",
-                    SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime(),
-                )
+                // 8.3 item B: one tag, two clocks, every phase from here to the first byte.
+                ModelDownloadPhases.log("worker_start")
                 if (modelFiles.status() == ModelStatus.READY) {
                     return@withContext Result.success()
                 }
@@ -72,12 +66,16 @@ class ModelDownloadWorker
                 }
 
                 ModelDownloadNotifications.ensureChannel(applicationContext)
+                ModelDownloadPhases.log("foreground_set_start")
                 setForeground(foregroundInfo(0))
+                ModelDownloadPhases.log("foreground_set_done")
 
+                ModelDownloadPhases.log("space_check_start")
                 val space =
                     ModelDownloadPolicy.spaceDecision(
                         ModelStorage.freeBytes(applicationContext, directory),
                     )
+                ModelDownloadPhases.log("space_check_done")
                 if (space is SpaceDecision.Insufficient) {
                     val missingMb = ceil(space.shortfallBytes / MEGABYTE.toDouble()).toInt()
                     return@withContext failure(ModelDownloadWork.Error.SPACE, missingMb)
@@ -92,6 +90,7 @@ class ModelDownloadWorker
                         }
 
                         Attempt.NETWORK_RETRY -> {
+                            ModelDownloadPhases.log("retry_scheduled", "result=retry")
                             return@withContext Result.retry()
                         }
 
@@ -123,6 +122,9 @@ class ModelDownloadWorker
         private suspend fun attempt(sizeRestartAlreadyTried: Boolean): Attempt {
             val part = modelFiles.partFile
             val partBytes = if (part.isFile) part.length() else 0L
+            // B: the `.part` is only measured here; nothing hashes or scans it before the Range
+            // request. Hashing happens once, in finish(), after the size matches.
+            ModelDownloadPhases.log("part_length_read", "partBytes=$partBytes")
             val request = ModelDownloadPolicy.requestFor(partBytes)
             val httpRequest =
                 Request
@@ -133,12 +135,18 @@ class ModelDownloadWorker
                         ModelDownloadPolicy.rangeHeader(request)?.let { header("Range", it) }
                     }.build()
 
+            ModelDownloadPhases.log(
+                "request_sent",
+                "range=${ModelDownloadPolicy.rangeHeader(request) ?: "none"}",
+            )
             val response =
                 try {
                     client.newCall(httpRequest).execute()
                 } catch (_: IOException) {
+                    ModelDownloadPhases.log("request_failed", "reason=io")
                     return Attempt.NETWORK_RETRY
                 }
+            ModelDownloadPhases.log("response_headers", "code=${response.code}")
 
             response.use {
                 val total = responseTotal(it)
@@ -173,11 +181,16 @@ class ModelDownloadWorker
                         var written = offset
                         var lastProgress = offset
                         var lastNotificationMs = 0L
+                        var firstByteLogged = false
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val read = input.read(buffer)
                             if (read < 0) break
                             output.write(buffer, 0, read)
+                            if (!firstByteLogged) {
+                                firstByteLogged = true
+                                ModelDownloadPhases.log("first_byte_written", "written=${written + read}")
+                            }
                             written += read
                             if (written - lastProgress >= PROGRESS_STEP_BYTES) {
                                 lastProgress = written
@@ -208,6 +221,7 @@ class ModelDownloadWorker
             val length = part.length()
             if (length > ModelArtifact.SIZE_BYTES) return Attempt.SIZE_RESTART
             if (length != ModelArtifact.SIZE_BYTES) return Attempt.NETWORK_RETRY
+            ModelDownloadPhases.log("hash_start", "bytes=$length")
             val hash =
                 try {
                     sha256Of(part)
@@ -216,6 +230,7 @@ class ModelDownloadWorker
                 } catch (_: NoSuchAlgorithmException) {
                     return Attempt.IO_ERROR
                 }
+            ModelDownloadPhases.log("hash_done")
             if (!hash.equals(ModelArtifact.SHA256, ignoreCase = true)) {
                 return Attempt.HASH_MISMATCH
             }

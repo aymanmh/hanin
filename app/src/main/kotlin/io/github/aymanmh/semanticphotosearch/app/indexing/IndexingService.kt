@@ -24,6 +24,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,9 @@ class IndexingService : Service() {
 
     @Inject
     lateinit var vectorIndex: VectorIndex
+
+    @Inject
+    lateinit var searchableCount: SearchableCount
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
@@ -230,8 +234,11 @@ class IndexingService : Service() {
     }
 
     private suspend fun notifyCompletion(progress: IndexProgress) {
-        // H: the same searchable total the in-app banner shows, not this run's new-photo delta.
-        val searchable = runCatching { vectorIndex.count() }.getOrDefault(progress.total)
+        // C: the same searchable total the in-app banner shows (indexed ∩ eligible), not this
+        // run's new-photo delta. The raw count is only a fallback when the catalog cannot be read.
+        val searchable =
+            runCatching { searchableCount() }.getOrNull()
+                ?: runCatching { vectorIndex.count() }.getOrDefault(progress.total)
         getSystemService(NotificationManager::class.java)
             ?.notify(
                 IndexingNotifications.DONE_NOTIFICATION_ID,

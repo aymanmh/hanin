@@ -167,7 +167,7 @@ fun SearchScreen(
             SearchField(state = state, viewModel = viewModel)
             if (state.access == PhotoAccess.PARTIAL) {
                 PartialAccessBanner(
-                    count = state.catalogCount,
+                    count = state.searchableCount,
                     onSelectMore = requestPhotoAccess,
                     onGrantFullAccess = onGrantFullAccess,
                 )

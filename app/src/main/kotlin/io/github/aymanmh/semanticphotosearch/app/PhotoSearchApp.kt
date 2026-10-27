@@ -17,6 +17,7 @@ import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingAppStartup
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
 import io.github.aymanmh.semanticphotosearch.app.logging.FileLogTree
 import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
+import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadPhases
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
@@ -71,6 +72,7 @@ class PhotoSearchApp :
             Timber.plant(Timber.DebugTree())
         }
         Timber.plant(FileLogTree(File(filesDir, "logs/app.log")))
+        ModelDownloadPhases.log("process_start")
         IndexingNotifications.ensureChannels(this)
         // Item I: an import cannot survive the process, so a leftover part is stale.
         modelFiles.deleteStaleImportPart(importRunning = false)

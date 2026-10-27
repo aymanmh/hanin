@@ -6,6 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 
 data class BannerCounts(
     val indexed: Int,
@@ -48,3 +49,12 @@ object BannerCountsRule {
             (eligible - indexed - skipped).coerceAtLeast(0)
         }
 }
+
+/**
+ * F: while a run (running or paused) holds the slot and a trigger waits to be replayed, the banner
+ * says the run is queued. No scheduling change; the trigger still starts when the run ends.
+ */
+internal fun queuedRunVisible(
+    active: Boolean,
+    queued: IndexTrigger?,
+): Boolean = active && queued != null

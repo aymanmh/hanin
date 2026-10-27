@@ -12,6 +12,7 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
@@ -62,6 +63,8 @@ data class IndexingBannerState(
     val usingCpuFallback: Boolean = false,
     val samsungDelayHint: Boolean = false,
     val escalationPostponed: Boolean = false,
+    /** A trigger waiting for the active (or paused) run to end; shown as "queued" (8.3, item F). */
+    val queuedTrigger: IndexTrigger? = null,
     val thermalStatus: Int = 0,
     val indexed: Int = 0,
     val pending: Int = 0,
@@ -111,7 +114,8 @@ data class SearchUiState(
     val banner: IndexingBannerState = IndexingBannerState(),
     val access: PhotoAccess = PhotoAccess.NONE,
     val modelStatus: ModelStatus = ModelStatus.MISSING,
-    val catalogCount: Int = 0,
+    /** The limited-access banner's figure: indexed ∩ eligible, like the notification (8.4). */
+    val searchableCount: Int = 0,
     val batteryExempt: Boolean = false,
     val modelDownloading: Boolean = false,
     val modelDownloadAction: DownloadAction = DownloadAction.DOWNLOAD,

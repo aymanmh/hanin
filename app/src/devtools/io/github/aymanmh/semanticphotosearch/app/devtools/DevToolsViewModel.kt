@@ -155,7 +155,9 @@ class DevToolsViewModel
                 // Item I: drop the FIRST_INDEX that 8.1 recorded, so the reset does not leave a
                 // pending first index behind for the next app start.
                 runStore.setBulkIndexInProgress(false)
-                settings.update { it.copy(onboardingDone = false, batteryExemptionAsked = false) }
+                settings.update {
+                    it.copy(onboardingDone = false, batteryExemptionAsked = false, onboardingStep = 0)
+                }
             }
         }
 

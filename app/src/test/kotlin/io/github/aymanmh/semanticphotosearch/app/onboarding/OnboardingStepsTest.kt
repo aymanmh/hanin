@@ -21,53 +21,93 @@ class OnboardingStepsTest {
     fun withoutPermissionTheFlowStartsAtPhotos() {
         assertEquals(
             OnboardingStep.PHOTOS,
-            deriveOnboardingStep(PhotoAccess.NONE, ModelStatus.READY, savedStep = OnboardingStep.START),
+            deriveOnboardingStep(
+                PhotoAccess.NONE,
+                ModelStatus.READY,
+                savedStep = OnboardingStep.START,
+                persistedStep = OnboardingStep.START,
+            ),
+        )
+        assertEquals(
+            OnboardingStep.PHOTOS,
+            deriveOnboardingStep(PhotoAccess.NONE, ModelStatus.READY, savedStep = null, persistedStep = OnboardingStep.START),
         )
     }
 
     @Test
     fun returnedMidDownloadLandsOnTheModelStep() {
-        // Model status is persisted in the file, the step was FOLDERS before the download began.
         assertEquals(
             OnboardingStep.MODEL,
-            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.MISSING, savedStep = OnboardingStep.FOLDERS),
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.MISSING, OnboardingStep.FOLDERS, OnboardingStep.START),
         )
         assertEquals(
             OnboardingStep.MODEL,
-            deriveOnboardingStep(PhotoAccess.PARTIAL, ModelStatus.MISSING, savedStep = null),
+            deriveOnboardingStep(PhotoAccess.PARTIAL, ModelStatus.MISSING, null, null),
         )
     }
 
     @Test
-    fun aSavedLaterStepIsRestoredWhenItsPrerequisitesHold() {
+    fun aColdStartWithAReadyModelResumesAtThePersistedStep() {
+        // Swipe-away: no saved instance state, but the furthest step was persisted.
+        assertEquals(
+            OnboardingStep.START,
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = null, persistedStep = OnboardingStep.START),
+        )
         assertEquals(
             OnboardingStep.FOLDERS,
-            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, OnboardingStep.FOLDERS),
+            deriveOnboardingStep(PhotoAccess.PARTIAL, ModelStatus.READY, savedStep = null, persistedStep = OnboardingStep.FOLDERS),
         )
         assertEquals(
             OnboardingStep.NOTIFICATIONS,
-            deriveOnboardingStep(PhotoAccess.PARTIAL, ModelStatus.READY, OnboardingStep.NOTIFICATIONS),
-        )
-        assertEquals(
-            OnboardingStep.START,
-            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, OnboardingStep.START),
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = null, persistedStep = OnboardingStep.NOTIFICATIONS),
         )
     }
 
     @Test
-    fun aStalePhotoStepWithPermissionMovesToModel() {
+    fun aReadyModelNeverLandsOnTheModelStep() {
         assertEquals(
-            OnboardingStep.MODEL,
-            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, OnboardingStep.PHOTOS),
+            OnboardingStep.FOLDERS,
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = null, persistedStep = OnboardingStep.MODEL),
         )
         assertEquals(
-            OnboardingStep.MODEL,
-            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = null),
+            OnboardingStep.FOLDERS,
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = null, persistedStep = null),
+        )
+        assertEquals(
+            OnboardingStep.FOLDERS,
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = null, persistedStep = OnboardingStep.PHOTOS),
+        )
+        // A restored "model step" after the download finished also advances.
+        assertEquals(
+            OnboardingStep.FOLDERS,
+            deriveOnboardingStep(PhotoAccess.FULL, ModelStatus.READY, savedStep = OnboardingStep.MODEL, persistedStep = null),
         )
     }
 
     @Test
-    fun aRevokeMovesBackToPhotosAndAMissingModelBackToModel() {
+    fun aRecreatedActivityKeepsTheCurrentStepEvenAfterGoingBack() {
+        assertEquals(
+            OnboardingStep.PHOTOS,
+            deriveOnboardingStep(
+                PhotoAccess.FULL,
+                ModelStatus.READY,
+                savedStep = OnboardingStep.PHOTOS,
+                persistedStep = OnboardingStep.START,
+            ),
+        )
+        assertEquals(
+            OnboardingStep.FOLDERS,
+            deriveOnboardingStep(
+                PhotoAccess.FULL,
+                ModelStatus.READY,
+                savedStep = OnboardingStep.FOLDERS,
+                persistedStep = OnboardingStep.START,
+            ),
+        )
+    }
+
+    @Test
+    fun aRevokedOrMissingPrerequisiteClampsBack() {
         assertEquals(
             OnboardingStep.PHOTOS,
             clampOnboardingStep(OnboardingStep.START, PhotoAccess.NONE, ModelStatus.READY),
@@ -83,6 +123,15 @@ class OnboardingStepsTest {
     }
 
     @Test
+    fun thePersistedStepOnlyMovesForward() {
+        assertEquals(4, furthestStep(persistedOrdinal = 0, step = OnboardingStep.START))
+        assertEquals(4, furthestStep(persistedOrdinal = 4, step = OnboardingStep.PHOTOS))
+        assertEquals(2, furthestStep(persistedOrdinal = 2, step = OnboardingStep.PHOTOS))
+        // Completion and reset write 0, which the next launch reads as "not reached".
+        assertEquals(0, furthestStep(persistedOrdinal = 0, step = OnboardingStep.PHOTOS))
+    }
+
+    @Test
     fun aToggledFolderSurvivesAReload() =
         runBlocking {
             val repository = InMemorySettings()
@@ -91,6 +140,17 @@ class OnboardingStepsTest {
 
             assertEquals(setOf(7L), repository.settings.first().excludedBucketIds)
             assertEquals(emptySet<Long>(), toggleExcluded(toggled, bucketId = 7L))
+        }
+
+    @Test
+    fun thePersistedStepSurvivesReloadAndIsClearedByACompletionWrite() =
+        runBlocking {
+            val repository = InMemorySettings()
+            repository.update { it.copy(onboardingStep = OnboardingStep.START.ordinal) }
+            assertEquals(OnboardingStep.START.ordinal, repository.settings.first().onboardingStep)
+
+            repository.update { it.copy(onboardingDone = true, onboardingStep = 0) }
+            assertEquals(0, repository.settings.first().onboardingStep)
         }
 
     private class InMemorySettings : SettingsRepository {

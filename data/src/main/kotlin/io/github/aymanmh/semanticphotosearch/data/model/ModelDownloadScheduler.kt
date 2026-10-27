@@ -6,6 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.data.model
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -17,6 +18,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +36,7 @@ class ModelDownloadScheduler
         // Lazy: the scheduler is constructed during Application injection, before WorkManager may
         // be initialized; the flow is first touched by a ViewModel or at app start.
         val workInfo: Flow<WorkInfo?> by lazy {
+            ModelDownloadPhases.log("workmanager_init")
             WorkManager
                 .getInstance(context)
                 .getWorkInfosForUniqueWorkFlow(ModelDownloadWork.UNIQUE_NAME)
@@ -42,6 +45,7 @@ class ModelDownloadScheduler
 
         suspend fun enqueue() {
             val allowed = prefs.mobileDataAllowed.first()
+            ModelDownloadPhases.log("enqueue", "constraint=${if (allowed) "connected" else "unmetered"}")
             val request =
                 OneTimeWorkRequestBuilder<ModelDownloadWorker>()
                     .setConstraints(
@@ -50,7 +54,11 @@ class ModelDownloadScheduler
                             .setRequiredNetworkType(
                                 if (allowed) NetworkType.CONNECTED else NetworkType.UNMETERED,
                             ).build(),
-                    ).build()
+                    )
+                    // B: a foreground, user-initiated download does not need WorkManager's default
+                    // 30 s first backoff; 10 s keeps a network blip from looking like a hang.
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+                    .build()
             WorkManager
                 .getInstance(context)
                 .enqueueUniqueWork(

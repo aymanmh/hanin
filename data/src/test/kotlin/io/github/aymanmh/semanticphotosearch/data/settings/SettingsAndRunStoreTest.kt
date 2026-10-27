@@ -75,6 +75,8 @@ class SettingsAndRunStoreTest {
                     visionTokens = 140,
                     onboardingDone = true,
                     batteryExemptionAsked = true,
+                    photoPermissionAsked = true,
+                    onboardingStep = 4,
                 )
 
             settings.update { expected }

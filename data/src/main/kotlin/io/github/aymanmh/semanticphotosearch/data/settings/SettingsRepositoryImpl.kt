@@ -56,6 +56,7 @@ internal fun Preferences.toAppSettings(): AppSettings =
         onboardingDone = this[PreferencesKeys.onboardingDone] ?: false,
         batteryExemptionAsked = this[PreferencesKeys.batteryExemptionAsked] ?: false,
         photoPermissionAsked = this[PreferencesKeys.photoPermissionAsked] ?: false,
+        onboardingStep = this[PreferencesKeys.onboardingStep] ?: 0,
     )
 
 internal fun MutablePreferences.writeSettings(settings: AppSettings) {
@@ -67,4 +68,5 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[PreferencesKeys.onboardingDone] = settings.onboardingDone
     this[PreferencesKeys.batteryExemptionAsked] = settings.batteryExemptionAsked
     this[PreferencesKeys.photoPermissionAsked] = settings.photoPermissionAsked
+    this[PreferencesKeys.onboardingStep] = settings.onboardingStep
 }

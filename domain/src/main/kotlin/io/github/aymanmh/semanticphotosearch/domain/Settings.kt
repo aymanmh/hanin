@@ -14,6 +14,8 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
     val photoPermissionAsked: Boolean = false,
+    /** Furthest-reached onboarding step ordinal (`OnboardingStep` in :app); 0 = PHOTOS. */
+    val onboardingStep: Int = 0,
 )
 
 /** AUTO = GPU for bulk index, CPU otherwise. */

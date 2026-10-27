@@ -96,12 +96,31 @@ class IndexingAppStartup
         private suspend fun reconcile(): ReconcileResult =
             try {
                 reconcileIndex().also { result ->
-                    if (result is ReconcileResult.Changed && result.indexChanged) {
-                        Timber.i(
-                            "App-start reconcile changed the index: removed=%d purged=%s",
-                            result.removed,
-                            result.purged,
-                        )
+                    when (result) {
+                        is ReconcileResult.Changed -> {
+                            if (result.indexChanged) {
+                                Timber.i(
+                                    "App-start reconcile changed the index: removed=%d purged=%s",
+                                    result.removed,
+                                    result.purged,
+                                )
+                            }
+                        }
+
+                        is ReconcileResult.PruneDeferred -> {
+                            Timber.i(
+                                "App-start reconcile deferred the prune: wouldRemove=%d reason=rescan_guard",
+                                result.wouldRemove,
+                            )
+                        }
+
+                        ReconcileResult.Unavailable -> {
+                            Timber.w("App-start reconcile skipped: reason=catalog_unavailable")
+                        }
+
+                        ReconcileResult.NoChange -> {
+                            Unit
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {

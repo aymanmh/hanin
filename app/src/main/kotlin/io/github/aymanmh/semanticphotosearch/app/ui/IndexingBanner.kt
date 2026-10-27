@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.search.IndexingBannerState
+import io.github.aymanmh.semanticphotosearch.app.search.queuedRunVisible
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
@@ -77,6 +78,13 @@ fun IndexingBanner(
                         ),
                     )
                 }
+            }
+            if (queuedRunVisible(banner.active, banner.queuedTrigger)) {
+                Text(
+                    text = stringResource(R.string.banner_run_queued),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (expanded) {
                 ExpandedBanner(

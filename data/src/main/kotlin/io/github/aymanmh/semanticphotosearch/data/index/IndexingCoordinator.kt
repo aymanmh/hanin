@@ -57,6 +57,8 @@ data class IndexingCoordinatorState(
     val usingCpuFallback: Boolean = false,
     val escalationPostponed: Boolean = false,
     val samsungDelayHint: Boolean = false,
+    /** A trigger deferred because a run held the slot; replayed when that run ends (8.3). */
+    val queuedTrigger: IndexTrigger? = null,
 )
 
 /** Shared decision for the app-open check, used by `IndexingAppStartup` and a service restart. */
@@ -240,10 +242,12 @@ class IndexingCoordinator
                 val current = synchronized(activeLock) { activeRun }
                 if (current != null) {
                     if (!preempts(trigger, current)) {
-                        if (trigger in UPDATE_TRIGGERS) {
-                            // E: an access change that arrives while a run holds the slot is not
-                            // lost; it is replayed once that run ends.
-                            replayTrigger = trigger
+                        if (trigger in UPDATE_TRIGGERS || trigger in SERVICE_TRIGGERS) {
+                            // 8.2/8.3: a trigger that arrives while a run holds the slot is not
+                            // lost; it is replayed once that run ends. A service trigger outranks
+                            // a deferred update, so a first index cannot be displaced by an
+                            // app-open update.
+                            defer(trigger)
                             Timber.i(
                                 "Indexing trigger deferred: trigger=%s reason=run_active active=%s",
                                 trigger,
@@ -350,6 +354,20 @@ class IndexingCoordinator
             val last = runStore.lastUpdateCompletedMs()
             val stale = last > 0 && clock.nowMs() - last > SAMSUNG_HINT_MS
             mutableState.update { it.copy(samsungDelayHint = pending > 0 && stale) }
+        }
+
+        /** Keeps one deferred trigger, service triggers first (patch 8.3, item D2). */
+        private fun defer(trigger: IndexTrigger) {
+            val existing = replayTrigger
+            val next =
+                when {
+                    existing == null -> trigger
+                    trigger in SERVICE_TRIGGERS -> trigger
+                    existing in SERVICE_TRIGGERS -> existing
+                    else -> trigger
+                }
+            replayTrigger = next
+            mutableState.update { it.copy(queuedTrigger = next) }
         }
 
         private fun preempts(
@@ -528,7 +546,17 @@ class IndexingCoordinator
                     } else {
                         null
                     }
-                if (replay != null) {
+                if (replay == null) {
+                    replayTrigger = null
+                    mutableState.update { it.copy(queuedTrigger = null) }
+                } else {
+                    mutableState.update { it.copy(queuedTrigger = null) }
+                    if (replay in SERVICE_TRIGGERS) {
+                        // A deferred FIRST_INDEX/REINDEX outlives this run: the ending service run
+                        // clears the bulk flag, so re-arm it before the replay delay. A process
+                        // death in the window then still resumes the first index on app start.
+                        runStore.setBulkIndexInProgress(true, replay)
+                    }
                     // Give the service/worker/ViewModel a moment to read the finished run's final
                     // progress and post its notification before the replayed run starts.
                     scope.launch {

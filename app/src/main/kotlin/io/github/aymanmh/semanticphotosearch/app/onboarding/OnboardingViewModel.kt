@@ -106,11 +106,15 @@ class OnboardingViewModel
         private val initialAccess = catalog.accessLevel()
         private val initialModel = modelFiles.status()
         private val initialPartBytes = partBytes()
+
+        // Captured before this VM writes its own fallback, so a system-restored step is not lost.
+        private val restoredSavedStep = savedStep()
         private val initialStep =
             deriveOnboardingStep(
                 access = initialAccess,
                 modelStatus = initialModel,
-                savedStep = savedStep(),
+                savedStep = restoredSavedStep,
+                persistedStep = null,
             )
 
         private var lastWorkState: WorkInfo.State? = null
@@ -137,13 +141,35 @@ class OnboardingViewModel
                         // the dev-tools reset (onboardingDone true -> false) must restart the
                         // flow at the first step instead of leaving it where it finished.
                         val restart = current.onboardingDone == true && !appSettings.onboardingDone
-                        if (restart) savedStateHandle[KEY_STEP] = OnboardingStep.PHOTOS.ordinal
+                        val firstLoad = current.onboardingDone == null
+                        val step =
+                            when {
+                                restart -> {
+                                    OnboardingStep.PHOTOS
+                                }
+
+                                firstLoad -> {
+                                    // The persisted furthest step is what survives a swipe-away,
+                                    // where there is no saved instance state to restore.
+                                    deriveOnboardingStep(
+                                        access = current.access,
+                                        modelStatus = current.modelStatus,
+                                        savedStep = restoredSavedStep,
+                                        persistedStep = persistedStep(appSettings.onboardingStep),
+                                    )
+                                }
+
+                                else -> {
+                                    current.step
+                                }
+                            }
+                        if (restart || firstLoad) savedStateHandle[KEY_STEP] = step.ordinal
                         current.copy(
                             onboardingDone = appSettings.onboardingDone,
                             excludedBucketIds = appSettings.excludedBucketIds,
                             batteryExemptionAsked = appSettings.batteryExemptionAsked,
                             askedPhotoPermission = appSettings.photoPermissionAsked,
-                            step = if (restart) OnboardingStep.PHOTOS else current.step,
+                            step = step,
                             starting = if (restart) false else current.starting,
                         )
                     }
@@ -251,11 +277,16 @@ class OnboardingViewModel
             goTo(previous)
         }
 
-        /** Remembers that the system permission dialog was shown (fine-grained denial state). */
-        fun onPhotoPermissionRequested() {
-            mutableState.update { it.copy(askedPhotoPermission = true) }
+        /**
+         * Records the completed permission dialog, not its launch (patch 8.3, item D3): a process
+         * death while the dialog is showing must not look like a permanent denial. The rationale
+         * flag is read after the result, so CAN_ASK/PERMANENT stay correct.
+         */
+        fun onPhotoPermissionResult(canAskAgain: Boolean) {
             scope.launch {
+                mutableState.update { it.copy(askedPhotoPermission = true) }
                 quietly { settings.update { it.copy(photoPermissionAsked = true) } }
+                refreshNow(canAskAgain)
             }
         }
 
@@ -378,7 +409,8 @@ class OnboardingViewModel
                 // process death or a failed service start between here and the run still ends in a
                 // FIRST_INDEX (and its completion notification) on the next app start.
                 quietly { runStore.setBulkIndexInProgress(true, IndexTrigger.FIRST_INDEX) }
-                quietly { settings.update { it.copy(onboardingDone = true) } }
+                // Completion clears the persisted step (patch 8.3, item A).
+                quietly { settings.update { it.copy(onboardingDone = true, onboardingStep = 0) } }
                 // The UI only reaches this step with a READY model. If the model is not there yet
                 // (for example an install that races the step), the request would abort with
                 // MODEL_MISSING and clear the flag, so leave it pending: `IndexingAppStartup`
@@ -392,6 +424,19 @@ class OnboardingViewModel
         private fun goTo(step: OnboardingStep) {
             mutableState.update { it.copy(step = step) }
             savedStateHandle[KEY_STEP] = step.ordinal
+            // Persist only forward: Back must not lower the furthest-reached step.
+            scope.launch {
+                quietly {
+                    settings.update { appSettings ->
+                        val furthest = furthestStep(appSettings.onboardingStep, step)
+                        if (furthest != appSettings.onboardingStep) {
+                            appSettings.copy(onboardingStep = furthest)
+                        } else {
+                            appSettings
+                        }
+                    }
+                }
+            }
         }
 
         private fun markBatteryExemptionAsked() {
@@ -495,10 +540,9 @@ class OnboardingViewModel
                 0L
             }
 
-        private fun savedStep(): OnboardingStep? =
-            savedStateHandle.get<Int>(KEY_STEP)?.let { ordinal ->
-                OnboardingStep.entries.getOrNull(ordinal)
-            }
+        private fun savedStep(): OnboardingStep? = persistedStep(savedStateHandle.get<Int>(KEY_STEP) ?: -1)
+
+        private fun persistedStep(ordinal: Int): OnboardingStep? = OnboardingStep.entries.getOrNull(ordinal)
 
         private suspend fun selectedPhotoCount(): Int = quietly { catalog.allPhotos().size } ?: 0
 

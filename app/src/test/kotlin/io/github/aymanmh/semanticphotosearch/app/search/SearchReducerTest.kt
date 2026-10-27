@@ -210,6 +210,32 @@ class SearchReducerTest {
     }
 
     @Test
+    fun aResultFromAnExcludedFolderIsNotSurfacedWhileItsVectorRemains() {
+        val photos =
+            mapOf(
+                MediaId(1) to photo(1, bucketId = 10),
+                MediaId(2) to photo(2, bucketId = 20),
+            )
+        val result =
+            SearchResult(
+                nameMatches = listOf(MediaId(1)),
+                semantic = listOf(ScoredPhoto(MediaId(2), 0.9f)),
+                dividerIndex = null,
+                yearSuggestion = null,
+                indexedFraction = 1f,
+            )
+
+        val state =
+            reduce(
+                SearchUiState(query = "beach"),
+                SearchEvent.SearchSucceeded(result, photos, photos.keys, excludedBucketIds = setOf(20L)),
+            )
+
+        assertEquals(listOf(MediaId(1)), state.nameMatches.map { it.id })
+        assertTrue(state.semantic.isEmpty())
+    }
+
+    @Test
     fun aCatalogReloadRefreshesTheLoadedRowsAndDropsVanishedOnes() {
         val state =
             SearchUiState(
@@ -242,11 +268,12 @@ class SearchReducerTest {
     private fun photo(
         id: Long,
         volume: String = "external_primary",
+        bucketId: Long = 1,
     ) = Photo(
         id = MediaId(id),
         volume = volume,
         displayName = "photo_$id.jpg",
-        bucketId = 1,
+        bucketId = bucketId,
         bucketName = "Camera",
         dateTakenMs = id * 1000,
         generationModified = 1,

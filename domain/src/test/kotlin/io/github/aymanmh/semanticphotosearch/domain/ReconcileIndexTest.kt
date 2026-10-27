@@ -109,15 +109,126 @@ class ReconcileIndexTest {
 
     @Test
     fun vectorsOnAnUnmountedVolumeAreKept() {
+        // Photo 1 is exposed and mounted; photo 2 lives on an SD card that is out.
         val (result, index) =
             reconcile(
-                photos = emptyList(),
-                indexed = listOf(indexedPhoto(1, volume = "sdcard")),
+                photos = listOf(photo(1)),
+                indexed = listOf(indexedPhoto(1), indexedPhoto(2, volume = "sdcard")),
                 mounted = setOf("external_primary"),
             )
 
         assertEquals(ReconcileResult.NoChange, result)
         assertFalse(index.rows.isEmpty())
+        assertTrue(index.deleteCalls.isEmpty())
+    }
+
+    @Test
+    fun aFirstSuspiciousExposureDefersThePruneAndRecheckingAfterTheWindowPrunes() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1), photo(2)), PhotoAccess.FULL)
+        catalog.mounted.add("external_primary")
+        val index = FakeVectorIndex()
+        (1L..12L).forEach { index.seed(indexedPhoto(it)) }
+        val clock = FakeClock(1_000)
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                clock = clock,
+            )
+
+        assertEquals(ReconcileResult.PruneDeferred(wouldRemove = 10), runBlocking { useCase() })
+        assertTrue(index.deleteCalls.isEmpty())
+
+        clock.advanceBy(ReconcileIndex.PRUNE_CONFIRM_MS - 1)
+        assertTrue(runBlocking { useCase() } is ReconcileResult.PruneDeferred)
+        assertTrue(index.deleteCalls.isEmpty())
+
+        clock.advanceBy(1)
+        val after = runBlocking { useCase() }
+        assertEquals(ReconcileResult.Changed(removed = 10, purged = false, indexingNeeded = false), after)
+        assertEquals(1, index.deleteCalls.size)
+    }
+
+    @Test
+    fun aNormalExposureClearsTheSuspiciousArm() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        val index = FakeVectorIndex()
+        (1L..11L).forEach { index.seed(indexedPhoto(it)) }
+        val clock = FakeClock(1_000)
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                clock = clock,
+            )
+
+        // First pass: 1 exposed against 11 indexed → suspicious, deferred.
+        assertTrue(runBlocking { useCase() } is ReconcileResult.PruneDeferred)
+
+        // The rescan settles: the same index now sees all photos.
+        catalog.photos.clear()
+        (1L..11L).forEach { catalog.photos.add(photo(it)) }
+        clock.advanceBy(ReconcileIndex.PRUNE_CONFIRM_MS + 1)
+        assertEquals(ReconcileResult.NoChange, runBlocking { useCase() })
+        assertTrue(index.deleteCalls.isEmpty())
+
+        // Another suspicious pass must start a new confirmation window, not prune at once.
+        catalog.photos.clear()
+        catalog.photos.add(photo(1))
+        val again = runBlocking { useCase() }
+        assertTrue(again is ReconcileResult.PruneDeferred)
+        assertTrue(index.deleteCalls.isEmpty())
+    }
+
+    @Test
+    fun anEmptyFullAccessCatalogNeverPrunes() {
+        val (result, index) =
+            reconcile(
+                photos = emptyList(),
+                indexed = listOf(indexedPhoto(1)),
+                access = PhotoAccess.FULL,
+            )
+
+        assertEquals(ReconcileResult.Unavailable, result)
+        assertTrue(index.deleteCalls.isEmpty())
+        assertFalse(index.rows.isEmpty())
+    }
+
+    @Test
+    fun anEmptyPartialSelectionPrunesOnlyAfterTheWindow() {
+        val catalog = FakePhotoCatalog(mutableListOf(), PhotoAccess.PARTIAL)
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        val clock = FakeClock(1_000)
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                clock = clock,
+            )
+
+        assertTrue(runBlocking { useCase() } is ReconcileResult.PruneDeferred)
+        clock.advanceBy(ReconcileIndex.PRUNE_CONFIRM_MS)
+        assertEquals(ReconcileResult.Changed(removed = 1, purged = false, indexingNeeded = false), runBlocking { useCase() })
+    }
+
+    @Test
+    fun theRescanGuardIsPure() {
+        assertTrue(exposureLooksRescanned(indexedCount = 10, exposedCount = 0))
+        assertTrue(exposureLooksRescanned(indexedCount = 10, exposedCount = 4))
+        assertFalse(exposureLooksRescanned(indexedCount = 10, exposedCount = 5))
+        assertFalse(exposureLooksRescanned(indexedCount = 0, exposedCount = 0))
+
+        assertTrue(deferPrune(10, 2, firstSuspiciousAtMs = null, nowMs = 0, confirmMs = 1_000))
+        assertTrue(deferPrune(10, 2, firstSuspiciousAtMs = 0, nowMs = 500, confirmMs = 1_000))
+        assertFalse(deferPrune(10, 2, firstSuspiciousAtMs = 0, nowMs = 1_000, confirmMs = 1_000))
+        assertFalse(deferPrune(10, 10, firstSuspiciousAtMs = null, nowMs = 0, confirmMs = 1_000))
     }
 
     @Test

@@ -40,6 +40,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SearchInput
 import io.github.aymanmh.semanticphotosearch.domain.SearchPhotos
+import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
@@ -59,6 +60,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -83,6 +87,7 @@ class SearchViewModel
         private val modelImporter: ModelImporter,
         private val appForeground: AppForegroundState,
         private val reconcileIndex: ReconcileIndex,
+        private val searchableCount: SearchableCount,
         @ApplicationContext context: Context,
     ) : ViewModel() {
         private val powerManager = context.getSystemService(PowerManager::class.java)
@@ -111,6 +116,7 @@ class SearchViewModel
             observeIndexing()
             observeVectorChanges()
             observeSearchActions()
+            observeExclusions()
             observeModelDownload()
             scope.launch {
                 ensurePhotos()
@@ -143,8 +149,14 @@ class SearchViewModel
                         modelDownloadAction = downloadAction(lastDownloadState, partBytes()),
                     )
                 }
-                val selectedSetChanged =
-                    if (access == PhotoAccess.PARTIAL) reloadPhotosAndCheckChange() else false
+                // Refresh the catalog whenever the visible set can have changed (selection or
+                // access level), so the searchable count never uses an outdated cache (8.4).
+                val catalogChanged =
+                    when {
+                        access == PhotoAccess.NONE -> false
+                        access == PhotoAccess.PARTIAL || previousAccess != access -> reloadPhotosAndCheckChange()
+                        else -> false
+                    }
                 // A full revoke leaves rows the app can no longer open. Drop them from the grid
                 // before the purge finishes; the reconcile below decides the index itself.
                 if (access == PhotoAccess.NONE) {
@@ -154,7 +166,7 @@ class SearchViewModel
                 if (reconciled is ReconcileResult.Changed && reconciled.indexChanged) refreshCounts()
                 val indexingNeeded =
                     (reconciled as? ReconcileResult.Changed)?.indexingNeeded == true
-                if (previousAccess != access || selectedSetChanged || indexingNeeded) {
+                if (previousAccess != access || catalogChanged || indexingNeeded) {
                     refreshCounts()
                     if (access != PhotoAccess.NONE) {
                         coordinator.request(IndexTrigger.APP_OPEN)
@@ -294,8 +306,12 @@ class SearchViewModel
                         modelDownloadAction = downloadAction(lastDownloadState, partBytes()),
                     )
                 }
-                val selectedSetChanged =
-                    if (access == PhotoAccess.PARTIAL) reloadPhotosAndCheckChange() else false
+                val catalogChanged =
+                    when {
+                        access == PhotoAccess.NONE -> false
+                        access == PhotoAccess.PARTIAL || previousAccess != access -> reloadPhotosAndCheckChange()
+                        else -> false
+                    }
                 if (access == PhotoAccess.NONE) {
                     reduce(SearchEvent.PhotosReloaded(emptyMap()))
                 }
@@ -304,7 +320,7 @@ class SearchViewModel
                 val indexingNeeded =
                     (reconciled as? ReconcileResult.Changed)?.indexingNeeded == true
                 refreshCounts()
-                if ((previousAccess != access || selectedSetChanged || indexingNeeded) &&
+                if ((previousAccess != access || catalogChanged || indexingNeeded) &&
                     access != PhotoAccess.NONE
                 ) {
                     coordinator.request(IndexTrigger.APP_OPEN)
@@ -410,6 +426,23 @@ class SearchViewModel
             }
         }
 
+        /**
+         * 8.4: the limited-access banner's count must follow exclusions, the selected set, the
+         * access level and the index. Exclusions come from settings; the other three arrive via
+         * resume/vector changes. The cached catalog is refreshed before the count is recomputed.
+         */
+        private fun observeExclusions() {
+            scope.launch {
+                settings.settings
+                    .map { it.excludedBucketIds }
+                    .distinctUntilChanged()
+                    .collect {
+                        refreshCounts()
+                        refreshSearch()
+                    }
+            }
+        }
+
         private fun observeVectorChanges() {
             scope.launch {
                 vectorIndex.changes.debounce(COUNT_REFRESH_MS).collect { refreshCounts() }
@@ -467,6 +500,7 @@ class SearchViewModel
                         usingCpuFallback = state.usingCpuFallback,
                         samsungDelayHint = state.samsungDelayHint,
                         escalationPostponed = state.escalationPostponed,
+                        queuedTrigger = state.queuedTrigger,
                         pauseReason =
                             if (state.active) {
                                 mostImportantPause(coordinator.pauseReasons.value)
@@ -487,7 +521,12 @@ class SearchViewModel
                 )
             }
             if (runEnded) {
-                scope.launch { refreshCounts() }
+                // 8.4: a run may have indexed photos the cached catalog lacks. Reload before the
+                // count so the limited-access banner never lags behind the index.
+                scope.launch {
+                    ensurePhotos(force = true)
+                    refreshCounts()
+                }
                 // Service and worker runs post their own failures; the in-process APP_OPEN run
                 // has no other notification site (`runtime-behaviour.md` §6.3). The shared
                 // predicate decides, including the "app is in the foreground" suppression.
@@ -561,8 +600,10 @@ class SearchViewModel
                         val resultIds = (result.nameMatches + result.semantic.map { it.id }).toSet()
                         val photos = if (resultIds.any { it !in cached }) ensurePhotos(force = true) else cached
                         val indexedIds = quietly { vectorIndex.indexedGenerations().keys }.orEmpty()
+                        val excludedBucketIds =
+                            quietly { settings.settings.first().excludedBucketIds }.orEmpty()
                         currentCoroutineContext().ensureActive()
-                        reduce(SearchEvent.SearchSucceeded(result, photos, indexedIds))
+                        reduce(SearchEvent.SearchSucceeded(result, photos, indexedIds, excludedBucketIds))
                         refreshCounts()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -584,7 +625,7 @@ class SearchViewModel
             val loaded = quietly { catalog.allPhotos() } ?: return cached ?: emptyMap()
             val byId = loaded.associateBy { it.id }
             photosCache = byId
-            mutableState.update { it.copy(folders = foldersOf(loaded), catalogCount = loaded.size) }
+            mutableState.update { it.copy(folders = foldersOf(loaded)) }
             return byId
         }
 
@@ -595,14 +636,16 @@ class SearchViewModel
             val ids = loaded.mapTo(LinkedHashSet()) { it.id }
             val byId = loaded.associateBy { it.id }
             photosCache = byId
-            mutableState.update { it.copy(folders = foldersOf(loaded), catalogCount = loaded.size) }
+            mutableState.update { it.copy(folders = foldersOf(loaded)) }
             // Refresh the loaded grid and drop rows the catalog can no longer open (item D).
             reduce(SearchEvent.PhotosReloaded(byId))
             return previous != null && previous != ids
         }
 
         private suspend fun refreshCounts() {
-            val indexed = quietly { vectorIndex.count() } ?: 0
+            // C: the banner and the completion notification use the same searchable definition;
+            // the cached catalog avoids a MediaStore query on every progress tick.
+            val indexed = quietly { searchableCount(photosCache?.values) } ?: quietly { vectorIndex.count() } ?: 0
             val eligible = quietly { runStore.lastEligibleCount() } ?: 0
             val skipped = quietly { failureLog.skipped().size } ?: 0
             val excluded = quietly { runStore.lastExcludedCount() } ?: 0
@@ -619,6 +662,9 @@ class SearchViewModel
                         excluded = excluded,
                     )
                 it.copy(
+                    // 8.4: the limited-access banner reads the same figure as the indexing
+                    // banner and the completion notification.
+                    searchableCount = counts.indexed,
                     banner =
                         it.banner.copy(
                             indexed = counts.indexed,

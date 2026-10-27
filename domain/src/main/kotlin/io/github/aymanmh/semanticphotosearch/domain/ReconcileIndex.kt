@@ -54,6 +54,15 @@ sealed interface ReconcileResult {
     /** The catalog could not be read; nothing was deleted (never wipe on a failed query). */
     data object Unavailable : ReconcileResult
 
+    /**
+     * The exposure looked like a rescan (empty or far smaller than the index) and was not pruned on
+     * the first pass; the next reconcile re-checks, and the pass prunes only after
+     * [ReconcileIndex.PRUNE_CONFIRM_MS].
+     */
+    data class PruneDeferred(
+        val wouldRemove: Int,
+    ) : ReconcileResult
+
     data class Changed(
         val removed: Int,
         val purged: Boolean,
@@ -61,6 +70,32 @@ sealed interface ReconcileResult {
     ) : ReconcileResult {
         val indexChanged: Boolean get() = removed > 0 || purged
     }
+}
+
+/**
+ * The first pass after a reboot or an OS update can see an empty or partly rescanned MediaStore.
+ * Defers the prune when the exposed set is empty or below half the index (patch 8.3, item D1).
+ */
+internal fun exposureLooksRescanned(
+    indexedCount: Int,
+    exposedCount: Int,
+): Boolean = indexedCount > 0 && exposedCount * 2 < indexedCount
+
+/**
+ * True while the suspicious exposure is still unconfirmed. [firstSuspiciousAtMs] is set on the first
+ * suspicious pass; pruning happens only after [confirmMs] and only if the exposure is still
+ * suspicious. [exposedCount] == 0 always defers until the window passes.
+ */
+internal fun deferPrune(
+    indexedCount: Int,
+    exposedCount: Int,
+    firstSuspiciousAtMs: Long?,
+    nowMs: Long,
+    confirmMs: Long,
+): Boolean {
+    if (!exposureLooksRescanned(indexedCount, exposedCount)) return false
+    if (firstSuspiciousAtMs == null) return true
+    return nowMs - firstSuspiciousAtMs < confirmMs
 }
 
 /**
@@ -77,6 +112,9 @@ class ReconcileIndex
         private val settings: SettingsRepository,
         private val clock: Clock,
     ) {
+        /** One suspicious exposure is not enough; a rescan usually settles within this window. */
+        private var firstSuspiciousAtMs: Long? = null
+
         suspend operator fun invoke(): ReconcileResult {
             val access = catalog.accessLevel()
             val indexed = vectorIndex.indexedGenerations()
@@ -101,6 +139,11 @@ class ReconcileIndex
                 } catch (_: Exception) {
                     return ReconcileResult.Unavailable
                 }
+            // An empty catalog with full access is the documented "failed read" case, never a
+            // reason to wipe the index (§4.4 rule 1).
+            if (access == PhotoAccess.FULL && exposed.isEmpty() && indexed.isNotEmpty()) {
+                return ReconcileResult.Unavailable
+            }
             val plan =
                 reconcilePlan(
                     access = access,
@@ -109,6 +152,20 @@ class ReconcileIndex
                     indexedVolumes = vectorIndex.indexedVolumes(),
                     mountedVolumes = catalog.mountedVolumes(),
                 )
+            // D1: never prune on the first suspicious pass after a reboot/rescan. The arm is
+            // process-local, so a process restart re-arms and cannot wipe the index by accident.
+            if (deferPrune(
+                    indexedCount = indexed.size,
+                    exposedCount = exposed.size,
+                    firstSuspiciousAtMs = firstSuspiciousAtMs,
+                    nowMs = clock.nowMs(),
+                    confirmMs = PRUNE_CONFIRM_MS,
+                )
+            ) {
+                if (firstSuspiciousAtMs == null) firstSuspiciousAtMs = clock.nowMs()
+                return ReconcileResult.PruneDeferred(wouldRemove = plan.removed.size)
+            }
+            firstSuspiciousAtMs = null
             if (plan.removed.isNotEmpty()) vectorIndex.delete(plan.removed)
             return if (plan.noChange) {
                 ReconcileResult.NoChange
@@ -119,5 +176,10 @@ class ReconcileIndex
                     indexingNeeded = plan.indexingNeeded,
                 )
             }
+        }
+
+        internal companion object {
+            /** Two minutes: long enough for a reboot rescan to settle. */
+            const val PRUNE_CONFIRM_MS: Long = 2 * 60 * 1000L
         }
     }

@@ -784,6 +784,51 @@ class IndexingCoordinatorTest {
             h.coordinator.scope.cancel()
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aDeferredFirstIndexIsReplayedAndReArmsTheBulkFlag() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            val runStarted = CompletableDeferred<Unit>()
+            val finishRun = CompletableDeferred<Unit>()
+            h.runner.runFactory = { call ->
+                flow {
+                    emit(indexingProgress(call.backend))
+                    runStarted.complete(Unit)
+                    finishRun.await()
+                    emit(done(call.backend))
+                }
+            }
+
+            assertTrue(h.coordinator.startServiceRun(IndexTrigger.FIRST_INDEX))
+            h.coordinator.state.firstActive()
+            withTimeout(5_000) { runStarted.await() }
+            assertTrue(h.runStore.bulkIndexInProgress.first())
+
+            // Reset-onboarding flow: a new first index is requested while the service run holds
+            // the slot; an app-open update arrives too and must not displace it.
+            h.runStore.setBulkIndexInProgress(true, IndexTrigger.FIRST_INDEX)
+            h.coordinator.request(IndexTrigger.FIRST_INDEX)
+            runCurrent()
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+            assertEquals(1, h.runner.calls.size)
+
+            finishRun.complete(Unit)
+            h.coordinator.state.firstIdle()
+            runCurrent()
+
+            // The ending run cleared its own flag; the deferred FIRST_INDEX re-armed it, so a
+            // process death here still resumes the first index on app start.
+            assertTrue(h.runStore.bulkIndexInProgress.first())
+            assertEquals(IndexTrigger.FIRST_INDEX.name, h.runStore.bulkIndexTrigger.first())
+
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(IndexTrigger.FIRST_INDEX, h.serviceStarter.awaitStart())
+            h.coordinator.scope.cancel()
+        }
+
     private class RecordingTree(
         private val messages: MutableList<String>,
     ) : Timber.Tree() {
