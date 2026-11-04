@@ -85,11 +85,11 @@
     <string name="search_selection_open_with">Open with</string>
     <string name="search_selection_share_title">Share</string>
     <string name="search_selection_open_title">Open with</string>
-    <string name="search_photo_menu">Photo options</string>
+    <string name="search_photo_menu">Media options</string>
     <string name="search_find_similar">Find similar</string>
     <string name="search_find_similar_unavailable">Not indexed yet</string>
-    <string name="search_similar_source">Similar photo</string>
-    <string name="search_similar_clear">Stop finding similar photos</string>
+    <string name="search_similar_source">Similar item</string>
+    <string name="search_similar_clear">Stop finding similar items</string>
     <string name="search_photo_content_description">Photo</string>
     <string name="search_match_score">Match %1$s</string>
 

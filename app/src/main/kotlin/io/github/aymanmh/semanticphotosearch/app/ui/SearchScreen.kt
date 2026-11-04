@@ -471,7 +471,12 @@ private fun SearchField(
                 label = { Text(stringResource(R.string.search_similar_source)) },
                 avatar = {
                     AsyncImage(
-                        model = photoUri(source.photo, source.id),
+                        model =
+                            if (source.photo?.kind == MediaKind.VIDEO) {
+                                VideoThumbnail(source.id, source.photo.volume)
+                            } else {
+                                photoUri(source.photo, source.id)
+                            },
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(24.dp).clip(CircleShape),
