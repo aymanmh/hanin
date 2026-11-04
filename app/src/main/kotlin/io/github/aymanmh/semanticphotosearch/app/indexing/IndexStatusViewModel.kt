@@ -83,7 +83,7 @@ class IndexStatusViewModel
                     if (access == PhotoAccess.NONE) {
                         null
                     } else {
-                        quietly { catalog.allMedia() }
+                        quietly { catalog.allMedia(includeVideos = false) }
                     }
                 val indexed = if (photos == null) 0 else quietly { searchableCount(photos) } ?: 0
                 val rows = quietly { vectorIndex.count() } ?: 0

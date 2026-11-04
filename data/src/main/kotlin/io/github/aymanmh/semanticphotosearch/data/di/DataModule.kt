@@ -43,6 +43,7 @@ import io.github.aymanmh.semanticphotosearch.data.settings.ModelDownloadPrefsImp
 import io.github.aymanmh.semanticphotosearch.data.settings.SettingsRepositoryImpl
 import io.github.aymanmh.semanticphotosearch.data.settings.settingsDataStore
 import io.github.aymanmh.semanticphotosearch.data.time.SystemClock
+import io.github.aymanmh.semanticphotosearch.data.video.VideoFrameSourceImpl
 import io.github.aymanmh.semanticphotosearch.domain.ChargingState
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
@@ -62,6 +63,7 @@ import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.StageTimings
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.VectorSearch
+import io.github.aymanmh.semanticphotosearch.domain.VideoFrameSource
 import io.github.aymanmh.semanticphotosearch.embedding.litert.LiteRtEmbedderFactory
 import javax.inject.Singleton
 
@@ -119,6 +121,10 @@ abstract class StorageModule {
     @Binds
     @Singleton
     abstract fun bindMediaDetailsSource(impl: MediaDetailsSourceImpl): MediaDetailsSource
+
+    @Binds
+    @Singleton
+    abstract fun bindVideoFrameSource(impl: VideoFrameSourceImpl): VideoFrameSource
 
     @Binds
     @Singleton

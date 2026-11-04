@@ -194,6 +194,7 @@ class IndexDiffTest {
         volume: String = "external_primary",
     ) = MediaItem(
         id = mediaId(id),
+        kind = MediaKind.PHOTO,
         volume = volume,
         displayName = "photo-$id.jpg",
         bucketId = bucketId,
@@ -204,6 +205,7 @@ class IndexDiffTest {
         sizeBytes = 1_000L,
         width = 100,
         height = 100,
+        durationMs = 0,
     )
 
     private fun skipped(

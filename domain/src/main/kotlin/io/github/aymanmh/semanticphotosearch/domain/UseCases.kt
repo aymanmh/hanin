@@ -140,14 +140,14 @@ class RunIndexing
     ) {
         /** All eligible photos (catalog minus exclusions), for the size-based charging gate. */
         suspend fun eligibleCount(): Int {
-            val photos = catalog.allMedia()
+            val photos = catalog.allMedia(includeVideos = false)
             val excluded = settings.settings.first().excludedBucketIds
             return photos.count { it.bucketId !in excluded }
         }
 
         /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
         suspend fun pendingCount(): Int {
-            val photos = catalog.allMedia()
+            val photos = catalog.allMedia(includeVideos = false)
             val appSettings = settings.settings.first()
             val plan =
                 IndexDiff.plan(
@@ -196,7 +196,7 @@ class RunIndexing
 
                 val photos =
                     try {
-                        catalog.allMedia()
+                        catalog.allMedia(includeVideos = false)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {

@@ -15,6 +15,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
@@ -174,6 +175,7 @@ internal fun foldersOf(photos: List<MediaItem>): List<Folder> =
             Folder(
                 bucketId = bucketId,
                 name = bucketPhotos.first().bucketName,
-                photoCount = bucketPhotos.size,
+                photoCount = bucketPhotos.count { it.kind == MediaKind.PHOTO },
+                videoCount = bucketPhotos.count { it.kind == MediaKind.VIDEO },
             )
         }.sortedWith(compareBy<Folder> { it.name.lowercase() }.thenBy { it.bucketId })

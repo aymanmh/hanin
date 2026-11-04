@@ -6,15 +6,12 @@
 package io.github.aymanmh.semanticphotosearch.data.image
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.domain.EncodedImage
-import io.github.aymanmh.semanticphotosearch.domain.ImageDecodeException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -63,21 +60,13 @@ class ImagePreprocessor
                 }
 
             try {
-                val output = ByteArrayOutputStream()
-                try {
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) {
-                        throw ImageDecodeException("JPEG compression failed")
-                    }
+                return try {
+                    ImageEncoding.encodeJpeg(bitmap)
                 } catch (t: Exception) {
                     throw ImageErrorMapping.map(ImageOperation.COMPRESS, t)
                 }
-                return EncodedImage(output.toByteArray(), "image/jpeg")
             } finally {
                 bitmap.recycle()
             }
-        }
-
-        private companion object {
-            const val JPEG_QUALITY = 90
         }
     }

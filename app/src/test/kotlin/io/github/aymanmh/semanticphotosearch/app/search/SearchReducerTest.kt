@@ -8,6 +8,7 @@ package io.github.aymanmh.semanticphotosearch.app.search
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
@@ -288,6 +289,7 @@ class SearchReducerTest {
         bucketId: Long = 1,
     ) = MediaItem(
         id = MediaId(id),
+        kind = MediaKind.PHOTO,
         volume = volume,
         displayName = "photo_$id.jpg",
         bucketId = bucketId,
@@ -298,6 +300,7 @@ class SearchReducerTest {
         sizeBytes = 100,
         width = 100,
         height = 100,
+        durationMs = 0,
     )
 
     private fun emptyResult(): SearchResult =

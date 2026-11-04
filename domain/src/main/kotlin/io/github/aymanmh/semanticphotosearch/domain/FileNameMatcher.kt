@@ -7,7 +7,7 @@ package io.github.aymanmh.semanticphotosearch.domain
 
 object FileNameMatcher {
     /** Image extensions stripped from a query that ends with ".<ext>" (case-insensitive). */
-    val IMAGE_EXTENSIONS: Set<String> =
+    val MEDIA_EXTENSIONS: Set<String> =
         setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif")
 
     private val separators = Regex("[_\\s.-]+")
@@ -20,7 +20,7 @@ object FileNameMatcher {
 
     /**
      * Same splitting and lowercasing. The last token is dropped only if the trimmed query ends
-     * with "." + one of IMAGE_EXTENSIONS ("IMG_1234.jpg" -> [img, 1234]; "beach jpg" keeps "jpg").
+     * with "." + one of MEDIA_EXTENSIONS ("IMG_1234.jpg" -> [img, 1234]; "beach jpg" keeps "jpg").
      */
     fun tokenizeQuery(query: String): List<String> {
         val tokens = splitTokens(query)
@@ -28,7 +28,7 @@ object FileNameMatcher {
 
         val trimmed = query.trim()
         val extension = trimmed.substringAfterLast('.', missingDelimiterValue = "").lowercase()
-        val endsWithImageExtension = trimmed.contains('.') && extension in IMAGE_EXTENSIONS
+        val endsWithImageExtension = trimmed.contains('.') && extension in MEDIA_EXTENSIONS
         return if (endsWithImageExtension) tokens.dropLast(1) else tokens
     }
 

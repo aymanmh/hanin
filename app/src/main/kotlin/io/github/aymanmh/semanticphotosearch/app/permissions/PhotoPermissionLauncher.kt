@@ -13,9 +13,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 
 /**
- * Requests READ_MEDIA_IMAGES and, on Android 14+, READ_MEDIA_VISUAL_USER_SELECTED in one call so
- * the system can offer "Allow all / Select photos". Used by onboarding, the partial-access banner
- * and the dev tools.
+ * Requests READ_MEDIA_IMAGES, READ_MEDIA_VIDEO and, on Android 14+, READ_MEDIA_VISUAL_USER_SELECTED
+ * in one call so the system shows one "photos and videos" dialog. Used by onboarding, the
+ * partial-access banner and the dev tools.
  */
 @SuppressLint("InlinedApi")
 @Composable
@@ -39,8 +39,12 @@ private fun photoPermissions(): Array<String> =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         arrayOf(
             Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
             Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
         )
     } else {
-        arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+        )
     }

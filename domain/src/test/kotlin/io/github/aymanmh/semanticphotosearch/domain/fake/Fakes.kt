@@ -26,6 +26,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
@@ -64,28 +65,33 @@ class FakePhotoCatalog(
 ) : MediaCatalog {
     var allMediaFailure: Throwable? = null
     var allMediaCalls: Int = 0
+    var videoAccessValue: Boolean = true
     val readImageCalls: MutableList<MediaId> = mutableListOf()
     var imageFailure: (MediaId) -> Throwable? = { null }
 
     val mounted: MutableSet<String> = mutableSetOf("external_primary")
     val versions: MutableMap<String, String> = mutableMapOf("external_primary" to "1")
 
-    override suspend fun allMedia(): List<MediaItem> {
+    override suspend fun allMedia(includeVideos: Boolean): List<MediaItem> {
         allMediaCalls++
         allMediaFailure?.let { throw it }
-        return photos.toList()
+        return photos.filter { includeVideos || it.kind == MediaKind.PHOTO }
     }
 
-    override suspend fun folders(): List<Folder> =
+    override suspend fun folders(includeVideos: Boolean): List<Folder> =
         photos
+            .filter { includeVideos || it.kind == MediaKind.PHOTO }
             .groupBy { it.bucketId }
             .map { (bucketId, bucketPhotos) ->
                 Folder(
                     bucketId = bucketId,
                     name = bucketPhotos.first().bucketName,
-                    photoCount = bucketPhotos.size,
+                    photoCount = bucketPhotos.count { it.kind == MediaKind.PHOTO },
+                    videoCount = bucketPhotos.count { it.kind == MediaKind.VIDEO },
                 )
-            }
+            }.sortedWith(
+                compareBy<Folder> { it.name.lowercase() }.thenBy { it.bucketId },
+            )
 
     override suspend fun readImage(id: MediaId): EncodedImage {
         readImageCalls += id
@@ -94,6 +100,8 @@ class FakePhotoCatalog(
     }
 
     override fun accessLevel(): PhotoAccess = access
+
+    override fun videoAccess(): Boolean = videoAccessValue
 
     override fun mountedVolumes(): Set<String> = mounted.toSet()
 

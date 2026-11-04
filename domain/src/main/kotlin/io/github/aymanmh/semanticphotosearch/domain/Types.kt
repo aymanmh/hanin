@@ -28,8 +28,14 @@ enum class Engine {
     INDEXER,
 }
 
+enum class MediaKind {
+    PHOTO,
+    VIDEO,
+}
+
 data class MediaItem(
     val id: MediaId,
+    val kind: MediaKind,
     val volume: String, // MediaStore volume name; generation counters are per volume
     val displayName: String,
     val bucketId: Long, // folder
@@ -40,10 +46,12 @@ data class MediaItem(
     val sizeBytes: Long,
     val width: Int,
     val height: Int,
+    val durationMs: Long, // 0 for photos
 )
 
 data class Folder(
     val bucketId: Long,
     val name: String,
     val photoCount: Int,
+    val videoCount: Int,
 )

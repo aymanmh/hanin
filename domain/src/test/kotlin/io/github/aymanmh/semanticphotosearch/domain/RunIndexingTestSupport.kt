@@ -27,6 +27,7 @@ internal fun photo(
     volume: String = "external_primary",
 ) = MediaItem(
     id = MediaId(id),
+    kind = MediaKind.PHOTO,
     volume = volume,
     displayName = "photo_$id.jpg",
     bucketId = bucketId,
@@ -37,6 +38,7 @@ internal fun photo(
     sizeBytes = 100,
     width = 100,
     height = 100,
+    durationMs = 0,
 )
 
 internal fun indexedPhoto(

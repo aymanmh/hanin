@@ -9,12 +9,13 @@ import kotlinx.coroutines.flow.Flow
 
 interface MediaCatalog {
     /**
-     * Throws [CatalogUnavailableException] on missing permission or a failed query.
-     * Never returns an empty list for a failure.
+     * Images and, when [includeVideos], videos, from one Files query. Throws
+     * [CatalogUnavailableException] on missing permission or a failed query. Never returns an empty
+     * list for a failure.
      */
-    suspend fun allMedia(): List<MediaItem>
+    suspend fun allMedia(includeVideos: Boolean): List<MediaItem>
 
-    suspend fun folders(): List<Folder>
+    suspend fun folders(includeVideos: Boolean): List<Folder>
 
     /**
      * Preprocessed (§0.1). Throws [ImageDecodeException] when the bytes were read but cannot be
@@ -24,6 +25,13 @@ interface MediaCatalog {
     suspend fun readImage(id: MediaId): EncodedImage
 
     fun accessLevel(): PhotoAccess
+
+    /**
+     * True when READ_MEDIA_VIDEO or READ_MEDIA_VISUAL_USER_SELECTED is granted (under partial access
+     * the selected videos are visible without READ_MEDIA_VIDEO). False otherwise; rare, since the
+     * system groups videos with images.
+     */
+    fun videoAccess(): Boolean
 
     fun mountedVolumes(): Set<String>
 
@@ -46,6 +54,24 @@ class ImageDecodeException(
     message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause)
+
+/** Implemented in `:data` with MediaMetadataRetriever. */
+interface VideoFrameSource {
+    /** Opens the video. Throws IOException when it cannot be opened, ImageDecodeException when it has no decodable video track. */
+    suspend fun open(id: MediaId): VideoFrameReader
+}
+
+interface VideoFrameReader : AutoCloseable {
+    /** Nearest keyframe to [timeMs], upright, long side ≤ 1024 px. Throws ImageDecodeException when no frame comes back. */
+    suspend fun frameAt(timeMs: Long): VideoFrame
+
+    override fun close()
+}
+
+class VideoFrame(
+    val image: EncodedImage, // JPEG q90, as for photos
+    val luma: ByteArray, // 9 wide × 8 high grayscale, row-major, for FrameHash
+)
 
 data class IndexedPhoto(
     val id: MediaId,

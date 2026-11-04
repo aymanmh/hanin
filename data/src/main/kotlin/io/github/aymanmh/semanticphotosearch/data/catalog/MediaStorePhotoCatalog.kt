@@ -20,6 +20,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,40 +36,42 @@ class MediaStorePhotoCatalog
         @ApplicationContext private val context: Context,
         private val preprocessor: ImagePreprocessor,
     ) : MediaCatalog {
-        override suspend fun allMedia(): List<MediaItem> =
+        override suspend fun allMedia(includeVideos: Boolean): List<MediaItem> =
             withContext(Dispatchers.IO) {
                 if (accessLevel() == PhotoAccess.NONE) {
-                    throw CatalogUnavailableException("MediaItem access is not granted")
+                    throw CatalogUnavailableException("Photo access is not granted")
                 }
 
-                val uri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                val (selection, selectionArgs) = selection(includeVideos)
                 try {
                     val cursor =
                         context.contentResolver.query(
                             uri,
                             PROJECTION,
-                            SELECTION,
-                            MIME_TYPES.toTypedArray(),
+                            selection,
+                            selectionArgs,
                             null,
-                        ) ?: throw CatalogUnavailableException("MediaItem query returned no cursor")
-                    cursor.use { readAllPhotos(it) }
+                        ) ?: throw CatalogUnavailableException("Media query returned no cursor")
+                    cursor.use { readAllMedia(it) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (unavailable: CatalogUnavailableException) {
                     throw unavailable
                 } catch (error: Exception) {
-                    throw CatalogUnavailableException("MediaItem query failed", error)
+                    throw CatalogUnavailableException("Media query failed", error)
                 }
             }
 
-        override suspend fun folders(): List<Folder> =
-            allMedia()
+        override suspend fun folders(includeVideos: Boolean): List<Folder> =
+            allMedia(includeVideos)
                 .groupBy { it.bucketId }
-                .map { (bucketId, photos) ->
+                .map { (bucketId, items) ->
                     Folder(
                         bucketId = bucketId,
-                        name = photos.first().bucketName,
-                        photoCount = photos.size,
+                        name = items.first().bucketName,
+                        photoCount = items.count { it.kind == MediaKind.PHOTO },
+                        videoCount = items.count { it.kind == MediaKind.VIDEO },
                     )
                 }.sortedWith(
                     compareBy<Folder> { it.name.lowercase() }.thenBy { it.bucketId },
@@ -104,13 +107,25 @@ class MediaStorePhotoCatalog
             return PhotoAccess.NONE
         }
 
+        override fun videoAccess(): Boolean {
+            if (context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return true
+            }
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
         override fun mountedVolumes(): Set<String> = MediaStore.getExternalVolumeNames(context)
 
         override fun volumeVersions(): Map<String, String> =
             mountedVolumes().associateWith { volume -> MediaStore.getVersion(context, volume) }
 
-        private fun readAllPhotos(cursor: Cursor): List<MediaItem> {
+        private fun readAllMedia(cursor: Cursor): List<MediaItem> {
             val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val mediaTypeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
             val volumeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
             val displayNameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val bucketIdColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
@@ -122,14 +137,21 @@ class MediaStorePhotoCatalog
             val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
             val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+            val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
 
-            val photos = ArrayList<MediaItem>(cursor.count.coerceAtLeast(0))
+            val items = ArrayList<MediaItem>(cursor.count.coerceAtLeast(0))
             while (cursor.moveToNext()) {
                 val dateTaken = cursor.getLong(dateTakenColumn)
                 val dateAdded = cursor.getLong(dateAddedColumn)
-                photos +=
+                items +=
                     MediaItem(
                         id = MediaId(cursor.getLong(idColumn)),
+                        kind =
+                            if (cursor.getInt(mediaTypeColumn) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                                MediaKind.VIDEO
+                            } else {
+                                MediaKind.PHOTO
+                            },
                         volume = cursor.getString(volumeColumn) ?: MediaStore.VOLUME_EXTERNAL,
                         displayName = cursor.getString(displayNameColumn) ?: "",
                         bucketId = cursor.getLong(bucketIdColumn),
@@ -140,9 +162,10 @@ class MediaStorePhotoCatalog
                         sizeBytes = cursor.getLong(sizeColumn),
                         width = cursor.getInt(widthColumn),
                         height = cursor.getInt(heightColumn),
+                        durationMs = cursor.getLong(durationColumn),
                     )
             }
-            return photos
+            return items
         }
 
         private companion object {
@@ -159,6 +182,7 @@ class MediaStorePhotoCatalog
             val PROJECTION =
                 arrayOf(
                     MediaStore.MediaColumns._ID,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE,
                     MediaStore.MediaColumns.VOLUME_NAME,
                     MediaStore.MediaColumns.DISPLAY_NAME,
                     MediaStore.MediaColumns.BUCKET_ID,
@@ -170,8 +194,20 @@ class MediaStorePhotoCatalog
                     MediaStore.MediaColumns.SIZE,
                     MediaStore.MediaColumns.WIDTH,
                     MediaStore.MediaColumns.HEIGHT,
+                    MediaStore.MediaColumns.DURATION,
                 )
-            val SELECTION =
-                "${MediaStore.MediaColumns.MIME_TYPE} IN (${MIME_TYPES.joinToString(", ") { "?" }})"
+
+            fun selection(includeVideos: Boolean): Pair<String, Array<String>> {
+                val images =
+                    "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = " +
+                        "${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} AND " +
+                        "${MediaStore.MediaColumns.MIME_TYPE} IN (${MIME_TYPES.joinToString(", ") { "?" }}))"
+                if (!includeVideos) return images to MIME_TYPES.toTypedArray()
+                val videos =
+                    "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = " +
+                        "${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO} AND " +
+                        "${MediaStore.MediaColumns.MIME_TYPE} LIKE 'video/%')"
+                return "$images OR $videos" to MIME_TYPES.toTypedArray()
+            }
         }
     }

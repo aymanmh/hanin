@@ -448,7 +448,7 @@ class OnboardingViewModel
 
         private suspend fun loadFolders() {
             if (catalog.accessLevel() == PhotoAccess.NONE) return
-            val folders = quietly { catalog.folders() } ?: return
+            val folders = quietly { catalog.folders(includeVideos = false) } ?: return
             mutableState.update { it.copy(folders = folders) }
         }
 
@@ -544,7 +544,7 @@ class OnboardingViewModel
 
         private fun persistedStep(ordinal: Int): OnboardingStep? = OnboardingStep.entries.getOrNull(ordinal)
 
-        private suspend fun selectedPhotoCount(): Int = quietly { catalog.allMedia().size } ?: 0
+        private suspend fun selectedPhotoCount(): Int = quietly { catalog.allMedia(includeVideos = false).size } ?: 0
 
         private fun hasNotificationsPermission(): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==

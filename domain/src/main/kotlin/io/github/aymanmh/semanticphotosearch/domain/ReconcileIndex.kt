@@ -143,7 +143,7 @@ class ReconcileIndex
             val excludedBucketIds = settings.settings.first().excludedBucketIds
             val photos =
                 try {
-                    catalog.allMedia()
+                    catalog.allMedia(includeVideos = false)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

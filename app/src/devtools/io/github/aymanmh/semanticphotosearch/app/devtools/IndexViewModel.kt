@@ -24,6 +24,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
@@ -41,7 +42,10 @@ import javax.inject.Inject
 
 data class IndexUiState(
     val access: PhotoAccess = PhotoAccess.NONE,
+    val videoAccess: Boolean = false,
     val catalogCount: Int? = null,
+    val photoCount: Int? = null,
+    val videoCount: Int? = null,
     val indexedCount: Int = 0,
     val skippedCount: Int = 0,
     val pendingCount: Int? = null,
@@ -130,7 +134,16 @@ class IndexViewModel
         fun refresh() {
             viewModelScope.launch {
                 val access = catalog.accessLevel()
-                val catalogCount = if (access == PhotoAccess.NONE) null else quietly { catalog.allMedia().size }
+                val videoAccess = catalog.videoAccess()
+                val media =
+                    if (access == PhotoAccess.NONE) {
+                        null
+                    } else {
+                        quietly { catalog.allMedia(includeVideos = videoAccess) }
+                    }
+                val catalogCount = media?.size
+                val photoCount = media?.count { it.kind == MediaKind.PHOTO }
+                val videoCount = media?.count { it.kind == MediaKind.VIDEO }
                 val indexed = quietly { vectorIndex.count() } ?: 0
                 val skipped = quietly { failureLog.skipped().size } ?: 0
                 val pending = quietly { runner.pendingCount() }
@@ -140,7 +153,10 @@ class IndexViewModel
                 mutableState.update {
                     it.copy(
                         access = access,
+                        videoAccess = videoAccess,
                         catalogCount = catalogCount,
+                        photoCount = photoCount,
+                        videoCount = videoCount,
                         indexedCount = indexed,
                         skippedCount = skipped,
                         pendingCount = pending,

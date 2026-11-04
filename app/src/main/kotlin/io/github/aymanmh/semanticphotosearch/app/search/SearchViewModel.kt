@@ -706,7 +706,7 @@ class SearchViewModel
         private suspend fun ensurePhotos(force: Boolean = false): Map<MediaId, MediaItem> {
             val cached = photosCache
             if (cached != null && !force) return cached
-            val loaded = quietly { catalog.allMedia() } ?: return cached ?: emptyMap()
+            val loaded = quietly { catalog.allMedia(includeVideos = false) } ?: return cached ?: emptyMap()
             val byId = loaded.associateBy { it.id }
             photosCache = byId
             mutableState.update {
@@ -722,7 +722,7 @@ class SearchViewModel
         /** Loads the catalog and reports whether its ID set differs from the previous snapshot. */
         private suspend fun reloadPhotosAndCheckChange(): Boolean {
             val previous = photosCache?.keys
-            val loaded = quietly { catalog.allMedia() } ?: return false
+            val loaded = quietly { catalog.allMedia(includeVideos = false) } ?: return false
             val ids = loaded.mapTo(LinkedHashSet()) { it.id }
             val byId = loaded.associateBy { it.id }
             photosCache = byId

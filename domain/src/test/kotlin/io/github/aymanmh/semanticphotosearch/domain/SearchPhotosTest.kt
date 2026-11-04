@@ -268,6 +268,7 @@ private fun photo(
 ): MediaItem =
     MediaItem(
         id = MediaId(id),
+        kind = MediaKind.PHOTO,
         volume = "external_primary",
         displayName = name,
         bucketId = bucketId,
@@ -278,4 +279,5 @@ private fun photo(
         sizeBytes = 100,
         width = 100,
         height = 100,
+        durationMs = 0,
     )

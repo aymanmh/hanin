@@ -113,7 +113,7 @@ class SettingsViewModel
         fun refresh() {
             scope.launch {
                 val access = catalog.accessLevel()
-                val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allMedia() }.orEmpty()
+                val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allMedia(includeVideos = false) }.orEmpty()
                 val selected = if (access == PhotoAccess.PARTIAL) photos.size else 0
                 val folders = if (access == PhotoAccess.NONE) emptyList() else foldersOf(photos)
                 val sizes = withContext(Dispatchers.IO) { storageSizes() }

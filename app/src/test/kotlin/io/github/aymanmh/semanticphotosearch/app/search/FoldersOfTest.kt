@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -26,6 +27,7 @@ class FoldersOfTest {
     private fun photo(id: Long): MediaItem =
         MediaItem(
             id = MediaId(id),
+            kind = MediaKind.PHOTO,
             volume = "external_primary",
             displayName = "photo-$id.jpg",
             bucketId = id,
@@ -36,5 +38,6 @@ class FoldersOfTest {
             sizeBytes = 1_000,
             width = 100,
             height = 100,
+            durationMs = 0,
         )
 }

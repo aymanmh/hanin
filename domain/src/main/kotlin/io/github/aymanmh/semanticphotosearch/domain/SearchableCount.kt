@@ -42,7 +42,7 @@ class SearchableCount
             if (indexed.isEmpty()) return 0
             val photos =
                 exposed ?: try {
-                    catalog.allMedia()
+                    catalog.allMedia(includeVideos = false)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

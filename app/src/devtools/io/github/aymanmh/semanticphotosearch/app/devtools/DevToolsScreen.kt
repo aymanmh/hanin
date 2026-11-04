@@ -108,6 +108,8 @@ fun DevToolsScreen(onBack: () -> Unit) {
     val storageState by storageViewModel.state.collectAsState()
     val indexViewModel: IndexViewModel = hiltViewModel()
     val indexState by indexViewModel.state.collectAsState()
+    val videoFramesViewModel: VideoFramesViewModel = hiltViewModel()
+    val videoFramesState by videoFramesViewModel.state.collectAsState()
     val requestPhotoAccess = rememberPhotoPermissionLauncher { indexViewModel.refresh() }
     val requestBatteryExemption = rememberBatteryExemptionRequester { indexViewModel.refresh() }
     val context = LocalContext.current
@@ -175,6 +177,10 @@ fun DevToolsScreen(onBack: () -> Unit) {
             EnginePanel(state = state, viewModel = viewModel)
             HorizontalDivider()
             EvalPanel(state = state, viewModel = viewModel)
+            HorizontalDivider()
+            VideoFramesPanel(state = videoFramesState, onStart = videoFramesViewModel::start)
+            HorizontalDivider()
+            CatalogPanel(state = indexState, onRefresh = indexViewModel::refresh)
             HorizontalDivider()
             StoragePanel(state = storageState, viewModel = storageViewModel)
             HorizontalDivider()
@@ -392,6 +398,89 @@ private fun EvalPanel(
         }
     }
 }
+
+@Composable
+private fun CatalogPanel(
+    state: IndexUiState,
+    onRefresh: () -> Unit,
+) {
+    Text(stringResource(R.string.devtools_catalog_title), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.devtools_catalog_access, accessLabel(state.access)))
+    if (state.photoCount != null) {
+        Text(stringResource(R.string.devtools_catalog_photos, state.photoCount))
+    } else {
+        Text(stringResource(R.string.devtools_catalog_photos_unavailable))
+    }
+    if (state.videoAccess) {
+        state.videoCount?.let { Text(stringResource(R.string.devtools_catalog_videos, it)) }
+        Text(
+            stringResource(
+                R.string.devtools_catalog_video_access,
+                stringResource(R.string.devtools_yes),
+            ),
+        )
+    } else {
+        Text(
+            stringResource(
+                R.string.devtools_catalog_video_access,
+                stringResource(R.string.devtools_no),
+            ),
+        )
+    }
+    OutlinedButton(onClick = onRefresh) {
+        Text(stringResource(R.string.devtools_catalog_refresh))
+    }
+}
+
+@Composable
+private fun VideoFramesPanel(
+    state: VideoFramesUiState,
+    onStart: () -> Unit,
+) {
+    Text(stringResource(R.string.devtools_video_frames_title), style = MaterialTheme.typography.titleMedium)
+    Text(
+        stringResource(R.string.devtools_video_frames_body),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Button(onClick = onStart, enabled = !state.running) {
+        Text(stringResource(R.string.devtools_video_frames_start))
+    }
+    if (state.running) {
+        Text(
+            stringResource(
+                R.string.devtools_video_frames_progress,
+                state.videosDone,
+                state.videosTotal,
+                state.framesDone,
+                state.framesTotal,
+            ),
+        )
+    }
+    if (state.videosFailed > 0) {
+        Text(stringResource(R.string.devtools_video_frames_failed, state.videosFailed))
+    }
+    state.outputDir?.let {
+        Text(
+            stringResource(R.string.devtools_video_frames_output, it),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    val median = state.medianMs
+    val p95 = state.p95Ms
+    if (median != null && p95 != null) {
+        Text(stringResource(R.string.devtools_video_frames_summary, median, p95))
+    }
+    state.error?.let { Text(videoFramesErrorLabel(it), color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun videoFramesErrorLabel(error: VideoFramesError): String =
+    when (error) {
+        VideoFramesError.NO_VIDEO_ACCESS -> stringResource(R.string.devtools_video_frames_no_video_access)
+        VideoFramesError.CATALOG_FAILED -> stringResource(R.string.devtools_video_frames_catalog_failed)
+        VideoFramesError.NO_VIDEOS -> stringResource(R.string.devtools_video_frames_no_videos)
+        VideoFramesError.WRITE_FAILED -> stringResource(R.string.devtools_video_frames_write_failed)
+    }
 
 @Composable
 private fun StoragePanel(

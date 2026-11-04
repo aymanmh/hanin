@@ -45,7 +45,7 @@ class SkippedPhotosViewModel
         fun load() {
             scope.launch {
                 val skipped = quietly { failureLog.skipped().keys }.orEmpty()
-                val photos = quietly { catalog.allMedia() }
+                val photos = quietly { catalog.allMedia(includeVideos = false) }
                 val byId = photos?.associateBy { it.id }
                 val names =
                     skipped
