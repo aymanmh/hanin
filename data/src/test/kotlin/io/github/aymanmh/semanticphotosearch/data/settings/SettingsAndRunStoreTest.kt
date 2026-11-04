@@ -80,6 +80,7 @@ class SettingsAndRunStoreTest {
                     onboardingStep = 4,
                     partialAccessIntroDismissed = true,
                     showMatchScores = true,
+                    indexVideos = true,
                 )
 
             settings.update { expected }

@@ -95,6 +95,26 @@ class SearchableCountTest {
     }
 
     @Test
+    fun uSearch15PhotosAndVideosCountItemsAndAnExcludedVideoIsNotCounted() {
+        val catalogPhotos = listOf(photo(1, bucketId = 10), photo(2, bucketId = 20))
+        val catalogVideos = listOf(video(3, bucketId = 30), video(4, bucketId = 20))
+        val catalog = FakePhotoCatalog((catalogPhotos + catalogVideos).toMutableList(), PhotoAccess.FULL)
+        catalog.videoAccessValue = true
+        val index = FakeVectorIndex()
+        catalogPhotos.forEach { index.seed(indexedPhoto(it.id.value, bucketId = it.bucketId)) }
+        catalogVideos.forEach { index.seedVideo(indexedVideo(it.id.value, bucketId = it.bucketId)) }
+        val useCase =
+            SearchableCount(
+                catalog = catalog,
+                vectorIndex = index,
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true, excludedBucketIds = setOf(30L))),
+            )
+
+        // Four indexed items, one of them a video in an excluded folder.
+        assertEquals(3, runBlocking { useCase() })
+    }
+
+    @Test
     fun theLimitedAccessBannerCountFollowsTheSharedDefinition() {
         // 8.4: 15 selected, 2 of them in an excluded folder → the banner shows 13, not 15.
         fun selected(count: Long): List<MediaItem> = (1L..count).map { id -> photo(id, bucketId = if (id <= 2) 20 else 10) }
@@ -115,6 +135,25 @@ class SearchableCountTest {
         // Partial access is an input as well: the same index under a smaller selection.
         assertEquals(8, count(ten, indexed(fifteen), excludedBucketIds = setOf(20L), access = PhotoAccess.PARTIAL))
     }
+
+    private fun video(
+        id: Long,
+        bucketId: Long = 1,
+    ) = MediaItem(
+        id = MediaId(id),
+        kind = MediaKind.VIDEO,
+        volume = "external_primary",
+        displayName = "video-$id.mp4",
+        bucketId = bucketId,
+        bucketName = "Camera",
+        dateTakenMs = id * 1000,
+        generationModified = 1,
+        mimeType = "video/mp4",
+        sizeBytes = 1_000,
+        width = 1920,
+        height = 1080,
+        durationMs = 10_000,
+    )
 
     private fun photo(
         id: Long,

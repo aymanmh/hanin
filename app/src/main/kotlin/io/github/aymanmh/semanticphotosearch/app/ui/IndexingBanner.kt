@@ -33,6 +33,7 @@ import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 
 /**
@@ -143,6 +144,18 @@ private fun ExpandedBanner(
         ),
         style = MaterialTheme.typography.bodySmall,
     )
+    if (banner.photosTotal > 0) {
+        Text(
+            stringResource(R.string.banner_photos_part, banner.photosDone, banner.photosTotal),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (banner.videosTotal > 0) {
+        Text(
+            stringResource(R.string.banner_videos_part, banner.videosDone, banner.videosTotal),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
     banner.backend?.let {
         Text(
             stringResource(R.string.banner_backend, backendText(it)),
@@ -269,7 +282,15 @@ private fun AbortAction(
 @Composable
 private fun summary(banner: IndexingBannerState): String {
     if (banner.waitingForCharger) {
-        return stringResource(R.string.banner_waiting_charger, banner.waitingPending)
+        val items = if (banner.waitingItems > 0) banner.waitingItems else banner.waitingPending
+        return stringResource(
+            if (banner.waitingHasVideos) {
+                R.string.banner_waiting_charger_videos
+            } else {
+                R.string.banner_waiting_charger
+            },
+            items,
+        )
     }
     banner.abort?.let { return abortText(it) }
     banner.pauseReason?.let { return stringResource(R.string.banner_paused, pauseText(it)) }
@@ -292,7 +313,32 @@ private fun summary(banner: IndexingBannerState): String {
             }
 
             else -> {
-                val progress = stringResource(R.string.banner_indexing, banner.done, banner.total)
+                val progress =
+                    when (banner.kind) {
+                        MediaKind.PHOTO -> {
+                            stringResource(
+                                R.string.banner_indexing_photos,
+                                banner.photosDone,
+                                banner.photosTotal,
+                            )
+                        }
+
+                        MediaKind.VIDEO -> {
+                            stringResource(
+                                if (banner.photosTotal > 0) {
+                                    R.string.banner_indexing_videos
+                                } else {
+                                    R.string.banner_indexing_videos_only
+                                },
+                                banner.videosDone,
+                                banner.videosTotal,
+                            )
+                        }
+
+                        null -> {
+                            stringResource(R.string.banner_indexing, banner.done, banner.total)
+                        }
+                    }
                 val eta = etaText(banner.eta) ?: stringResource(R.string.banner_estimating)
                 "$progress · $eta"
             }

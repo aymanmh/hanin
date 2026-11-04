@@ -31,6 +31,18 @@ class IndexStageStats
             }
         }
 
+        override fun recordFrame(embedded: Boolean) {
+            synchronized(lock) {
+                accumulator.recordFrame(embedded)
+            }
+        }
+
+        override fun recordFrameFailure() {
+            synchronized(lock) {
+                accumulator.recordFrameFailure()
+            }
+        }
+
         fun snapshotAndReset(): StageTimingSnapshot =
             synchronized(lock) {
                 accumulator.snapshotAndReset()

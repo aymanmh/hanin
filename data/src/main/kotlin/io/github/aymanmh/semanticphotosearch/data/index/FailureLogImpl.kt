@@ -14,6 +14,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.FailureReason
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.SkippedPhoto
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,6 +29,7 @@ class FailureLogImpl
     ) : FailureLog {
         override suspend fun recordFailure(
             id: MediaId,
+            kind: MediaKind,
             generationModified: Long,
             reason: FailureReason,
         ) {
@@ -37,6 +39,7 @@ class FailureLogImpl
                     IndexFailureEntity(
                         mediaId = id.value,
                         attempts = attempts,
+                        kind = kind.name,
                         reason = reason.name,
                         generationModified = generationModified,
                         lastAttemptMs = clock.nowMs(),
@@ -61,7 +64,10 @@ class FailureLogImpl
                 }
 
         override suspend fun clear(id: MediaId) {
-            failureDao.delete(listOf(id.value))
+            inTransaction {
+                failureDao.delete(listOf(id.value), MediaKind.PHOTO.name)
+                failureDao.delete(listOf(id.value), MediaKind.VIDEO.name)
+            }
         }
 
         override suspend fun clearAll() {

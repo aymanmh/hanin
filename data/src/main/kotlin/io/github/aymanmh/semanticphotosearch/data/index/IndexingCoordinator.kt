@@ -17,6 +17,7 @@ import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexScope
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
@@ -70,7 +71,11 @@ data class IndexingCoordinatorState(
     /** Slice 9.2: a run is waiting for the charger before its first photo. */
     val waitingForCharger: Boolean = false,
     val waitingTrigger: IndexTrigger? = null,
+    /** Work units for the charging gate. */
     val waitingPending: Int = 0,
+    /** Items for the waiting label; labels count items, never work units. */
+    val waitingItems: Int = 0,
+    val waitingHasVideos: Boolean = false,
 )
 
 /** Shared decision for the app-open check, used by `IndexingAppStartup` and a service restart. */
@@ -185,9 +190,20 @@ class IndexingCoordinator
                     if (stopped) return@collect
                     if (pending == null) {
                         mutableState.update {
-                            if (it.active) it else it.copy(waitingForCharger = false, waitingTrigger = null, waitingPending = 0)
+                            if (it.active) {
+                                it
+                            } else {
+                                it.copy(
+                                    waitingForCharger = false,
+                                    waitingTrigger = null,
+                                    waitingPending = 0,
+                                    waitingItems = 0,
+                                    waitingHasVideos = false,
+                                )
+                            }
                         }
                     } else {
+                        val label = if (!mutableState.value.active) waitingScopeFor(pending.trigger) else null
                         mutableState.update {
                             if (it.active) {
                                 it
@@ -196,6 +212,8 @@ class IndexingCoordinator
                                     waitingForCharger = true,
                                     waitingTrigger = pending.trigger,
                                     waitingPending = pending.pendingCount,
+                                    waitingItems = label?.items ?: it.waitingItems,
+                                    waitingHasVideos = label?.hasVideos ?: it.waitingHasVideos,
                                 )
                             }
                         }
@@ -345,7 +363,13 @@ class IndexingCoordinator
                 if (it.active) {
                     it
                 } else {
-                    it.copy(waitingForCharger = false, waitingTrigger = null, waitingPending = 0)
+                    it.copy(
+                        waitingForCharger = false,
+                        waitingTrigger = null,
+                        waitingPending = 0,
+                        waitingItems = 0,
+                        waitingHasVideos = false,
+                    )
                 }
             }
         }
@@ -379,6 +403,8 @@ class IndexingCoordinator
                             waitingForCharger = false,
                             waitingTrigger = null,
                             waitingPending = 0,
+                            waitingItems = 0,
+                            waitingHasVideos = false,
                         )
                     }
                     if (!stopped) backgroundWait.schedule(trigger, pending)
@@ -457,6 +483,7 @@ class IndexingCoordinator
 
                 val serviceSemantics = fromService || (runInWorker && trigger in SERVICE_TRIGGERS)
                 var updatePending: Int? = null
+                var pendingScopeValue: IndexScope? = null
                 if (serviceSemantics) {
                     runStore.setBulkIndexInProgress(true, trigger)
                 } else {
@@ -482,7 +509,9 @@ class IndexingCoordinator
                     }
 
                     if (trigger in UPDATE_TRIGGERS) {
-                        val pending = pendingCount()
+                        val updateScope = pendingScope()
+                        val pending = updateScope.units
+                        pendingScopeValue = updateScope
                         updatePending = pending
                         if (pending > ESCALATION_THRESHOLD && !runInWorker) {
                             if (trigger == IndexTrigger.PERIODIC && !serviceStarter.canStartFromBackground()) {
@@ -510,13 +539,14 @@ class IndexingCoordinator
                 // Slice 9.2: one policy for every run that actually starts here. Service runs
                 // start through this same method, so FIRST_INDEX/REINDEX are covered too.
                 val appSettings = settings.settings.first()
-                val pendingForPolicy =
+                val policyScope =
                     when {
-                        !appSettings.updatesOnlyWhileCharging || charging.charging.value -> 0
-                        trigger in SERVICE_TRIGGERS -> eligibleCount()
-                        updatePending != null -> updatePending
-                        else -> pendingCount()
+                        !appSettings.updatesOnlyWhileCharging || charging.charging.value -> IndexScope(0, 0, false)
+                        trigger in SERVICE_TRIGGERS -> eligibleScope()
+                        pendingScopeValue != null -> pendingScopeValue
+                        else -> pendingScope()
                     }
+                val pendingForPolicy = policyScope.units
                 val waitForCharger =
                     chargingDecision(
                         trigger = trigger,
@@ -541,6 +571,8 @@ class IndexingCoordinator
                             waitingForCharger = true,
                             waitingTrigger = trigger,
                             waitingPending = pendingForPolicy,
+                            waitingItems = policyScope.items,
+                            waitingHasVideos = policyScope.hasVideos,
                         )
                     }
                     backgroundWait.schedule(trigger, pendingForPolicy)
@@ -558,6 +590,8 @@ class IndexingCoordinator
                     fromWorker = runInWorker,
                     waitForCharging = waitForCharger,
                     waitingPending = pendingForPolicy,
+                    waitingItems = policyScope.items,
+                    waitingHasVideos = policyScope.hasVideos,
                 )
             }
 
@@ -573,25 +607,28 @@ class IndexingCoordinator
             }
         }
 
-        private suspend fun eligibleCount(): Int =
+        private suspend fun eligibleScope(): IndexScope =
             try {
-                runner.eligibleCount()
+                runner.eligibleScope()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                0
+                IndexScope(units = 0, items = 0, hasVideos = false)
             }
 
-        private suspend fun pendingCount(): Int =
+        private suspend fun pendingScope(): IndexScope =
             try {
-                runner.pendingCount()
+                runner.pendingScope()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 // A failed catalog read is reported by RunIndexing itself. Here the run is allowed
                 // to start so it can emit the proper ABORTED(CATALOG_FAILED).
-                0
+                IndexScope(units = 0, items = 0, hasVideos = false)
             }
+
+        private suspend fun waitingScopeFor(trigger: IndexTrigger): IndexScope =
+            if (trigger in SERVICE_TRIGGERS) eligibleScope() else pendingScope()
 
         private suspend fun persistedBulkTrigger(): IndexTrigger {
             val name = runStore.bulkIndexTrigger.first()
@@ -660,6 +697,8 @@ class IndexingCoordinator
             fromWorker: Boolean = false,
             waitForCharging: Boolean = false,
             waitingPending: Int = 0,
+            waitingItems: Int = 0,
+            waitingHasVideos: Boolean = false,
         ): Job {
             val backend = decision.backend
             val jobId = ++runSequence
@@ -667,7 +706,15 @@ class IndexingCoordinator
                 scope.launch(start = CoroutineStart.LAZY) {
                     val pauseJob = launch { observePauses() }
                     try {
-                        execute(trigger, backend, fromService, waitForCharging, waitingPending)
+                        execute(
+                            trigger,
+                            backend,
+                            fromService,
+                            waitForCharging,
+                            waitingPending,
+                            waitingItems,
+                            waitingHasVideos,
+                        )
                     } finally {
                         pauseJob.cancel()
                     }
@@ -691,6 +738,8 @@ class IndexingCoordinator
                     waitingForCharger = waitForCharging,
                     waitingTrigger = if (waitForCharging) trigger else null,
                     waitingPending = if (waitForCharging) waitingPending else 0,
+                    waitingItems = if (waitForCharging) waitingItems else 0,
+                    waitingHasVideos = if (waitForCharging) waitingHasVideos else false,
                 )
             }
             Timber.i(
@@ -712,6 +761,8 @@ class IndexingCoordinator
             fromService: Boolean,
             waitForCharging: Boolean,
             waitingPending: Int,
+            waitingItems: Int,
+            waitingHasVideos: Boolean,
         ) {
             var currentBackend = backend
             var backendHandled = false
@@ -723,6 +774,8 @@ class IndexingCoordinator
                             waitingForCharger = true,
                             waitingTrigger = trigger,
                             waitingPending = waitingPending,
+                            waitingItems = waitingItems,
+                            waitingHasVideos = waitingHasVideos,
                             phase = null,
                         )
                     }
@@ -736,6 +789,8 @@ class IndexingCoordinator
                                 waitingForCharger = false,
                                 waitingTrigger = null,
                                 waitingPending = 0,
+                                waitingItems = 0,
+                                waitingHasVideos = false,
                                 phase = IndexPhase.DIFFING,
                             )
                         }
@@ -836,6 +891,8 @@ class IndexingCoordinator
                             waitingForCharger = false,
                             waitingTrigger = null,
                             waitingPending = 0,
+                            waitingItems = 0,
+                            waitingHasVideos = false,
                         )
                     }
                 } else {
@@ -845,6 +902,8 @@ class IndexingCoordinator
                             waitingForCharger = false,
                             waitingTrigger = null,
                             waitingPending = 0,
+                            waitingItems = 0,
+                            waitingHasVideos = false,
                         )
                     }
                 }

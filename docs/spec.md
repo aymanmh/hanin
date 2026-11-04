@@ -30,6 +30,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 3.2 (2026-10-27, slice 9.4):** one size-based charging rule (all triggers wait only above 100 pending, §4.7); minimum score 0.58 and the reachable no-match state (§5.4); the top "Searching N selected photos · Manage" line is removed; the allow-all explainer sheet; model-loading phases; the queued-line table; app-wide access re-check; worker continuation for `index_when_charging`.
 >
 > **Rev. 4.0 (2026-11-04, phase 2: videos):** videos are in v1, optional and chosen in onboarding (§1, §4.2). Frames every 5 s, at most 30 per video, near-duplicates dropped by dHash before embedding (§3.5, §6.1). One run and one plan: photos first, then videos (§6.2). One tile per video at its best moment, a type filter, an in-app Media3 player paused at the moment (§4.4, §4.5). Work units drive the gates and the ETA (§6.6, §6.8). New rules 17–21 (§10), open items 10–14 (§11). Source: `phase2-video.md` (now history).
+>
+> **Rev. 4.1 (2026-11-04, slice 11 closed):** D-22 (first index with videos) passed; D-7, D-8b, D-8c and D-18 re-run with videos in the plan and passed (§12). Two decisions confirmed (Appendix B): no per-video checkpoint; turning videos off still deletes the video index. Next: slice 12.
 
 ## Document set
 
@@ -439,12 +441,14 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 - **LiteRT-LM 0.18.1 quick check (before building on it):** on the S22, load GPU and CPU, embed the 200-photo eval set through the real preprocessor (1024 px JPEG) and the queries. Recall@10 and MRR within ~1 point of the spike's figures for the same device and backend, ms/photo not clearly worse. Also confirm the downloaded model file matches the pinned SHA-256. **Passed 2026-10-24.**
 - **Bulk-index acceptance:** the first index run from the app on the S22, screen off, 30+ minutes, with the real foreground service and wake lock. Passes if there is no gap of more than 2 minutes between per-minute log lines, throughput never stalls (done count keeps rising, no multi-minute stall), thermal status stays below CRITICAL or the run pauses and resumes at MODERATE, the notification stays up, and pauses behave. Per-photo time is expected to wander between ~650 and ~1300 ms (Appendix A.6); that is not a failure. **Passed 2026-10-24.**
-- **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.** After patch 6.6: D-7 re-run **passed 2026-10-25** (a resumed first index posts its completion notification); the D-7b re-run is pending.
-- **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**).
+- **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.** After patch 6.6: D-7 re-run **passed 2026-10-25** (a resumed first index posts its completion notification); the D-7b re-run is pending. With videos in the plan (slice 11): D-7 re-run **passed 2026-11-04**, with at most one batch or one video redone.
+- **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**). Both re-run with videos in the plan **passed 2026-11-04**.
 - **Viewer (D-10):** swiping, zoom with subsampling (HEIC and a very large photo), missing files on resume, info panel, actions, rotation, process death, revoked access and the log check. **Passed 2026-10-25.**
 - **Release build check:** the R8 build loads the model, embeds one photo and one query, every screen opens, and (from slice 13) a video plays.
-- **Videos (D-20–D-25):** frame extraction and the dedupe threshold, the Files query and permission, a first index with videos including a kill mid-video, video search, the player, onboarding and the toggle (`test-plan.md`). **D-20 and D-21 passed 2026-11-04** (numbers in §3.6 and §11); D-22–D-25 remain.
+- **Videos (D-20–D-25):** frame extraction and the dedupe threshold, the Files query and permission, a first index with videos including a kill mid-video, video search, the player, onboarding and the toggle (`test-plan.md`). **D-20, D-21 and D-22 passed 2026-11-04** (D-20/D-21 numbers in §3.6 and §11; D-22 average frame drop rate 31%); D-23–D-25 remain.
+- **Charging policy (D-18):** re-run with videos in the plan after slice 11, **passed 2026-11-04**; re-run again after slice 13.
 - **Limited access (D-15):** re-run after slice 10 with the photos-and-videos permission set; **passed 2026-11-04** (unchanged behaviour).
+- **Match-score toggle (D-16):** the Advanced toggle, its labels in all three builds, persistence across `am kill`, and the off state composing nothing; **passed 2026-10-27**.
 
 ---
 
@@ -603,7 +607,9 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Phase 2 timing | After v1 | Before v1, after slice 9 | Ship photos and videos together; no migration for public users (rev. 4.0) |
 | Schema change | v1 → v2 migration | Edit Room version 1 in place | No public database exists yet |
 | Video run | Separate chained run with a VIDEO trigger | One plan: photos, then videos | Same user-visible order with no new trigger, chaining or resume rules |
-| Turning videos off | Ask: delete or keep hidden | Always delete, after a confirmation | No hidden state or stale vectors; avoids the large-drop guard |
+| Turning videos off | Ask: delete or keep hidden | Always delete, after a confirmation | No hidden state or stale vectors; avoids the large-drop guard. Re-confirmed 2026-11-04 after slice 11 |
+
+| Video checkpoint | Save frames as they are embedded and resume mid-video | One `upsertVideo` after the last frame (2026-11-04, after slice 11) | An interrupted video costs at most ~25–35 s to redo on GPU (~2 min on CPU screen off), bounded by the 30-frame cap; partial videos would add a new state for search, reconcile, dedupe resume and the ETA |
 | Video permission | Requested only if the user opts in | Always requested with images | One dialog, one `PhotoAccess` value |
 | Onboarding video step | Before the permission; after the folders step | Between MODEL and FOLDERS | Real counts need the permission; the folder counts depend on the choice |
 | Grid thumbnail | Matching frame via `coil-video` | System thumbnail | No new library, no per-tile decode; revisit after release |

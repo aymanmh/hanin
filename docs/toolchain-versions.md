@@ -54,6 +54,10 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 7. **Compose** artifacts take versions from the BOM only; never pin them individually.
 8. **targetSdk 36.** Android 17 behaviour changes are not opted into. Raising it later is a deliberate step: re-check foreground-service and media-permission behaviour first.
 
+## Known tooling issues
+
+- **Root Spotless stale cache after `clean` (2026-11-04).** On a clean tree the root `:spotlessKotlinGradleCheck` can fail with `build.gradle.kts:LINE_UNDEFINED ktlint(java.lang.reflect.InvocationTargetException)` even though the root file is unchanged. It is a stale Spotless state, not a source error. Workaround: run `./gradlew :spotlessKotlinGradleApply --rerun-tasks`, then `./gradlew check` again. Do not change the Spotless or lint configuration for it.
+
 ## To confirm at project setup
 
 1. **LiteRT-LM 0.18.1 vs the spike.** The spike ran on an older LiteRT-LM release. Before building on 0.18.1, re-run the benchmark app's quick check on it on the S22 (load, a few image and text embeddings, the cosine against the spike's vectors). This catches API or output changes early.

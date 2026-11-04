@@ -35,6 +35,9 @@ interface PhotoVectorDao {
     @Query("SELECT media_id, volume FROM photo_vector")
     suspend fun volumes(): List<MediaVolumeRow>
 
+    @Query("SELECT media_id FROM photo_vector WHERE media_id IN (:ids)")
+    suspend fun existingIds(ids: List<Long>): List<Long>
+
     @Query("SELECT COUNT(*) FROM photo_vector")
     suspend fun count(): Int
 

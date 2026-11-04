@@ -127,6 +127,7 @@ class RunIndexing
     @Inject
     constructor(
         private val catalog: MediaCatalog,
+        private val frames: VideoFrameSource,
         private val vectorIndex: VectorIndex,
         private val failureLog: FailureLog,
         private val engine: ModelEngine,
@@ -138,29 +139,48 @@ class RunIndexing
         private val clock: Clock,
         private val stageTimings: StageTimings = StageTimings.NONE,
     ) {
-        /** All eligible photos (catalog minus exclusions), for the size-based charging gate. */
-        suspend fun eligibleCount(): Int {
-            val photos = catalog.allMedia(includeVideos = false)
-            val excluded = settings.settings.first().excludedBucketIds
-            return photos.count { it.bucketId !in excluded }
-        }
+        /** Work units of the plan (toIndex + toReindex), for the size-based charging gate. */
+        suspend fun pendingCount(): Int = pendingScope().units
 
-        /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
-        suspend fun pendingCount(): Int {
-            val photos = catalog.allMedia(includeVideos = false)
+        /** The whole pending plan: work units, items and whether it contains videos. */
+        suspend fun pendingScope(): IndexScope {
             val appSettings = settings.settings.first()
+            val media = catalog.allMedia(includeVideos = appSettings.indexVideos && catalog.videoAccess())
             val plan =
                 IndexDiff.plan(
-                    catalog = photos,
+                    catalog = media,
                     excludedBucketIds = appSettings.excludedBucketIds,
                     indexed = vectorIndex.indexedGenerations(),
                     skipped = failureLog.skipped(),
                     rebuiltVolumes = rebuiltVolumes(),
                 )
-            return plan.toIndex.size + plan.toReindex.size
+            return scopeOf(plan.toReindex + plan.toIndex, media)
         }
 
-        /** One run: diff, then embed in batches of [batchSize] on [backend], checkpointing after each batch. */
+        /** Work units of every eligible item, for FIRST_INDEX/REINDEX and the charging gate. */
+        suspend fun eligibleCount(): Int = eligibleScope().units
+
+        suspend fun eligibleScope(): IndexScope {
+            val appSettings = settings.settings.first()
+            val media = catalog.allMedia(includeVideos = appSettings.indexVideos && catalog.videoAccess())
+            val eligible = media.filter { it.bucketId !in appSettings.excludedBucketIds }
+            return scopeOf(eligible.map { it.id }, eligible)
+        }
+
+        private fun scopeOf(
+            ids: List<MediaId>,
+            media: List<MediaItem>,
+        ): IndexScope {
+            val byId = media.associateBy { it.id }
+            val items = ids.mapNotNull { byId[it] }
+            return IndexScope(
+                units = items.sumOf { WorkUnits.of(it) },
+                items = items.size,
+                hasVideos = items.any { it.kind == MediaKind.VIDEO },
+            )
+        }
+
+        /** One run: diff, then embed photos in batches of [batchSize] and videos one at a time on [backend]. */
         fun run(
             trigger: IndexTrigger,
             backend: BackendKind,
@@ -194,9 +214,11 @@ class RunIndexing
                     return@flow
                 }
 
-                val photos =
+                val appSettings = settings.settings.first()
+                val includeVideos = appSettings.indexVideos && catalog.videoAccess()
+                val media =
                     try {
-                        catalog.allMedia(includeVideos = false)
+                        catalog.allMedia(includeVideos = includeVideos)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -204,12 +226,12 @@ class RunIndexing
                         return@flow
                     }
 
-                if (photos.isEmpty() && access == PhotoAccess.FULL) {
+                // Rev. 4.0: the guard counts items, so a video-only gallery is not empty.
+                if (media.isEmpty() && access == PhotoAccess.FULL) {
                     emit(aborted(AbortReason.EMPTY_GALLERY, actualBackend, skippedCount))
                     return@flow
                 }
 
-                val appSettings = settings.settings.first()
                 val expected =
                     IndexMetadata.from(
                         embedderFactory.descriptorFor(appSettings.visionTokens),
@@ -222,41 +244,40 @@ class RunIndexing
                     emit(aborted(AbortReason.INDEX_MISMATCH, actualBackend, skippedCount))
                     return@flow
                 }
+
                 // Record the scope the run covers at the start, before the model/GPU load, so the
                 // banner's queued decision never compares against a stale previous run (9.4).
-                runStore.setLastEligibleCount(
-                    photos.count { it.bucketId !in appSettings.excludedBucketIds },
-                )
-                runStore.setLastExcludedCount(
-                    photos.count { it.bucketId in appSettings.excludedBucketIds },
-                )
-                runStore.setLastAccessLevel(access)
+                recordScope(media, appSettings, access)
 
                 val plan =
                     IndexDiff.plan(
-                        catalog = photos,
+                        catalog = media,
                         excludedBucketIds = appSettings.excludedBucketIds,
                         indexed = vectorIndex.indexedGenerations(),
                         skipped = initialSkipped,
                         rebuiltVolumes = rebuiltVolumes(),
                     )
 
+                val indexedVolumes = vectorIndex.indexedVolumes()
+                val keepVideosWithoutAccess = appSettings.indexVideos && !includeVideos
                 applyRemovals(
                     access = access,
-                    removable = removableIds(plan.toRemove),
+                    removable = removableIds(plan.toRemove, indexedVolumes, keepVideosWithoutAccess),
                     indexedCount = vectorIndex.count(),
                 )
-                runStore.setLastEligibleCount(
-                    photos.count { it.bucketId !in appSettings.excludedBucketIds },
-                )
-                runStore.setLastExcludedCount(
-                    photos.count { it.bucketId in appSettings.excludedBucketIds },
-                )
-                runStore.setLastAccessLevel(access)
+                recordScope(media, appSettings, access)
 
-                val photosById = photos.associateBy { it.id }
-                val idsToProcess = plan.toReindex + plan.toIndex
-                val total = idsToProcess.size
+                val byId = media.associateBy { it.id }
+                val photoIds =
+                    (plan.toReindex + plan.toIndex).filter { byId[it]?.kind == MediaKind.PHOTO }
+                val videoIds =
+                    (plan.toReindex + plan.toIndex).filter { byId[it]?.kind == MediaKind.VIDEO }
+                val photosTotal = photoIds.size
+                val videosTotal = videoIds.size
+                val total =
+                    (photoIds + videoIds).sumOf { id ->
+                        byId[id]?.let { WorkUnits.of(it) } ?: 0
+                    }
 
                 if (total == 0) {
                     storeCompletion(trigger)
@@ -274,11 +295,83 @@ class RunIndexing
                 }
 
                 var done = 0
+                var photosDone = 0
+                var videosDone = 0
+                var kind: MediaKind? =
+                    when {
+                        photosTotal > 0 -> MediaKind.PHOTO
+                        videosTotal > 0 -> MediaKind.VIDEO
+                        else -> null
+                    }
                 var batch = mutableListOf<IndexedPhoto>()
                 var activeMs = 0L
                 var segmentStart = clock.nowMs()
                 val samples = mutableListOf<RateSample>()
                 val durations = ArrayDeque<Long>()
+
+                fun markActive() {
+                    val now = clock.nowMs()
+                    activeMs += (now - segmentStart).coerceAtLeast(0L)
+                    segmentStart = now
+                }
+
+                fun consumeUnit() {
+                    done++
+                    markActive()
+                    samples += RateSample(activeMs, done)
+                }
+
+                suspend fun emitIndexing() {
+                    emit(
+                        progress(
+                            phase = IndexPhase.INDEXING,
+                            done = done,
+                            total = total,
+                            skipped = skippedCount,
+                            backend = actualBackend,
+                            msPerPhoto = rollingMedian(durations),
+                            eta = eta(total - done, samples, activeMs),
+                            kind = kind,
+                            photosDone = photosDone,
+                            photosTotal = photosTotal,
+                            videosDone = videosDone,
+                            videosTotal = videosTotal,
+                        ),
+                    )
+                }
+
+                suspend fun pauseIfNeeded() {
+                    val activePauses = pauses.active.first()
+                    if (activePauses.isEmpty()) return
+                    markActive()
+                    emit(
+                        progress(
+                            phase = IndexPhase.PAUSED,
+                            done = done,
+                            total = total,
+                            skipped = skippedCount,
+                            backend = actualBackend,
+                            msPerPhoto = rollingMedian(durations),
+                            eta = eta(total - done, samples, activeMs),
+                            pause = mostImportant(activePauses),
+                            kind = kind,
+                            photosDone = photosDone,
+                            photosTotal = photosTotal,
+                            videosDone = videosDone,
+                            videosTotal = videosTotal,
+                        ),
+                    )
+                    pauses.active.first { it.isEmpty() }
+                    segmentStart = clock.nowMs()
+                    emitIndexing()
+                }
+
+                suspend fun flushPhotoBatch() {
+                    if (batch.isEmpty()) return
+                    upsertTimed(batch)
+                    skippedCount = failureLog.skipped().size
+                    batch = mutableListOf()
+                }
 
                 emit(
                     progress(
@@ -287,6 +380,8 @@ class RunIndexing
                         total = total,
                         skipped = skippedCount,
                         backend = actualBackend,
+                        photosTotal = photosTotal,
+                        videosTotal = videosTotal,
                     ),
                 )
 
@@ -302,59 +397,23 @@ class RunIndexing
                                     total = total,
                                     skipped = skippedCount,
                                     backend = actualBackend,
+                                    photosTotal = photosTotal,
+                                    videosTotal = videosTotal,
                                 ),
                             )
                         }
-                        emit(
-                            progress(
-                                phase = IndexPhase.INDEXING,
-                                done = 0,
-                                total = total,
-                                skipped = skippedCount,
-                                backend = actualBackend,
-                            ),
-                        )
-                        for (id in idsToProcess) {
+                        kind = if (photosTotal > 0) MediaKind.PHOTO else MediaKind.VIDEO
+                        emitIndexing()
+
+                        for (id in photoIds) {
                             currentCoroutineContext().ensureActive()
+                            pauseIfNeeded()
 
-                            var now = clock.nowMs()
-                            activeMs += now - segmentStart
-                            segmentStart = now
-
-                            val activePauses = pauses.active.first()
-                            if (activePauses.isNotEmpty()) {
-                                emit(
-                                    progress(
-                                        phase = IndexPhase.PAUSED,
-                                        done = done,
-                                        total = total,
-                                        skipped = skippedCount,
-                                        backend = actualBackend,
-                                        msPerPhoto = rollingMedian(durations),
-                                        eta = eta(total - done, samples, activeMs),
-                                        pause = mostImportant(activePauses),
-                                    ),
-                                )
-                                pauses.active.first { it.isEmpty() }
-                                segmentStart = clock.nowMs()
-                                emit(
-                                    progress(
-                                        phase = IndexPhase.INDEXING,
-                                        done = done,
-                                        total = total,
-                                        skipped = skippedCount,
-                                        backend = actualBackend,
-                                        msPerPhoto = rollingMedian(durations),
-                                        eta = eta(total - done, samples, activeMs),
-                                    ),
-                                )
-                            }
-
-                            if (batchSize > 0 && done > 0 && done % batchSize == 0) {
+                            if (batchSize > 0 && photosDone > 0 && photosDone % batchSize == 0) {
                                 requirePhotoAccess()
                             }
 
-                            val photo = photosById[id] ?: continue
+                            val photo = byId[id] ?: continue
                             var indexedPhoto: IndexedPhoto? = null
 
                             val readStartMs = clock.nowMs()
@@ -392,7 +451,10 @@ class RunIndexing
                                             bucketId = photo.bucketId,
                                             displayName = photo.displayName,
                                         )
-                                    stageTimings.record(IndexStage.EMBED, clock.nowMs() - embedStartMs)
+                                    val embedMs = clock.nowMs() - embedStartMs
+                                    stageTimings.record(IndexStage.EMBED, embedMs)
+                                    durations.addLast(embedMs)
+                                    if (durations.size > ROLLING_MEDIAN_SAMPLES) durations.removeFirst()
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (loadFailure: EmbedderLoadException) {
@@ -402,39 +464,176 @@ class RunIndexing
                                 }
                             }
 
-                            done++
-                            now = clock.nowMs()
-                            val duration = (now - segmentStart).coerceAtLeast(0L)
-                            activeMs += duration
-                            segmentStart = now
-                            durations.addLast(duration)
-                            if (durations.size > ROLLING_MEDIAN_SAMPLES) durations.removeFirst()
-                            samples += RateSample(activeMs, done)
+                            consumeUnit()
+                            photosDone++
 
                             if (indexedPhoto != null) batch += indexedPhoto
-                            if (batch.size >= batchSize) {
-                                upsertTimed(batch)
-                                skippedCount = failureLog.skipped().size
-                                batch = mutableListOf()
-                            }
+                            if (batch.size >= batchSize) flushPhotoBatch()
 
-                            emit(
-                                progress(
-                                    phase = IndexPhase.INDEXING,
-                                    done = done,
-                                    total = total,
-                                    skipped = skippedCount,
-                                    backend = actualBackend,
-                                    msPerPhoto = rollingMedian(durations),
-                                    eta = eta(total - done, samples, activeMs),
-                                ),
-                            )
+                            emitIndexing()
                         }
 
-                        if (batch.isNotEmpty()) {
-                            upsertTimed(batch)
-                            skippedCount = failureLog.skipped().size
-                            batch = mutableListOf()
+                        // The photo/video boundary is a checkpoint: a partial photo batch is saved
+                        // before the first video starts.
+                        flushPhotoBatch()
+
+                        if (videoIds.isNotEmpty()) {
+                            kind = MediaKind.VIDEO
+                            emitIndexing()
+                        }
+
+                        for (id in videoIds) {
+                            currentCoroutineContext().ensureActive()
+                            pauseIfNeeded()
+                            requirePhotoAccess()
+
+                            val video = byId[id] ?: continue
+                            val units = WorkUnits.of(video)
+                            val times = FrameSampler.times(video.durationMs)
+                            var consumedUnits = 0
+                            var videoFailed = false
+                            var reader: VideoFrameReader? = null
+
+                            fun consumeVideoUnit() {
+                                consumeUnit()
+                                consumedUnits++
+                            }
+
+                            try {
+                                if (video.durationMs <= 0) {
+                                    skippedCount = recordFailure(video, FailureReason.DECODE)
+                                    videoFailed = true
+                                } else {
+                                    reader =
+                                        try {
+                                            frames.open(id)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: ImageDecodeException) {
+                                            skippedCount = recordFailure(video, FailureReason.DECODE)
+                                            videoFailed = true
+                                            null
+                                        } catch (_: IOException) {
+                                            requirePhotoAccess()
+                                            skippedCount = recordFailure(video, FailureReason.IO)
+                                            videoFailed = true
+                                            null
+                                        } catch (_: Exception) {
+                                            skippedCount = recordFailure(video, FailureReason.UNKNOWN)
+                                            videoFailed = true
+                                            null
+                                        }
+
+                                    if (reader != null) {
+                                        val kept = mutableListOf<IndexedFrame>()
+                                        var lastKeptHash: Long? = null
+                                        for ((index, timeMs) in times.withIndex()) {
+                                            currentCoroutineContext().ensureActive()
+                                            pauseIfNeeded()
+
+                                            val extractStartMs = clock.nowMs()
+                                            val frame =
+                                                try {
+                                                    reader.frameAt(timeMs)
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: ImageDecodeException) {
+                                                    if (index == 0) {
+                                                        // The first frame failing means the video cannot be indexed.
+                                                        skippedCount = recordFailure(video, FailureReason.DECODE)
+                                                        videoFailed = true
+                                                        null
+                                                    } else {
+                                                        // A later frame is left out; the video keeps the rest.
+                                                        stageTimings.recordFrameFailure()
+                                                        consumeVideoUnit()
+                                                        null
+                                                    }
+                                                } catch (_: IOException) {
+                                                    requirePhotoAccess()
+                                                    skippedCount = recordFailure(video, FailureReason.IO)
+                                                    videoFailed = true
+                                                    null
+                                                } catch (_: Exception) {
+                                                    skippedCount = recordFailure(video, FailureReason.UNKNOWN)
+                                                    videoFailed = true
+                                                    null
+                                                }
+
+                                            if (frame != null) {
+                                                val hash =
+                                                    try {
+                                                        FrameHash.dHash(frame.luma)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        skippedCount = recordFailure(video, FailureReason.UNKNOWN)
+                                                        videoFailed = true
+                                                        null
+                                                    }
+                                                if (hash != null) {
+                                                    stageTimings.record(IndexStage.EXTRACT, clock.nowMs() - extractStartMs)
+                                                    val duplicate =
+                                                        lastKeptHash?.let { FrameHash.isNearDuplicate(hash, it) } == true
+                                                    if (duplicate) {
+                                                        stageTimings.recordFrame(embedded = false)
+                                                        consumeVideoUnit()
+                                                    } else {
+                                                        val embedStartMs = clock.nowMs()
+                                                        try {
+                                                            val embedding = embedder.embedImage(frame.image)
+                                                            val embedMs = clock.nowMs() - embedStartMs
+                                                            stageTimings.record(IndexStage.EMBED, embedMs)
+                                                            durations.addLast(embedMs)
+                                                            if (durations.size > ROLLING_MEDIAN_SAMPLES) durations.removeFirst()
+                                                            stageTimings.recordFrame(embedded = true)
+                                                            kept += IndexedFrame(timeMs, embedding, embedder.backend)
+                                                            lastKeptHash = hash
+                                                            consumeVideoUnit()
+                                                        } catch (cancelled: CancellationException) {
+                                                            throw cancelled
+                                                        } catch (loadFailure: EmbedderLoadException) {
+                                                            throw loadFailure
+                                                        } catch (_: Exception) {
+                                                            skippedCount = recordFailure(video, FailureReason.EMBED)
+                                                            videoFailed = true
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            emitIndexing()
+                                            if (videoFailed) break
+                                        }
+
+                                        if (!videoFailed && kept.isNotEmpty()) {
+                                            vectorIndex.upsertVideo(
+                                                IndexedVideo(
+                                                    id = video.id,
+                                                    volume = video.volume,
+                                                    generationModified = video.generationModified,
+                                                    dateTakenMs = video.dateTakenMs,
+                                                    bucketId = video.bucketId,
+                                                    displayName = video.displayName,
+                                                    durationMs = video.durationMs,
+                                                    frames = kept,
+                                                ),
+                                            )
+                                        } else if (!videoFailed) {
+                                            skippedCount = recordFailure(video, FailureReason.DECODE)
+                                            videoFailed = true
+                                        }
+                                    }
+                                }
+
+                                while (consumedUnits < units) consumeVideoUnit()
+                                videosDone++
+                                emitIndexing()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } finally {
+                                reader?.close()
+                            }
                         }
                     }
                 } catch (cancelled: CancellationException) {
@@ -453,15 +652,32 @@ class RunIndexing
                 emit(
                     progress(
                         phase = IndexPhase.DONE,
-                        done = done,
+                        done = total,
                         total = total,
                         skipped = skippedCount,
                         backend = actualBackend,
                         msPerPhoto = rollingMedian(durations),
                         eta = Eta.Single(0),
+                        photosDone = photosTotal,
+                        photosTotal = photosTotal,
+                        videosDone = videosTotal,
+                        videosTotal = videosTotal,
                     ),
                 )
             }
+
+        private suspend fun recordScope(
+            media: List<MediaItem>,
+            appSettings: AppSettings,
+            access: PhotoAccess,
+        ) {
+            runStore.setLastEligibleCount(media.count { it.bucketId !in appSettings.excludedBucketIds })
+            // The stored "excluded" count is the banner's photo count; eligibility itself counts items.
+            runStore.setLastExcludedCount(
+                media.count { it.kind == MediaKind.PHOTO && it.bucketId in appSettings.excludedBucketIds },
+            )
+            runStore.setLastAccessLevel(access)
+        }
 
         private suspend fun upsertTimed(batch: List<IndexedPhoto>) {
             val startMs = clock.nowMs()
@@ -483,11 +699,22 @@ class RunIndexing
                 }.keys
         }
 
-        private suspend fun removableIds(toRemove: Set<MediaId>): Set<MediaId> {
+        private suspend fun removableIds(
+            toRemove: Set<MediaId>,
+            indexedVolumes: Map<MediaId, String>,
+            keepVideosWithoutAccess: Boolean,
+        ): Set<MediaId> {
             if (toRemove.isEmpty()) return emptySet()
             val mounted = catalog.mountedVolumes()
-            val volumes = vectorIndex.indexedVolumes()
-            return toRemove.filterTo(mutableSetOf()) { volumes[it] in mounted }
+            val removable =
+                toRemove.filterTo(mutableSetOf()) { id ->
+                    indexedVolumes[id]?.let { it in mounted } == true
+                }
+            if (!keepVideosWithoutAccess) return removable
+            // Rev. 4.0: with indexVideos on but no video permission, indexed videos are treated
+            // like vectors on an unmounted volume: never removed.
+            return removable
+                .filterTo(mutableSetOf()) { id -> vectorIndex.getVideo(id) == null }
         }
 
         private suspend fun applyRemovals(
@@ -548,10 +775,10 @@ class RunIndexing
         }
 
         private suspend fun recordFailure(
-            photo: MediaItem,
+            item: MediaItem,
             reason: FailureReason,
         ): Int {
-            failureLog.recordFailure(photo.id, photo.generationModified, reason)
+            failureLog.recordFailure(item.id, item.kind, item.generationModified, reason)
             return failureLog.skipped().size
         }
 
@@ -586,6 +813,11 @@ class RunIndexing
             eta: Eta = Eta.Unknown,
             pause: PauseReason? = null,
             abort: AbortReason? = null,
+            kind: MediaKind? = null,
+            photosDone: Int = 0,
+            photosTotal: Int = 0,
+            videosDone: Int = 0,
+            videosTotal: Int = 0,
         ): IndexProgress =
             IndexProgress(
                 phase = phase,
@@ -597,6 +829,11 @@ class RunIndexing
                 eta = eta,
                 pause = pause,
                 abort = abort,
+                kind = kind,
+                photosDone = photosDone,
+                photosTotal = photosTotal,
+                videosDone = videosDone,
+                videosTotal = videosTotal,
             )
 
         private fun requirePhotoAccess() {
@@ -634,16 +871,28 @@ enum class IndexTrigger {
     REINDEX,
 }
 
+data class IndexScope(
+    val units: Int,
+    val items: Int,
+    val hasVideos: Boolean,
+)
+
 data class IndexProgress(
     val phase: IndexPhase,
-    val done: Int,
-    val total: Int,
+    val done: Int, // work units
+    val total: Int, // work units
     val skipped: Int,
     val backend: BackendKind?,
-    val msPerPhoto: Float?, // rolling median
+    val msPerPhoto: Float?, // rolling median per embed (photo or frame)
     val eta: Eta,
     val pause: PauseReason?,
     val abort: AbortReason?, // non-null only when phase == ABORTED
+    // rev. 4.0
+    val kind: MediaKind? = null, // part of the plan being worked on; null in DIFFING/loading/done
+    val photosDone: Int = 0,
+    val photosTotal: Int = 0,
+    val videosDone: Int = 0,
+    val videosTotal: Int = 0,
 )
 
 enum class IndexPhase {

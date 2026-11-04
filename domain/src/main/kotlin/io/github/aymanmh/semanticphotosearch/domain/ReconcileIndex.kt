@@ -126,12 +126,13 @@ class ReconcileIndex
 
         override suspend operator fun invoke(): ReconcileResult {
             val access = catalog.accessLevel()
+            val appSettings = settings.settings.first()
             val indexed = vectorIndex.indexedGenerations()
             if (access == PhotoAccess.NONE) {
                 // Nothing indexed means nothing to purge; this also makes repeated resumes cheap.
                 if (indexed.isEmpty()) return ReconcileResult.NoChange
                 val hadVectors = indexed.size
-                val visionTokens = settings.settings.first().visionTokens
+                val visionTokens = appSettings.visionTokens
                 vectorIndex.resetFor(
                     IndexMetadata.from(
                         d = embedderFactory.descriptorFor(visionTokens),
@@ -140,31 +141,42 @@ class ReconcileIndex
                 )
                 return ReconcileResult.Changed(removed = hadVectors, purged = true, indexingNeeded = false)
             }
-            val excludedBucketIds = settings.settings.first().excludedBucketIds
-            val photos =
+            val excludedBucketIds = appSettings.excludedBucketIds
+            val includeVideos = appSettings.indexVideos && catalog.videoAccess()
+            val media =
                 try {
-                    catalog.allMedia(includeVideos = false)
+                    catalog.allMedia(includeVideos = includeVideos)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     return ReconcileResult.Unavailable
                 }
-            val exposed = photos.associate { it.id to it.generationModified }
+            val exposed = media.associate { it.id to it.generationModified }
+            // Rev. 4.0: with indexVideos on but no video permission, video rows are left out of the
+            // comparison entirely: never pruned and never a run request.
+            val comparableIndexed =
+                if (appSettings.indexVideos && !includeVideos) {
+                    val missing = indexed.keys - exposed.keys
+                    val videoIds = missing.filterTo(mutableSetOf()) { vectorIndex.getVideo(it) != null }
+                    indexed - videoIds
+                } else {
+                    indexed
+                }
             val excludedIds =
                 if (excludedBucketIds.isEmpty()) {
                     emptySet()
                 } else {
-                    photos.filter { it.bucketId in excludedBucketIds }.mapTo(mutableSetOf()) { it.id }
+                    media.filter { it.bucketId in excludedBucketIds }.mapTo(mutableSetOf()) { it.id }
                 }
             // An empty catalog with full access is the documented "failed read" case, never a
             // reason to wipe the index (§4.4 rule 1).
-            if (access == PhotoAccess.FULL && exposed.isEmpty() && indexed.isNotEmpty()) {
+            if (access == PhotoAccess.FULL && exposed.isEmpty() && comparableIndexed.isNotEmpty()) {
                 return ReconcileResult.Unavailable
             }
             val plan =
                 reconcilePlan(
                     access = access,
-                    indexed = indexed,
+                    indexed = comparableIndexed,
                     exposed = exposed,
                     indexedVolumes = vectorIndex.indexedVolumes(),
                     mountedVolumes = catalog.mountedVolumes(),
@@ -173,7 +185,7 @@ class ReconcileIndex
             // D1: never prune on the first suspicious pass after a reboot/rescan. The arm is
             // process-local, so a process restart re-arms and cannot wipe the index by accident.
             if (deferPrune(
-                    indexedCount = indexed.size,
+                    indexedCount = comparableIndexed.size,
                     exposedCount = exposed.size,
                     firstSuspiciousAtMs = firstSuspiciousAtMs,
                     nowMs = clock.nowMs(),

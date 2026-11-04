@@ -18,6 +18,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
+import io.github.aymanmh.semanticphotosearch.domain.IndexScope
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
@@ -41,19 +42,36 @@ internal data class RunCall(
 internal class FakeIndexingRunner : IndexingRunner {
     var pending: Int = 0
     var eligible: Int? = null
+    var pendingItems: Int? = null
+    var pendingHasVideos: Boolean = false
+    var eligibleItems: Int? = null
+    var eligibleHasVideos: Boolean = false
     var pendingFailure: Throwable? = null
     var pendingCalls: Int = 0
     var access: PhotoAccess = PhotoAccess.FULL
     val calls: MutableList<RunCall> = mutableListOf()
     var runFactory: (RunCall) -> Flow<IndexProgress> = { flowOf(done(it.backend)) }
 
-    override suspend fun pendingCount(): Int {
+    override suspend fun pendingScope(): IndexScope {
         pendingCalls++
         pendingFailure?.let { throw it }
-        return pending
+        return IndexScope(
+            units = pending,
+            items = pendingItems ?: pending,
+            hasVideos = pendingHasVideos,
+        )
     }
 
-    override suspend fun eligibleCount(): Int = eligible ?: pending
+    override suspend fun pendingCount(): Int = pendingScope().units
+
+    override suspend fun eligibleScope(): IndexScope =
+        IndexScope(
+            units = eligible ?: pending,
+            items = eligibleItems ?: eligible ?: pending,
+            hasVideos = eligibleHasVideos,
+        )
+
+    override suspend fun eligibleCount(): Int = eligibleScope().units
 
     override fun accessLevel(): PhotoAccess = access
 

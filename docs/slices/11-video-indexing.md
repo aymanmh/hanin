@@ -3,6 +3,8 @@
 **Prerequisites:** slice 10, with D-20 and D-21 recorded. **Next:** slice 12.
 
 > **Rev. 1 (2026-11-04):** planned from the phase-2 design; the normative text is in the rev. 4.0 documents.
+>
+> **Status (2026-11-04):** built; patch 11.1 applied (`index_failure.kind`, `framesFailed`, contract docs). `check` passes; D-22 and the D-7, D-8b, D-8c and D-18 re-runs passed. D-22 average frame drop rate 31%. **Slice 11 closed.**
 
 ## Read first
 - `AGENTS.md` (privacy in logs; deterministic coroutine tests)
@@ -64,7 +66,7 @@ With `indexVideos` on, every run indexes photos and then videos in the same plan
 ### `:app`
 - Banner: the photo/video parts and per-kind counts (`spec.md` §4.3), from `IndexProgress.kind` and the per-kind counters; the waiting label from `waitingItems`/`waitingHasVideos`.
 - Settings → Advanced → Index status: videos in library, videos indexed, frames stored.
-- Dev tools: an "Index videos" switch that writes `indexVideos` directly (replaced by `SetVideoIndexing` in slice 13), and "Clear index" that also clears videos.
+- Dev tools: an "Index videos" switch that writes `indexVideos` and requests an `APP_OPEN` update when enabled (replaced by `SetVideoIndexing` in slice 13), and "Clear index" that also clears videos.
 - `IndexingService` special-use subtype text updated.
 
 ## Not in this slice
@@ -75,7 +77,7 @@ With `indexVideos` on, every run indexes photos and then videos in the same plan
 U-DIFF 9–11, U-GUARD 11–13, U-RUN 15–24, U-COORD 20, U-DAO 9–13, U-WORK 6–7, U-REC 7–10, U-SEARCH 15. Fakes: `FakeVideoFrameSource` (scripted frames per ID, with configurable luma, failures and delays), and `FakeVectorIndex` gains the video methods. All phase-1 tests pass unchanged except for the renames and the `IndexProgress` constructor.
 
 ## Done when
-- [ ] `./gradlew check` passes.
-- [ ] D-22 passed (first index with videos, kill mid-video, log check, charging wait, resume without pruning).
-- [ ] D-7, D-8b, D-8c and D-18 re-run with videos in the plan; pass as before, with "at most one batch or one video redone".
-- [ ] The report lists every deviation from this slice and the drop rate seen in D-22.
+- [x] `./gradlew check` passes.
+- [x] D-22 passed (first index with videos, kill mid-video, log check, charging wait, resume without pruning). **Passed 2026-11-04.**
+- [x] D-7, D-8b, D-8c and D-18 re-run with videos in the plan; pass as before, with "at most one batch or one video redone". **All passed 2026-11-04.**
+- [x] The report lists every deviation from this slice and the drop rate seen in D-22. **D-22 average drop rate: 31%.**

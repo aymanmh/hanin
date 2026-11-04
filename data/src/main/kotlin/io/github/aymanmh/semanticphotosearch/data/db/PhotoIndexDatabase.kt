@@ -14,6 +14,8 @@ import androidx.room.RoomDatabase
         IndexMetadataEntity::class,
         IndexFailureEntity::class,
         SearchHistoryEntity::class,
+        VideoItemEntity::class,
+        VideoFrameEntity::class,
     ],
     version = 1,
     exportSchema = true,
@@ -26,4 +28,8 @@ abstract class PhotoIndexDatabase : RoomDatabase() {
     abstract fun indexFailureDao(): IndexFailureDao
 
     abstract fun searchHistoryDao(): SearchHistoryDao
+
+    abstract fun videoItemDao(): VideoItemDao
+
+    abstract fun videoFrameDao(): VideoFrameDao
 }

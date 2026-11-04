@@ -69,5 +69,5 @@ U-SAMPLE 1–5, U-HASH 1–4. Every existing test passes after the renames.
 - [ ] `./gradlew check` passes.
 - [ ] D-20 recorded: orientation, HDR, extract times (screen on and off), keyframe spacing, the chosen `DEDUPE_MAX_DISTANCE` and its drop rate. Open items 10, 11 and 14 in `spec.md` §11 are updated.
 - [ ] D-21 passed, or the fallback built and D-21 re-run.
-- [ ] D-15 (limited access) re-run: unchanged behaviour with the new permission set.
+- [x] D-15 (limited access) re-run: unchanged behaviour with the new permission set. **Passed 2026-11-04.**
 - [ ] The report lists every deviation from this slice.

@@ -186,6 +186,81 @@ class IndexDiffTest {
         assertTrue(plan.toRemove.isEmpty())
     }
 
+    @Test
+    fun uDiff9PhotosComeBeforeVideosWhateverTheDates() {
+        val catalog =
+            listOf(
+                photo(id = 1, dateTakenMs = 100),
+                videoItem(id = 2, dateTakenMs = 900),
+                photo(id = 3, dateTakenMs = 300),
+                videoItem(id = 4, dateTakenMs = 800),
+            )
+
+        val plan = IndexDiff.plan(catalog, emptySet(), emptyMap(), emptyMap())
+
+        assertEquals(listOf(mediaId(3), mediaId(1), mediaId(2), mediaId(4)), plan.toIndex)
+    }
+
+    @Test
+    fun uDiff10AnEditedVideoReindexesAfterThePhotoReindexes() {
+        val catalog =
+            listOf(
+                photo(id = 1, generationModified = 2),
+                videoItem(id = 2, generationModified = 2),
+                videoItem(id = 3, generationModified = 2),
+                photo(id = 4, generationModified = 2),
+            )
+        val indexed = mapOf(mediaId(1) to 1L, mediaId(2) to 1L, mediaId(3) to 1L, mediaId(4) to 1L)
+
+        val plan = IndexDiff.plan(catalog, emptySet(), indexed, emptyMap())
+
+        assertEquals(listOf(mediaId(4), mediaId(1), mediaId(3), mediaId(2)), plan.toReindex)
+        assertTrue(plan.toIndex.isEmpty())
+    }
+
+    @Test
+    fun uDiff11ExcludedFoldersExcludeTheirVideosToo() {
+        val catalog =
+            listOf(
+                photo(id = 1, bucketId = 10),
+                videoItem(id = 2, bucketId = 10),
+                videoItem(id = 3, bucketId = 20),
+            )
+
+        val plan =
+            IndexDiff.plan(
+                catalog = catalog,
+                excludedBucketIds = setOf(10L),
+                indexed = mapOf(mediaId(2) to 1L),
+                skipped = emptyMap(),
+            )
+
+        assertEquals(listOf(mediaId(3)), plan.toIndex)
+        assertEquals(setOf(mediaId(2)), plan.toRemove)
+    }
+
+    private fun videoItem(
+        id: Long,
+        dateTakenMs: Long = 0L,
+        generationModified: Long = 1L,
+        bucketId: Long = 1L,
+        volume: String = "external_primary",
+    ) = MediaItem(
+        id = mediaId(id),
+        kind = MediaKind.VIDEO,
+        volume = volume,
+        displayName = "video-$id.mp4",
+        bucketId = bucketId,
+        bucketName = "bucket-$bucketId",
+        dateTakenMs = dateTakenMs,
+        generationModified = generationModified,
+        mimeType = "video/mp4",
+        sizeBytes = 1_000L,
+        width = 1920,
+        height = 1080,
+        durationMs = 10_000L,
+    )
+
     private fun photo(
         id: Long,
         dateTakenMs: Long = 0L,

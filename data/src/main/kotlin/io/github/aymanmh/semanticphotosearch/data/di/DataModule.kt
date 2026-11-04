@@ -21,6 +21,8 @@ import io.github.aymanmh.semanticphotosearch.data.db.IndexMetadataDao
 import io.github.aymanmh.semanticphotosearch.data.db.PhotoIndexDatabase
 import io.github.aymanmh.semanticphotosearch.data.db.PhotoVectorDao
 import io.github.aymanmh.semanticphotosearch.data.db.SearchHistoryDao
+import io.github.aymanmh.semanticphotosearch.data.db.VideoFrameDao
+import io.github.aymanmh.semanticphotosearch.data.db.VideoItemDao
 import io.github.aymanmh.semanticphotosearch.data.engine.ModelEngineImpl
 import io.github.aymanmh.semanticphotosearch.data.index.AndroidIndexDiagnostics
 import io.github.aymanmh.semanticphotosearch.data.index.ChargingStateImpl
@@ -185,6 +187,12 @@ object StorageProviders {
 
     @Provides
     fun provideSearchHistoryDao(database: PhotoIndexDatabase): SearchHistoryDao = database.searchHistoryDao()
+
+    @Provides
+    fun provideVideoItemDao(database: PhotoIndexDatabase): VideoItemDao = database.videoItemDao()
+
+    @Provides
+    fun provideVideoFrameDao(database: PhotoIndexDatabase): VideoFrameDao = database.videoFrameDao()
 }
 
 @Module

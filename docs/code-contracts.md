@@ -296,7 +296,9 @@ interface VectorIndex {
     /** The stored frame closest to [timeMs] (ties: the earlier one), or null if the video is not indexed. */
     suspend fun frame(id: MediaId, timeMs: Long): IndexedFrame?
     suspend fun videoCount(): Int
-    /** One transaction: empty video_item and video_frame, and remove the index_failure rows of videos. */
+    /** Total stored video frames (Advanced → Index status); not items. */
+    suspend fun frameCount(): Int
+    /** One transaction: empty video_item and video_frame, and remove ALL index_failure rows of videos. */
     suspend fun deleteAllVideos()
 }
 
@@ -319,9 +321,10 @@ data class IndexMetadata(
 }
 
 interface FailureLog {
-    suspend fun recordFailure(id: MediaId, generationModified: Long, reason: FailureReason)
-    suspend fun skipped(): Map<MediaId, SkippedPhoto>    // attempts >= MAX_ATTEMPTS
-    suspend fun clear(id: MediaId)
+    /** [kind] is stored in index_failure.kind; every write path sets it. */
+    suspend fun recordFailure(id: MediaId, kind: MediaKind, generationModified: Long, reason: FailureReason)
+    suspend fun skipped(): Map<MediaId, SkippedPhoto>    // attempts >= MAX_ATTEMPTS; photos and videos
+    suspend fun clear(id: MediaId)                        // both kinds for that ID
     suspend fun clearAll()                               // "Retry skipped"
     companion object { const val MAX_ATTEMPTS = 3 }
 }
@@ -722,11 +725,34 @@ class RunIndexing @Inject constructor(
      * Used only for the > 500 escalation and the > 50 foreground decision; a count of 0 does not
      * skip the run, because the plan may still contain removals (patch 6.6).
      */
-    suspend fun pendingCount(): Int
+    suspend fun pendingCount(): Int = pendingScope().units
+
+    /** Work units, item count and whether the pending plan contains videos (rev. 4.0). */
+    suspend fun pendingScope(): IndexScope
+
+    /** Work units of every eligible item; FIRST_INDEX/REINDEX and the charging gate use this. */
+    suspend fun eligibleCount(): Int = eligibleScope().units
+
+    suspend fun eligibleScope(): IndexScope
 
     /** One run: diff, then embed photos in batches of [batchSize] and videos one at a time on [backend], checkpointing after each batch and each video. */
     fun run(trigger: IndexTrigger, backend: BackendKind, batchSize: Int = 16): Flow<IndexProgress>
 }
+
+/** Rev. 4.0: work units for gates/progress, items for labels, and whether videos are in scope. */
+data class IndexScope(val units: Int, val items: Int, val hasVideos: Boolean)
+
+/** Implemented by RunIndexingRunner in :data; the coordinator's scheduling view of RunIndexing. */
+interface IndexingRunner {
+    suspend fun pendingScope(): IndexScope
+    suspend fun eligibleScope(): IndexScope
+    suspend fun pendingCount(): Int = pendingScope().units
+    suspend fun eligibleCount(): Int = eligibleScope().units
+    /** Cheap permission check for the run-start log line. */
+    fun accessLevel(): PhotoAccess
+    fun run(trigger: IndexTrigger, backend: BackendKind): Flow<IndexProgress>
+}
+
 enum class IndexTrigger { FIRST_INDEX, APP_OPEN, PERIODIC, RETRY_SKIPPED, REINDEX }
 
 data class IndexProgress(
@@ -751,7 +777,27 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
 `pauses` is the pause input: `run` reads `pauses.active` between photos and, while paused, waits with `active.first { it.isEmpty() }`. It is a constructor dependency (`PauseConditions`), not a `run` parameter and not a raw `Flow<Set<PauseReason>>`. Whether a worker-path run waits or is stopped at that point is decided by `IndexingCoordinator` (`runtime-behaviour.md` §1), not by `RunIndexing`.
 
-`stageTimings` records the per-photo duration of each stage (read + preprocess, embed, and upsert divided by the photos in the batch), measured with the injected `Clock`; it feeds the per-minute diagnostics line (patch 5.2). `StageTimings.NONE` records nothing. `IndexStage` gains `EXTRACT` (rev. 4.0: open + frame extraction + hash, per frame). `StageTimings` and its stage enum (`IndexStage`) live in `:domain`; their exact member signatures are as built in patch 5.2 and are to be copied here on the next contracts pass.
+`stageTimings` records the per-photo duration of each stage, measured with the injected `Clock`; it feeds the per-minute diagnostics line (patch 5.2, rev. 4.0). The full contract, in `:domain`:
+
+```kotlin
+enum class IndexStage { READ, EMBED, UPSERT, EXTRACT }
+// READ: MediaCatalog.readImage (decode, resize, JPEG encode)
+// EMBED: Embedder.embedImage (photo or video frame)
+// UPSERT: one VectorIndex.upsert transaction, divided by the photos in the batch
+// EXTRACT: open + frame extraction + hash, per sampled video frame
+
+interface StageTimings {
+    /** [photosInBatch] applies only to UPSERT; the other stages are always one item. */
+    fun record(stage: IndexStage, durationMs: Long, photosInBatch: Int = 1)
+    /** Counts one sampled video frame that was embedded (true) or dropped as a near-duplicate (false). */
+    fun recordFrame(embedded: Boolean) = Unit
+    /** Counts a later video frame that failed to decode and was left out of its video. */
+    fun recordFrameFailure() = Unit
+    companion object { val NONE: StageTimings }  // records nothing
+}
+```
+
+The `:data` accumulator behind the diagnostics line keeps one minute of samples and exposes: `readMs`, `embedMs`, `upsertMs`, `extractMs` (medians; `-` when empty), and the integer counters `framesEmbedded`, `framesDropped`, `framesFailed`. The per-minute line prints all of them. `framesDropped` counts near-duplicate frames; `framesFailed` counts later-frame decode failures (the video still indexes with the frames it has).
 
 `run` ends at DONE. For a GPU run, `IndexingCoordinator` switches the engine to GPU before the flow starts (§1.4), emits `SWITCHING_BACKEND` after the flow completes, applies the end rule of §1.4, and emits the final DONE. On ABORTED or cancellation it applies the same end rule without emitting `SWITCHING_BACKEND`. `RunIndexing` never emits `SWITCHING_BACKEND`.
 
@@ -775,13 +821,13 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
    | Step | Exception | Result |
    |---|---|---|
    | any | `CancellationException` | rethrown; never recorded |
-   | `readImage` | `ImageDecodeException` | `recordFailure(DECODE)` |
-   | `readImage` | `IOException` | `recordFailure(IO)` |
-   | `readImage` | anything else | `recordFailure(UNKNOWN)` |
+   | `readImage` | `ImageDecodeException` | `recordFailure(PHOTO, DECODE)` |
+   | `readImage` | `IOException` | `recordFailure(PHOTO, IO)` |
+   | `readImage` | anything else | `recordFailure(PHOTO, UNKNOWN)` |
    | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED); nothing recorded for the photo (the coordinator handles the AUTO GPU→CPU fallback) |
-   | `embedImage` | anything else | `recordFailure(EMBED)` |
+   | `embedImage` | anything else | `recordFailure(PHOTO, EMBED)` |
    **Video path**, per video:
-   1. `durationMs <= 0` → `recordFailure(DECODE)` without opening it.
+   1. `durationMs <= 0` → `recordFailure(VIDEO, DECODE)` without opening it.
    2. `frames.open(id)`, then for each `t` in `FrameSampler.times(durationMs)`: `frameAt(t)` → `FrameHash.dHash` → dropped if `isNearDuplicate` with the last kept frame (counts as one done work unit) → otherwise `embedImage` and keep. The first frame is always kept.
    3. After the last time: `upsertVideo` with the kept frames. This is the video's checkpoint.
    4. Cancellation and `pauses.active` are checked **between frames**. A paused run keeps the current video's frames in memory and continues; a cancelled run, or a worker-path stop, discards them (at most 30 units redone).
@@ -791,14 +837,14 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
    | Step | Exception | Result |
    |---|---|---|
    | any | `CancellationException` | rethrown; never recorded |
-   | `open` | `ImageDecodeException` | `recordFailure(DECODE)` |
-   | `open` | `IOException` | `recordFailure(IO)` |
-   | `frameAt`, first frame | `ImageDecodeException` | `recordFailure(DECODE)`; the video is not indexed |
-   | `frameAt`, later frame | `ImageDecodeException` | that frame is left out; the video is indexed with the frames it has (logged as a count) |
-   | `frameAt` | `IOException` | `recordFailure(IO)`; its frames are discarded |
+   | `open` | `ImageDecodeException` | `recordFailure(VIDEO, DECODE)` |
+   | `open` | `IOException` | `recordFailure(VIDEO, IO)` |
+   | `frameAt`, first frame | `ImageDecodeException` | `recordFailure(VIDEO, DECODE)`; the video is not indexed |
+   | `frameAt`, later frame | `ImageDecodeException` | that frame is left out; the video is indexed with the frames it has. `StageTimings.recordFrameFailure()` increments the `framesFailed` diagnostics counter (logged as a count) |
+   | `frameAt` | `IOException` | `recordFailure(VIDEO, IO)`; its frames are discarded |
    | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED), as for photos |
-   | `embedImage` | anything else | `recordFailure(EMBED)`; its frames are discarded |
-   | any | anything else | `recordFailure(UNKNOWN)` |
+   | `embedImage` | anything else | `recordFailure(VIDEO, EMBED)`; its frames are discarded |
+   | any | anything else | `recordFailure(VIDEO, UNKNOWN)` |
 8. **DONE:** `setMediaStoreVersions(catalog.volumeVersions())` (only here, so an interrupted run retries the `!=` comparison). For APP_OPEN, PERIODIC and RETRY_SKIPPED also `setLastUpdateCompletedMs(now)`.
 
 `bulkIndexInProgress`, `bulkIndexTrigger` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
@@ -989,11 +1035,12 @@ float16 conversion lives in `data` (`android.util.Half` or a manual bit conversi
 |---|---|---|
 | `media_id` | INTEGER PK | |
 | `attempts` | INTEGER NOT NULL | skipped when ≥ 3 |
+| `kind` | TEXT NOT NULL | `MediaKind`: `PHOTO` or `VIDEO` (patch 11.1) |
 | `reason` | TEXT NOT NULL | `FailureReason` |
 | `generation_modified` | INTEGER NOT NULL | at the last attempt |
 | `last_attempt_ms` | INTEGER NOT NULL | |
 
-A successful embed deletes the row. The table is not shown anywhere except the "N photos skipped" list.
+A successful embed deletes the row. `deleteAllVideos` removes every row with `kind = VIDEO`, including videos that never acquired a `video_item` row; photo deletes remove only `kind = PHOTO` rows. The table is not shown anywhere except the "N photos skipped" list.
 
 ### 3.3a `video_item` (rev. 4.0)
 
@@ -1025,7 +1072,7 @@ rate was 18.3% (26/142), 24 of them distance-0 keyframe repeats, while distinct 
 5–12 (static clip), 9–26 (screen recording) and ≥13 (all other clips). Changing the luma weights
 or the downscale path invalidates the threshold and needs a new D-20 pass.
 
-Primary key `(media_id, frame_ms)`; its leading column serves deletes by video. No foreign key: deletes go through `VectorIndex`, in transactions. `index_failure` (§3.3) holds video failures too; IDs are unique across kinds.
+Primary key `(media_id, frame_ms)`; its leading column serves deletes by video. No foreign key: deletes go through `VectorIndex`, in transactions. `index_failure` (§3.3) holds video failures too; its `kind` column separates them from photos.
 
 ### 3.4 `search_history`
 

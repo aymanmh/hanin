@@ -54,6 +54,7 @@ data class IndexUiState(
     val phase: IndexPhase? = null,
     val backend: BackendKind? = null,
     val backendMode: BackendMode = BackendMode.AUTO,
+    val indexVideos: Boolean = false,
     val activeTrigger: IndexTrigger? = null,
     val trigger: IndexTrigger = IndexTrigger.FIRST_INDEX,
     val pauseReasons: Set<PauseReason> = emptySet(),
@@ -149,7 +150,9 @@ class IndexViewModel
                 val pending = quietly { runner.pendingCount() }
                 val diagnosticsLines = quietly { diagnostics.recentLines(DIAGNOSTICS_LINES) }.orEmpty()
                 val batteryExempt = quietly { isBatteryOptimizationExempt(context) } ?: false
-                val backendMode = quietly { settings.settings.first().backendMode } ?: BackendMode.AUTO
+                val appSettings = quietly { settings.settings.first() }
+                val backendMode = appSettings?.backendMode ?: BackendMode.AUTO
+                val indexVideos = appSettings?.indexVideos ?: false
                 mutableState.update {
                     it.copy(
                         access = access,
@@ -163,7 +166,24 @@ class IndexViewModel
                         diagnosticsLines = diagnosticsLines,
                         batteryExempt = batteryExempt,
                         backendMode = backendMode,
+                        indexVideos = indexVideos,
                     )
+                }
+            }
+        }
+
+
+        /**
+         * Dev-tools shortcut until slice 13 adds SetVideoIndexing and the Settings toggle. Enabling
+         * also requests the normal update path, so a switch flipped after the automatic first index
+         * does not leave the videos indexed only on the next unrelated run.
+         */
+        fun setIndexVideos(enabled: Boolean) {
+            mutableState.update { it.copy(indexVideos = enabled) }
+            viewModelScope.launch {
+                val written = quietly { settings.update { it.copy(indexVideos = enabled) } }
+                if (enabled && written != null) {
+                    coordinator.request(IndexTrigger.APP_OPEN)
                 }
             }
         }

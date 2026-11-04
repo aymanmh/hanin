@@ -85,6 +85,24 @@ data class IndexedPhoto(
     val displayName: String,
 )
 
+data class IndexedFrame(
+    val timeMs: Long,
+    val embedding: Embedding,
+    val backend: BackendKind,
+)
+
+data class IndexedVideo(
+    val id: MediaId,
+    val volume: String,
+    val generationModified: Long,
+    val dateTakenMs: Long,
+    val bucketId: Long,
+    val displayName: String,
+    val durationMs: Long,
+    /** Kept frames, ascending [IndexedFrame.timeMs], never empty. */
+    val frames: List<IndexedFrame>,
+)
+
 interface VectorIndex {
     suspend fun metadata(): IndexMetadata?
 
@@ -106,8 +124,27 @@ interface VectorIndex {
 
     suspend fun count(): Int
 
-    /** Emits whenever the table changes; the search cache uses it to mark itself stale. */
+    /** Emits whenever a table changes (photo, video or frame); the search cache uses it to mark itself stale. */
     val changes: Flow<Unit>
+
+    /** One transaction: replace all frames of the video, then write its video_item row and clear its failure row. */
+    suspend fun upsertVideo(video: IndexedVideo)
+
+    suspend fun getVideo(id: MediaId): IndexedVideo?
+
+    /** The stored frame closest to [timeMs] (ties: the earlier one), or null if the video is not indexed. */
+    suspend fun frame(
+        id: MediaId,
+        timeMs: Long,
+    ): IndexedFrame?
+
+    suspend fun videoCount(): Int
+
+    /** Total stored video frames (Advanced → Index status). */
+    suspend fun frameCount(): Int
+
+    /** One transaction: empty video_item and video_frame, and remove the index_failure rows of videos. */
+    suspend fun deleteAllVideos()
 }
 
 data class IndexMetadata(
@@ -139,6 +176,7 @@ data class IndexMetadata(
 interface FailureLog {
     suspend fun recordFailure(
         id: MediaId,
+        kind: MediaKind,
         generationModified: Long,
         reason: FailureReason,
     )

@@ -59,6 +59,7 @@ internal fun Preferences.toAppSettings(): AppSettings =
         onboardingStep = this[PreferencesKeys.onboardingStep] ?: 0,
         partialAccessIntroDismissed = this[PreferencesKeys.partialAccessIntroDismissed] ?: false,
         showMatchScores = this[PreferencesKeys.showMatchScores] ?: false,
+        indexVideos = this[PreferencesKeys.indexVideos] ?: false,
     )
 
 internal fun MutablePreferences.writeSettings(settings: AppSettings) {
@@ -73,4 +74,5 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[PreferencesKeys.onboardingStep] = settings.onboardingStep
     this[PreferencesKeys.partialAccessIntroDismissed] = settings.partialAccessIntroDismissed
     this[PreferencesKeys.showMatchScores] = settings.showMatchScores
+    this[PreferencesKeys.indexVideos] = settings.indexVideos
 }

@@ -253,6 +253,97 @@ class ReconcileIndexTest {
     }
 
     @Test
+    fun uRec7WithVideoAccessARemovedVideoIsPrunedAndANewOneAsksForARun() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        catalog.videoAccessValue = true
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seedVideo(indexedVideo(2))
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                clock = FakeClock(1_000),
+            )
+
+        val removed = runBlocking { useCase() }
+        assertEquals(ReconcileResult.Changed(removed = 1, purged = false, indexingNeeded = false), removed)
+        assertEquals(listOf(setOf(MediaId(2))), index.deleteCalls)
+
+        catalog.photos += video(3)
+        val added = runBlocking { useCase() }
+        assertEquals(ReconcileResult.Changed(removed = 0, purged = false, indexingNeeded = true), added)
+    }
+
+    @Test
+    fun uRec8WithoutVideoAccessNoVideoRowIsPrunedOrRequestsARun() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        catalog.videoAccessValue = false
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seedVideo(indexedVideo(2))
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                clock = FakeClock(1_000),
+            )
+
+        assertEquals(ReconcileResult.NoChange, runBlocking { useCase() })
+        assertTrue(index.deleteCalls.isEmpty())
+        assertEquals(setOf(MediaId(2)), index.videoRows.keys)
+    }
+
+    @Test
+    fun uRec9WithVideoIndexingOffLeftoverVideoRowsArePruned() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        catalog.videoAccessValue = true
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seedVideo(indexedVideo(2))
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = false)),
+                clock = FakeClock(1_000),
+            )
+
+        val result = runBlocking { useCase() }
+
+        assertEquals(ReconcileResult.Changed(removed = 1, purged = false, indexingNeeded = false), result)
+        assertTrue(index.videoRows.isEmpty())
+        assertFalse(index.rows.isEmpty())
+    }
+
+    @Test
+    fun uRec10NoAccessPurgesPhotosAndVideos() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.NONE)
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seedVideo(indexedVideo(2))
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                clock = FakeClock(1_000),
+            )
+
+        val result = runBlocking { useCase() }
+
+        assertEquals(ReconcileResult.Changed(removed = 2, purged = true, indexingNeeded = false), result)
+        assertTrue(index.rows.isEmpty())
+        assertTrue(index.videoRows.isEmpty())
+    }
+
+    @Test
     fun thePlanComparesBothDirections() {
         val plan =
             reconcilePlan(
@@ -303,6 +394,25 @@ class ReconcileIndexTest {
             )
         assertTrue(changedEligible.indexingNeeded)
     }
+
+    private fun video(
+        id: Long,
+        generationModified: Long = 1,
+    ) = MediaItem(
+        id = MediaId(id),
+        kind = MediaKind.VIDEO,
+        volume = "external_primary",
+        displayName = "video-$id.mp4",
+        bucketId = 1,
+        bucketName = "Camera",
+        dateTakenMs = id * 1000,
+        generationModified = generationModified,
+        mimeType = "video/mp4",
+        sizeBytes = 1_000,
+        width = 1920,
+        height = 1080,
+        durationMs = 10_000,
+    )
 
     private fun photo(
         id: Long,

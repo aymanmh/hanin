@@ -15,6 +15,9 @@ enum class IndexStage {
 
     /** One batch `VectorIndex.upsert`, attributed per photo. */
     UPSERT,
+
+    /** Rev. 4.0: open + frame extraction + hash, per sampled video frame. */
+    EXTRACT,
 }
 
 /**
@@ -31,6 +34,15 @@ interface StageTimings {
         durationMs: Long,
         photosInBatch: Int = 1,
     )
+
+    /**
+     * Rev. 4.0: counts one sampled video frame for the diagnostics line. A dropped near-duplicate
+     * is one of these. The default keeps test sinks and the no-op sink source-compatible.
+     */
+    fun recordFrame(embedded: Boolean) = Unit
+
+    /** Rev. 4.0: a later frame that failed to decode and was left out of its video. */
+    fun recordFrameFailure() = Unit
 
     companion object {
         /** Used by tests and by the default argument; records nothing. */

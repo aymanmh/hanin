@@ -103,6 +103,12 @@
     <string name="banner_run_queued">Full library queued, starts when the current run finishes</string>
     <string name="banner_more_queued">More photos queued · starts after the current run</string>
     <string name="banner_waiting_charger">Waiting for charger · %1$d photos</string>
+    <string name="banner_waiting_charger_videos">Waiting for charger · %1$d photos and videos</string>
+    <string name="banner_indexing_photos">Indexing photos · %1$d / %2$d</string>
+    <string name="banner_indexing_videos">Photos done · indexing videos · %1$d / %2$d</string>
+    <string name="banner_indexing_videos_only">Indexing videos · %1$d / %2$d</string>
+    <string name="banner_photos_part">Photos: %1$d / %2$d</string>
+    <string name="banner_videos_part">Videos: %1$d / %2$d</string>
     <string name="banner_index_now">Index now</string>
     <string name="banner_counts">Indexed %1$d · Pending %2$d · Skipped %3$d · Excluded %4$d</string>
     <string name="banner_backend">Backend: %1$s</string>
@@ -354,6 +360,9 @@
     <string name="index_status_library">Photos in library: %1$d</string>
     <string name="index_status_library_unavailable">Photos in library: unavailable</string>
     <string name="index_status_indexed">Photos indexed: %1$d</string>
+    <string name="index_status_videos_library">Videos in library: %1$d</string>
+    <string name="index_status_videos_indexed">Videos indexed: %1$d</string>
+    <string name="index_status_frames_stored">Frames stored: %1$d</string>
     <string name="index_status_rows">Database rows: %1$d</string>
     <string name="index_status_skipped">Skipped: %1$d</string>
     <string name="index_status_pending">Pending: %1$d</string>

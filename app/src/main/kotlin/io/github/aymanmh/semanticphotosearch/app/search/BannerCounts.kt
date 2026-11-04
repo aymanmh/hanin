@@ -45,7 +45,16 @@ object BannerCountsRule {
         skipped: Int,
     ): Int =
         if (active && progress != null) {
-            (progress.total - progress.done).coerceAtLeast(0)
+            // Work units drive progress and ETA; the banner's pending label counts items. The
+            // per-kind counters are exact item counts, so use them when a run has a plan.
+            if (progress.photosTotal + progress.videosTotal > 0) {
+                (
+                    (progress.photosTotal - progress.photosDone) +
+                        (progress.videosTotal - progress.videosDone)
+                ).coerceAtLeast(0)
+            } else {
+                (progress.total - progress.done).coerceAtLeast(0)
+            }
         } else {
             (eligible - indexed - skipped).coerceAtLeast(0)
         }

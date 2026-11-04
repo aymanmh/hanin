@@ -21,7 +21,9 @@ import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.IndexedFrame
 import io.github.aymanmh.semanticphotosearch.domain.IndexedPhoto
+import io.github.aymanmh.semanticphotosearch.domain.IndexedVideo
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
@@ -40,6 +42,9 @@ import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.SkippedPhoto
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.VectorSearch
+import io.github.aymanmh.semanticphotosearch.domain.VideoFrame
+import io.github.aymanmh.semanticphotosearch.domain.VideoFrameReader
+import io.github.aymanmh.semanticphotosearch.domain.VideoFrameSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,9 +116,12 @@ class FakePhotoCatalog(
 class FakeVectorIndex : VectorIndex {
     var metadataValue: IndexMetadata? = null
     val rows: MutableMap<MediaId, IndexedPhoto> = LinkedHashMap()
+    val videoRows: MutableMap<MediaId, IndexedVideo> = LinkedHashMap()
     val upsertCalls: MutableList<List<IndexedPhoto>> = mutableListOf()
+    val upsertVideoCalls: MutableList<IndexedVideo> = mutableListOf()
     val deleteCalls: MutableList<Set<MediaId>> = mutableListOf()
     val resetCalls: MutableList<IndexMetadata> = mutableListOf()
+    var deleteAllVideosCalls: Int = 0
     private val changesFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
 
     /** Optional shared event log used to assert use-case ordering (U-CHANGE). */
@@ -126,6 +134,10 @@ class FakeVectorIndex : VectorIndex {
         rows[photo.id] = photo
     }
 
+    fun seedVideo(video: IndexedVideo) {
+        videoRows[video.id] = video
+    }
+
     override suspend fun metadata(): IndexMetadata? = metadataValue
 
     override suspend fun resetFor(new: IndexMetadata) {
@@ -133,32 +145,145 @@ class FakeVectorIndex : VectorIndex {
         events?.add("reset")
         resetCalls += new
         rows.clear()
+        videoRows.clear()
         metadataValue = new
         changesFlow.tryEmit(Unit)
     }
 
     override suspend fun upsert(photos: List<IndexedPhoto>) {
+        events?.add("upsert")
         upsertCalls += photos.toList()
         photos.forEach { rows[it.id] = it }
+        changesFlow.tryEmit(Unit)
+    }
+
+    override suspend fun upsertVideo(video: IndexedVideo) {
+        events?.add("upsertVideo")
+        upsertVideoCalls += video
+        videoRows[video.id] = video
         changesFlow.tryEmit(Unit)
     }
 
     override suspend fun delete(ids: Collection<MediaId>) {
         if (ids.isEmpty()) return
         deleteCalls += ids.toSet()
-        ids.forEach { rows.remove(it) }
+        ids.forEach {
+            rows.remove(it)
+            videoRows.remove(it)
+        }
         changesFlow.tryEmit(Unit)
     }
 
-    override suspend fun indexedGenerations(): Map<MediaId, Long> = rows.mapValues { it.value.generationModified }
+    override suspend fun indexedGenerations(): Map<MediaId, Long> =
+        rows.mapValues { it.value.generationModified } + videoRows.mapValues { it.value.generationModified }
 
-    override suspend fun indexedVolumes(): Map<MediaId, String> = rows.mapValues { it.value.volume }
+    override suspend fun indexedVolumes(): Map<MediaId, String> =
+        rows.mapValues { it.value.volume } + videoRows.mapValues { it.value.volume }
 
     override suspend fun get(id: MediaId): IndexedPhoto? = rows[id]
 
-    override suspend fun count(): Int = rows.size
+    override suspend fun getVideo(id: MediaId): IndexedVideo? = videoRows[id]
+
+    override suspend fun frame(
+        id: MediaId,
+        timeMs: Long,
+    ): IndexedFrame? {
+        val video = videoRows[id] ?: return null
+        return video.frames.minWithOrNull(
+            compareBy<IndexedFrame> { kotlin.math.abs(it.timeMs - timeMs) }.thenBy { it.timeMs },
+        )
+    }
+
+    override suspend fun count(): Int = rows.size + videoRows.size
+
+    override suspend fun videoCount(): Int = videoRows.size
+
+    override suspend fun frameCount(): Int = videoRows.values.sumOf { it.frames.size }
+
+    override suspend fun deleteAllVideos() {
+        deleteAllVideosCalls++
+        videoRows.clear()
+        changesFlow.tryEmit(Unit)
+    }
 
     override val changes: Flow<Unit> = changesFlow
+}
+
+/**
+ * Scripted [VideoFrameSource] for U-RUN: per-ID open failures, per-call frame luma, failures and
+ * delays. Delays use the test scheduler (never a real sleep).
+ */
+class FakeVideoFrameSource : VideoFrameSource {
+    data class FrameSpec(
+        val luma: ByteArray = ByteArray(72) { 100 },
+        val failure: Throwable? = null,
+        val delayMs: Long = 0,
+    )
+
+    data class VideoScript(
+        val openFailure: Throwable? = null,
+        val frames: List<FrameSpec> = emptyList(),
+        val defaultFrame: FrameSpec = FrameSpec(),
+    )
+
+    val scripts: MutableMap<MediaId, VideoScript> = mutableMapOf()
+    val opened: MutableList<MediaId> = mutableListOf()
+    val closed: MutableList<MediaId> = mutableListOf()
+    val frameTimes: MutableList<Pair<MediaId, Long>> = mutableListOf()
+
+    /** Called before a frame is returned; a test can block here with a [kotlinx.coroutines.CompletableDeferred]. */
+    var beforeFrame: suspend (MediaId, Long, Int) -> Unit = { _, _, _ -> }
+
+    fun script(
+        id: Long,
+        script: VideoScript,
+    ) {
+        scripts[MediaId(id)] = script
+    }
+
+    override suspend fun open(id: MediaId): VideoFrameReader {
+        scripts[id]?.openFailure?.let { throw it }
+        opened += id
+        val script = scripts[id] ?: VideoScript()
+        return Reader(id, script)
+    }
+
+    private fun generatedLuma(seed: Int): ByteArray =
+        ByteArray(72) { position ->
+            val column = position % 9
+            if ((column + seed) % 2 == 0) 200.toByte() else 20.toByte()
+        }
+
+    private inner class Reader(
+        private val id: MediaId,
+        private val script: VideoScript,
+    ) : VideoFrameReader {
+        private var index = 0
+
+        override suspend fun frameAt(timeMs: Long): VideoFrame {
+            val call = index
+            beforeFrame(id, timeMs, call)
+            val spec =
+                script.frames.getOrNull(call)
+                    ?: if (script.frames.isEmpty()) {
+                        FrameSpec(luma = generatedLuma(call))
+                    } else {
+                        script.defaultFrame
+                    }
+            index++
+            if (spec.delayMs > 0) kotlinx.coroutines.delay(spec.delayMs)
+            spec.failure?.let { throw it }
+            frameTimes += id to timeMs
+            return VideoFrame(
+                image = EncodedImage("${id.value}:$timeMs".toByteArray()),
+                luma = spec.luma.copyOf(),
+            )
+        }
+
+        override fun close() {
+            closed += id
+        }
+    }
 }
 
 class FakeVectorSearch : VectorSearch {
@@ -229,12 +354,14 @@ class FakeVectorSearch : VectorSearch {
 class FakeFailureLog : FailureLog {
     data class Entry(
         var attempts: Int,
+        var kind: MediaKind,
         var reason: FailureReason,
         var generationModified: Long,
     )
 
     data class Recorded(
         val id: MediaId,
+        val kind: MediaKind,
         val generationModified: Long,
         val reason: FailureReason,
     )
@@ -244,20 +371,23 @@ class FakeFailureLog : FailureLog {
 
     override suspend fun recordFailure(
         id: MediaId,
+        kind: MediaKind,
         generationModified: Long,
         reason: FailureReason,
     ) {
-        recorded += Recorded(id, generationModified, reason)
+        recorded += Recorded(id, kind, generationModified, reason)
         val entry = entries[id]
         if (entry == null) {
             entries[id] =
                 Entry(
                     attempts = 1,
+                    kind = kind,
                     reason = reason,
                     generationModified = generationModified,
                 )
         } else {
             entry.attempts++
+            entry.kind = kind
             entry.reason = reason
             entry.generationModified = generationModified
         }

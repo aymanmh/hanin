@@ -12,6 +12,10 @@ data class StageTimingSnapshot(
     val readMedianMs: Double? = null,
     val embedMedianMs: Double? = null,
     val upsertMedianMs: Double? = null,
+    val extractMedianMs: Double? = null,
+    val framesEmbedded: Int = 0,
+    val framesDropped: Int = 0,
+    val framesFailed: Int = 0,
     val photos: Int = 0,
 ) {
     companion object {
@@ -30,6 +34,10 @@ class StageTimingAccumulator {
     private val readMs = ArrayList<Long>()
     private val embedMs = ArrayList<Long>()
     private val upsertMs = ArrayList<Double>()
+    private val extractMs = ArrayList<Long>()
+    private var framesEmbedded = 0
+    private var framesDropped = 0
+    private var framesFailed = 0
 
     fun record(
         stage: IndexStage,
@@ -51,7 +59,25 @@ class StageTimingAccumulator {
                     upsertMs += duration.toDouble() / photosInBatch
                 }
             }
+
+            IndexStage.EXTRACT -> {
+                extractMs += duration
+            }
         }
+    }
+
+    /** Rev. 4.0: counts one sampled video frame for the diagnostics line. */
+    fun recordFrame(embedded: Boolean) {
+        if (embedded) {
+            framesEmbedded++
+        } else {
+            framesDropped++
+        }
+    }
+
+    /** Rev. 4.0: a later frame that failed to decode. */
+    fun recordFrameFailure() {
+        framesFailed++
     }
 
     fun snapshot(): StageTimingSnapshot =
@@ -59,6 +85,10 @@ class StageTimingAccumulator {
             readMedianMs = medianOfLongs(readMs),
             embedMedianMs = medianOfLongs(embedMs),
             upsertMedianMs = median(upsertMs),
+            extractMedianMs = medianOfLongs(extractMs),
+            framesEmbedded = framesEmbedded,
+            framesDropped = framesDropped,
+            framesFailed = framesFailed,
             photos = maxOf(readMs.size, embedMs.size),
         )
 
@@ -68,6 +98,10 @@ class StageTimingAccumulator {
         readMs.clear()
         embedMs.clear()
         upsertMs.clear()
+        extractMs.clear()
+        framesEmbedded = 0
+        framesDropped = 0
+        framesFailed = 0
         return snapshot
     }
 

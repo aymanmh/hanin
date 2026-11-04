@@ -16,6 +16,8 @@ data class IndexFailureEntity(
     val mediaId: Long,
     @ColumnInfo(name = "attempts")
     val attempts: Int,
+    @ColumnInfo(name = "kind")
+    val kind: String,
     @ColumnInfo(name = "reason")
     val reason: String,
     @ColumnInfo(name = "generation_modified")

@@ -20,6 +20,8 @@ data class AppSettings(
     val partialAccessIntroDismissed: Boolean = false,
     /** Slice 9.1: draw the similarity score on result thumbnails (all builds, off by default). */
     val showMatchScores: Boolean = false,
+    /** Rev. 4.0: index and search videos. Written by onboarding and SetVideoIndexing only. */
+    val indexVideos: Boolean = false,
 )
 
 /** AUTO = GPU for bulk index, CPU otherwise. */

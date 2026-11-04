@@ -14,9 +14,10 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -37,8 +39,12 @@ data class IndexStatusUiState(
     val libraryCount: Int? = null,
     /** Indexed ∩ eligible, the same number the banner and notification use. */
     val indexedCount: Int = 0,
-    /** Raw rows in `photo_vector`. */
+    /** Raw item rows (photos and videos). */
     val databaseRows: Int = 0,
+    val indexVideos: Boolean = false,
+    val videoLibraryCount: Int = 0,
+    val videosIndexed: Int = 0,
+    val framesStored: Int = 0,
     val skipped: Int = 0,
     val pending: Int? = null,
     val active: Boolean = false,
@@ -65,7 +71,7 @@ class IndexStatusViewModel
         private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
         private val failureLog: FailureLog,
-        private val searchableCount: SearchableCount,
+        private val settings: SettingsRepository,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val mutableState = MutableStateFlow(IndexStatusUiState())
@@ -79,22 +85,34 @@ class IndexStatusViewModel
         fun refresh() {
             scope.launch {
                 val access = catalog.accessLevel()
-                val photos =
+                val appSettings = quietly { settings.settings.first() } ?: return@launch
+                val includeVideos = appSettings.indexVideos && catalog.videoAccess()
+                val media =
                     if (access == PhotoAccess.NONE) {
                         null
                     } else {
-                        quietly { catalog.allMedia(includeVideos = false) }
+                        quietly { catalog.allMedia(includeVideos = includeVideos) }
                     }
-                val indexed = if (photos == null) 0 else quietly { searchableCount(photos) } ?: 0
+                val photos = media?.filter { it.kind == MediaKind.PHOTO }
+                val videos = media?.filter { it.kind == MediaKind.VIDEO }
+                val indexedIds = quietly { vectorIndex.indexedGenerations().keys }.orEmpty()
+                val photosIndexed =
+                    photos?.count { it.id in indexedIds && it.bucketId !in appSettings.excludedBucketIds } ?: 0
                 val rows = quietly { vectorIndex.count() } ?: 0
+                val videosIndexed = quietly { vectorIndex.videoCount() } ?: 0
+                val frames = quietly { vectorIndex.frameCount() } ?: 0
                 val skipped = quietly { failureLog.skipped().size } ?: 0
                 val pending = quietly { runner.pendingCount() }
                 mutableState.update {
                     it.copy(
                         access = access,
+                        indexVideos = appSettings.indexVideos,
                         libraryCount = photos?.size,
-                        indexedCount = indexed,
+                        videoLibraryCount = videos?.size ?: 0,
+                        indexedCount = photosIndexed,
                         databaseRows = rows,
+                        videosIndexed = videosIndexed,
+                        framesStored = frames,
                         skipped = skipped,
                         pending = pending,
                     )
@@ -125,6 +143,14 @@ class IndexStatusViewModel
                             done = progress?.done ?: 0,
                             total = progress?.total ?: 0,
                         )
+                    }
+                    // The counters below the progress are not part of IndexProgress. A finished
+                    // run must re-read the index, or Advanced keeps showing the pre-run video and
+                    // frame counts (D-22).
+                    if (progress != null &&
+                        (progress.phase == IndexPhase.DONE || progress.phase == IndexPhase.ABORTED)
+                    ) {
+                        refresh()
                     }
                 }
             }

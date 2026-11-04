@@ -56,12 +56,18 @@ object IndexDiff {
         }
 
         return Plan(
-            toIndex = toIndex.sortedWith(NEWEST_FIRST).map { it.id },
+            toIndex = toIndex.sortedWith(PHOTOS_FIRST_NEWEST).map { it.id },
             toRemove = indexed.keys.filterNotTo(mutableSetOf()) { it in eligibleIds },
-            toReindex = toReindex.sortedWith(NEWEST_FIRST).map { it.id },
+            toReindex = toReindex.sortedWith(PHOTOS_FIRST_NEWEST).map { it.id },
         )
     }
 
-    private val NEWEST_FIRST: Comparator<MediaItem> =
-        compareByDescending<MediaItem> { it.dateTakenMs }.thenByDescending { it.id.value }
+    /**
+     * Rev. 4.0 ordering rule: each list is photos newest first, then videos newest first, whatever
+     * their dates. Equal dates are broken by media ID descending, as before.
+     */
+    private val PHOTOS_FIRST_NEWEST: Comparator<MediaItem> =
+        compareBy<MediaItem> { if (it.kind == MediaKind.PHOTO) 0 else 1 }
+            .thenByDescending { it.dateTakenMs }
+            .thenByDescending { it.id.value }
 }

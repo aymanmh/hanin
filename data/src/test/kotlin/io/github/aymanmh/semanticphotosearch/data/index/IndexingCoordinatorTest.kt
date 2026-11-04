@@ -1106,6 +1106,59 @@ class IndexingCoordinatorTest {
             awaitCancellation()
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun uCoord20APlanOf400PhotosAnd20OneMinuteVideosEscalatesToTheService() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 400 + 20 * 12
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+
+            assertEquals(listOf(IndexTrigger.APP_OPEN), h.serviceStarter.starts.value)
+            assertTrue(h.runner.calls.isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun uCoord20FourHundredPhotosAloneRunLocally() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 400
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+
+            assertTrue(
+                h.serviceStarter.starts.value
+                    .isEmpty(),
+            )
+            assertEquals(listOf(IndexTrigger.APP_OPEN), h.runner.calls.map { it.trigger })
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun uWork7TheWaitingLabelCarriesItemsAndTheGateCarriesWorkUnits() =
+        runTest {
+            val h = harness(StandardTestDispatcher(testScheduler))
+            h.runner.pending = 102
+            h.runner.pendingItems = 91
+            h.runner.pendingHasVideos = true
+            h.settings.set(AppSettings(updatesOnlyWhileCharging = true))
+            h.charging.set(false)
+            h.foreground.set(true)
+
+            h.coordinator.request(IndexTrigger.APP_OPEN)
+            runCurrent()
+
+            assertTrue(h.coordinator.state.value.waitingForCharger)
+            assertEquals(102, h.coordinator.state.value.waitingPending)
+            assertEquals(91, h.coordinator.state.value.waitingItems)
+            assertTrue(h.coordinator.state.value.waitingHasVideos)
+            h.coordinator.withIndexingStopped { }
+        }
+
     private suspend fun kotlinx.coroutines.flow.StateFlow<IndexingCoordinatorState>.firstActive() {
         withTimeout(5_000) { first { it.active } }
     }

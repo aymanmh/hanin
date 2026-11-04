@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.data.index
 
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.IndexScope
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
@@ -20,10 +21,15 @@ import javax.inject.Singleton
  * coordinator's scheduling rules be tested without a real MediaStore or embedder.
  */
 interface IndexingRunner {
-    suspend fun pendingCount(): Int
+    /** Pending work: work units, items and whether it contains videos. */
+    suspend fun pendingScope(): IndexScope
 
-    /** All eligible photos, regardless of what is already indexed; drives FIRST_INDEX/REINDEX. */
-    suspend fun eligibleCount(): Int
+    /** All eligible items, regardless of what is already indexed; drives FIRST_INDEX/REINDEX. */
+    suspend fun eligibleScope(): IndexScope
+
+    suspend fun pendingCount(): Int = pendingScope().units
+
+    suspend fun eligibleCount(): Int = eligibleScope().units
 
     /** Cheap permission check, used for the backend log line (patch 8.2, item E). */
     fun accessLevel(): PhotoAccess
@@ -41,9 +47,9 @@ class RunIndexingRunner
         private val runIndexing: RunIndexing,
         private val catalog: MediaCatalog,
     ) : IndexingRunner {
-        override suspend fun pendingCount(): Int = runIndexing.pendingCount()
+        override suspend fun pendingScope(): IndexScope = runIndexing.pendingScope()
 
-        override suspend fun eligibleCount(): Int = runIndexing.eligibleCount()
+        override suspend fun eligibleScope(): IndexScope = runIndexing.eligibleScope()
 
         override fun accessLevel(): PhotoAccess = catalog.accessLevel()
 

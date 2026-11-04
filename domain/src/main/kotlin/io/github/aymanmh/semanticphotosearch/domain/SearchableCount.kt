@@ -40,15 +40,15 @@ class SearchableCount
             if (access == PhotoAccess.NONE) return 0
             val indexed = vectorIndex.indexedGenerations().keys
             if (indexed.isEmpty()) return 0
-            val photos =
+            val appSettings = settings.settings.first()
+            val media =
                 exposed ?: try {
-                    catalog.allMedia(includeVideos = false)
+                    catalog.allMedia(includeVideos = appSettings.indexVideos && catalog.videoAccess())
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     return null
                 }
-            val excluded = settings.settings.first().excludedBucketIds
-            return searchableCount(indexed, photos, excluded, access)
+            return searchableCount(indexed, media, appSettings.excludedBucketIds, access)
         }
     }

@@ -237,7 +237,7 @@ Request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` (rev. 4.0) and, on API 34+, `REA
 
 - Access is re-checked on every app resume and before every diff (the user can change it in system settings at any time).
 - "Select more" repeats the same permission request (Android shows the picker again). "Grant full access" opens the app's system settings page.
-- `PhotoAccess` still comes from the image permission alone (table above). `MediaCatalog.videoAccess()` is true when `READ_MEDIA_VIDEO` or `READ_MEDIA_VISUAL_USER_SELECTED` is granted; under partial access the selected videos are visible without `READ_MEDIA_VIDEO`. If it is false while `indexVideos` is on, videos are not queried, their vectors are **kept** (like an unmounted volume), and the banner offers "Allow video access".
+- `PhotoAccess` still comes from the image permission alone (table above). `MediaCatalog.videoAccess()` is true when `READ_MEDIA_VIDEO` or `READ_MEDIA_VISUAL_USER_SELECTED` is granted; under partial access the selected videos are visible without `READ_MEDIA_VIDEO`. If it is false while `indexVideos` is on, videos are not queried and their vectors are **kept** (like an unmounted volume). The banner's "Allow video access" action is **scheduled for the slice that adds the video permission UI (slice 12)**; slice 11 only enforces the storage/removal rule.
 - Not requested: `READ_EXTERNAL_STORAGE` (below minSdk), `ACCESS_MEDIA_LOCATION` (no GPS data is used).
 
 ### 4.2 The query

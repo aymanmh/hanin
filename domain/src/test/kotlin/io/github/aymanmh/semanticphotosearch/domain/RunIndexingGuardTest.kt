@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.domain
 
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeClock
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeDescriptors
+import io.github.aymanmh.semanticphotosearch.domain.fake.FakeVideoFrameSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -252,6 +253,80 @@ class RunIndexingGuardTest {
             assertTrue(env.index.upsertCalls.isEmpty())
             assertEquals(before, env.index.metadataValue)
             assertEquals(0, env.runStore.writeCount)
+        }
+
+    @Test
+    fun uGuard11AVideoOnlyGalleryIsNotEmpty() =
+        runTest {
+            val env = environment(photos = listOf(video(1, durationMs = 10_000)))
+            env.seedMatchingMetadata()
+            env.frames.script(1, FakeVideoFrameSource.VideoScript(frames = listOf(FakeVideoFrameSource.FrameSpec())))
+
+            val progresses = env.runForTest()
+
+            assertEquals(IndexPhase.DONE, progresses.last().phase)
+            assertEquals(1, env.index.videoRows.size)
+            assertEquals(0, env.index.rows.size)
+        }
+
+    @Test
+    fun uGuard11AnEmptyCatalogUnderFullAccessAborts() =
+        runTest {
+            val env = environment(photos = emptyList(), access = PhotoAccess.FULL)
+            env.seedMatchingMetadata()
+
+            val last = env.runForTest().last()
+
+            assertEquals(IndexPhase.ABORTED, last.phase)
+            assertEquals(AbortReason.EMPTY_GALLERY, last.abort)
+        }
+
+    @Test
+    fun uGuard12TheLargeDropCheckCountsPhotosAndVideosTogether() =
+        runTest {
+            val photos = (1L..100L).map { photo(it) } + (1L..40L).map { video(10_000L + it) }
+            val env = environment(photos = photos)
+            for (id in 1L..600L) env.seedIndexed(indexedPhoto(id))
+            for (id in 1_001L..1_400L) env.index.seedVideo(indexedVideo(id))
+            env.seedMatchingMetadata()
+            env.catalog.photos.clear()
+            env.catalog.photos += (1L..100L).map { photo(it) } + (1L..40L).map { video(10_000L + it) }
+
+            env.runForTest()
+
+            // 900 of 1,000 items (photos + videos) would be removed: over 30% and over 500 items.
+            assertEquals(900, env.runStore.pending?.count)
+            assertTrue(env.index.deleteCalls.isEmpty())
+        }
+
+    @Test
+    fun uGuard13WithoutVideoAccessVideosAreNotEmbeddedOrRemoved() =
+        runTest {
+            val env =
+                environment(
+                    photos =
+                        listOf(
+                            photo(1),
+                            video(2, durationMs = 10_000),
+                        ),
+                )
+            env.settings.set(AppSettings(indexVideos = true))
+            env.catalog.videoAccessValue = false
+            env.index.seedVideo(indexedVideo(2))
+            env.seedMatchingMetadata()
+
+            val progresses = env.runForTest()
+
+            assertEquals(IndexPhase.DONE, progresses.last().phase)
+            assertEquals(listOf("1"), env.embedder.images.map { it.bytes.decodeToString() })
+            assertTrue(env.frames.opened.isEmpty())
+            assertTrue(env.index.deleteCalls.isEmpty())
+            assertNotNull(env.index.videoRows[MediaId(2)])
+            assertEquals(
+                listOf("1"),
+                env.index.rows.keys
+                    .map { it.value.toString() },
+            )
         }
 
     @Test

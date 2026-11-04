@@ -509,6 +509,7 @@ class SearchViewModel
                             partialAccessIntroDismissed = appSettings.partialAccessIntroDismissed,
                             askedPhotoPermission = appSettings.photoPermissionAsked,
                             showMatchScores = appSettings.showMatchScores,
+                            indexVideos = appSettings.indexVideos,
                             accessStateLoaded = true,
                         )
                     }
@@ -581,6 +582,8 @@ class SearchViewModel
                         queuedFullLibrary = it.banner.queuedFullLibrary,
                         waitingForCharger = state.waitingForCharger,
                         waitingPending = state.waitingPending,
+                        waitingItems = state.waitingItems,
+                        waitingHasVideos = state.waitingHasVideos,
                         // A real run/wait is known state even before its first counts land.
                         indexingStateKnown =
                             it.banner.indexingStateKnown || state.active || state.waitingForCharger,
@@ -644,6 +647,11 @@ class SearchViewModel
                         eta = progress.eta,
                         msPerPhoto = progress.msPerPhoto,
                         abort = progress.abort,
+                        kind = progress.kind,
+                        photosDone = progress.photosDone,
+                        photosTotal = progress.photosTotal,
+                        videosDone = progress.videosDone,
+                        videosTotal = progress.videosTotal,
                         thermalStatus = thermalStatus(),
                     )
                 it.copy(
@@ -739,9 +747,13 @@ class SearchViewModel
         }
 
         private suspend fun refreshCounts() {
-            // C: the banner and the completion notification use the same searchable definition;
-            // the cached catalog avoids a MediaStore query on every progress tick.
-            val indexed = quietly { searchableCount(photosCache?.values) } ?: quietly { vectorIndex.count() } ?: 0
+            // C: the banner and the completion notification use the same searchable definition.
+            // The photo cache avoids a MediaStore query on every progress tick; with videos on the
+            // shared definition must see them, so it reads the catalog itself.
+            val indexVideos = mutableState.value.indexVideos
+            val indexed =
+                (if (indexVideos) quietly { searchableCount() } else quietly { searchableCount(photosCache?.values) })
+                    ?: quietly { vectorIndex.count() } ?: 0
             val eligible = quietly { runStore.lastEligibleCount() } ?: 0
             val skipped = quietly { failureLog.skipped().size } ?: 0
             val excluded = quietly { runStore.lastExcludedCount() } ?: 0
@@ -752,10 +764,10 @@ class SearchViewModel
             val activeEligible = if (activeAccess == null) null else quietly { runStore.lastEligibleCount() }
             val currentEligible =
                 (
-                    current.folders.sumOf { it.photoCount } -
+                    current.folders.sumOf { it.photoCount + it.videoCount } -
                         current.folders
                             .filter { it.bucketId in current.excludedBucketIds }
-                            .sumOf { it.photoCount }
+                            .sumOf { it.photoCount + it.videoCount }
                 ).coerceAtLeast(0)
             val queuedLine =
                 queuedRunLine(

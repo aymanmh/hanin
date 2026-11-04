@@ -74,7 +74,16 @@ data class IndexingBannerState(
     val indexingStateKnown: Boolean = false,
     /** Slice 9.2: a run is holding the slot while it waits for the charger. */
     val waitingForCharger: Boolean = false,
+    /** Work units for the charging gate; labels use [waitingItems]. */
     val waitingPending: Int = 0,
+    /** Items in the waiting plan; the waiting label counts items. */
+    val waitingItems: Int = 0,
+    val waitingHasVideos: Boolean = false,
+    val kind: MediaKind? = null,
+    val photosDone: Int = 0,
+    val photosTotal: Int = 0,
+    val videosDone: Int = 0,
+    val videosTotal: Int = 0,
     val thermalStatus: Int = 0,
     val indexed: Int = 0,
     val pending: Int = 0,
@@ -150,6 +159,7 @@ data class SearchUiState(
     val photosLoaded: Boolean = false,
     /** Slice 9.2: settings (intro flag, permission, score) have been read at least once. */
     val accessStateLoaded: Boolean = false,
+    val indexVideos: Boolean = false,
     val partialAccessIntroDismissed: Boolean = false,
     val askedPhotoPermission: Boolean = false,
     /** Slice 9.1: the user-facing overlay setting; available in every build. */

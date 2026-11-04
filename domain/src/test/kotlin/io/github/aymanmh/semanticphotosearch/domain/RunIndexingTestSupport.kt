@@ -17,6 +17,7 @@ import io.github.aymanmh.semanticphotosearch.domain.fake.FakePauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakePhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeSettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeVectorIndex
+import io.github.aymanmh.semanticphotosearch.domain.fake.FakeVideoFrameSource
 import kotlinx.coroutines.flow.toList
 
 internal fun photo(
@@ -39,6 +40,54 @@ internal fun photo(
     width = 100,
     height = 100,
     durationMs = 0,
+)
+
+internal fun video(
+    id: Long,
+    durationMs: Long = 60_000,
+    generationModified: Long = 1,
+    dateTakenMs: Long = id * 1000,
+    bucketId: Long = 1,
+    volume: String = "external_primary",
+) = MediaItem(
+    id = MediaId(id),
+    kind = MediaKind.VIDEO,
+    volume = volume,
+    displayName = "video_$id.mp4",
+    bucketId = bucketId,
+    bucketName = "Camera",
+    dateTakenMs = dateTakenMs,
+    generationModified = generationModified,
+    mimeType = "video/mp4",
+    sizeBytes = 1_000,
+    width = 1920,
+    height = 1080,
+    durationMs = durationMs,
+)
+
+internal fun indexedVideo(
+    id: Long,
+    generationModified: Long = 1,
+    durationMs: Long = 60_000,
+    volume: String = "external_primary",
+    bucketId: Long = 1,
+    frames: List<IndexedFrame> =
+        listOf(
+            IndexedFrame(
+                timeMs = durationMs / 2,
+                embedding = Embedding.of(floatArrayOf(1f, 0f)),
+                backend = BackendKind.CPU,
+            ),
+        ),
+) = IndexedVideo(
+    id = MediaId(id),
+    volume = volume,
+    generationModified = generationModified,
+    dateTakenMs = id * 1000,
+    bucketId = bucketId,
+    displayName = "video_$id.mp4",
+    durationMs = durationMs,
+    frames = frames,
 )
 
 internal fun indexedPhoto(
@@ -64,10 +113,18 @@ internal class Environment(
     photos: List<MediaItem> = emptyList(),
     access: PhotoAccess = PhotoAccess.FULL,
     advanceMsPerEmbed: Long = 0,
+    stageTimings: StageTimings = StageTimings.NONE,
 ) {
-    val settings: FakeSettingsRepository = FakeSettingsRepository(AppSettings(visionTokens = visionTokens))
+    val settings: FakeSettingsRepository =
+        FakeSettingsRepository(
+            AppSettings(
+                visionTokens = visionTokens,
+                indexVideos = photos.any { it.kind == MediaKind.VIDEO },
+            ),
+        )
     val catalog: FakePhotoCatalog = FakePhotoCatalog(photos.toMutableList(), access)
     val index: FakeVectorIndex = FakeVectorIndex()
+    val frames: FakeVideoFrameSource = FakeVideoFrameSource()
     val failureLog: FakeFailureLog = FakeFailureLog()
     val embedder: FakeEmbedder =
         FakeEmbedder(
@@ -84,6 +141,7 @@ internal class Environment(
     val runIndexing: RunIndexing =
         RunIndexing(
             catalog = catalog,
+            frames = frames,
             vectorIndex = index,
             failureLog = failureLog,
             engine = engine,
@@ -93,6 +151,7 @@ internal class Environment(
             runStore = runStore,
             pauses = pauses,
             clock = clock,
+            stageTimings = stageTimings,
         )
 
     fun seedIndexed(photo: IndexedPhoto) {
@@ -112,6 +171,7 @@ internal fun environment(
     photos: List<MediaItem> = emptyList(),
     access: PhotoAccess = PhotoAccess.FULL,
     advanceMsPerEmbed: Long = 0,
+    stageTimings: StageTimings = StageTimings.NONE,
 ): Environment =
     Environment(
         visionTokens = visionTokens,
@@ -119,6 +179,7 @@ internal fun environment(
         photos = photos,
         access = access,
         advanceMsPerEmbed = advanceMsPerEmbed,
+        stageTimings = stageTimings,
     )
 
 internal suspend fun Environment.runForTest(): List<IndexProgress> = runIndexing.run(IndexTrigger.FIRST_INDEX, BackendKind.CPU).toList()

@@ -323,6 +323,20 @@ private fun IndexStatusPanel(
             style = MaterialTheme.typography.bodySmall,
         )
         Text(stringResource(R.string.index_status_indexed, state.indexedCount), style = MaterialTheme.typography.bodySmall)
+        if (state.indexVideos) {
+            Text(
+                stringResource(R.string.index_status_videos_library, state.videoLibraryCount),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                stringResource(R.string.index_status_videos_indexed, state.videosIndexed),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                stringResource(R.string.index_status_frames_stored, state.framesStored),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Text(stringResource(R.string.index_status_rows, state.databaseRows), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.index_status_skipped, state.skipped), style = MaterialTheme.typography.bodySmall)
         Text(

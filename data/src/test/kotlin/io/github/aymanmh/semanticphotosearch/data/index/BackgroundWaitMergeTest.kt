@@ -48,6 +48,17 @@ class BackgroundWaitMergeTest {
     }
 
     @Test
+    fun uWork7TheMergeComparesWorkUnits() {
+        val merged =
+            mergeBackgroundWait(
+                existing = BackgroundWait(IndexTrigger.APP_OPEN, 102),
+                incoming = BackgroundWait(IndexTrigger.APP_OPEN, 90),
+            )
+
+        assertEquals(102, merged.pendingCount)
+    }
+
+    @Test
     fun equalRanksKeepTheLargerPendingScope() {
         val merged =
             mergeBackgroundWait(

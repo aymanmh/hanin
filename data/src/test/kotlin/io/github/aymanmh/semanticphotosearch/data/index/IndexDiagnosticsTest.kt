@@ -29,7 +29,7 @@ class IndexDiagnosticsTest {
                 nowMs = 1_000,
             )
 
-        assertTrue(line.contains("readMs=- embedMs=- upsertMs=- n=0"))
+        assertTrue(line.contains("readMs=- embedMs=- upsertMs=- extractMs=- framesEmbedded=0 framesDropped=0 framesFailed=0 n=0"))
         assertTrue(line.contains("msPerPhoto=651.0"))
         assertTrue(line.contains("thermal=0 headroom=0.83"))
     }
@@ -56,7 +56,7 @@ class IndexDiagnosticsTest {
                 thermalHeadroom = 0.91f,
                 nowMs = 2_000,
             )
-        assertTrue(line.contains("readMs=240.0 embedMs=402.0 upsertMs=3.0 n=3"))
+        assertTrue(line.contains("readMs=240.0 embedMs=402.0 upsertMs=3.0 extractMs=- framesEmbedded=0 framesDropped=0 framesFailed=0 n=3"))
     }
 
     @Test
@@ -75,6 +75,32 @@ class IndexDiagnosticsTest {
         assertNull(nextMinute.upsertMedianMs)
         assertNull(nextMinute.readMedianMs)
         assertEquals(0, nextMinute.photos)
+    }
+
+    @Test
+    fun uDiagFramesEmbeddedDroppedAndTheExtractMedianAppearInTheMinuteLine() {
+        val accumulator = StageTimingAccumulator()
+        listOf(70L, 90L, 110L).forEach { accumulator.record(IndexStage.EXTRACT, it) }
+        accumulator.recordFrame(embedded = true)
+        accumulator.recordFrame(embedded = true)
+        accumulator.recordFrame(embedded = false)
+        accumulator.recordFrameFailure()
+
+        val snapshot = accumulator.snapshot()
+
+        assertEquals(90.0, snapshot.extractMedianMs!!, 0.001)
+        assertEquals(2, snapshot.framesEmbedded)
+        assertEquals(1, snapshot.framesDropped)
+        assertEquals(1, snapshot.framesFailed)
+        val line =
+            IndexDiagnosticsFormat.minuteLine(
+                progress = progress(),
+                stages = snapshot,
+                thermalStatus = 0,
+                thermalHeadroom = 0.8f,
+                nowMs = 3_000,
+            )
+        assertTrue(line.contains("extractMs=90.0 framesEmbedded=2 framesDropped=1 framesFailed=1"))
     }
 
     @Test
@@ -150,7 +176,24 @@ class IndexDiagnosticsTest {
             )
 
         assertEquals(
-            setOf("t", "phase", "backend", "done", "skipped", "msPerPhoto", "readMs", "embedMs", "upsertMs", "n", "thermal", "headroom"),
+            setOf(
+                "t",
+                "phase",
+                "backend",
+                "done",
+                "skipped",
+                "msPerPhoto",
+                "readMs",
+                "embedMs",
+                "upsertMs",
+                "extractMs",
+                "framesEmbedded",
+                "framesDropped",
+                "framesFailed",
+                "n",
+                "thermal",
+                "headroom",
+            ),
             minute.keys(),
         )
         assertEquals(setOf("t", "phase", "reasons", "done"), pause.keys())

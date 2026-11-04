@@ -21,8 +21,14 @@ interface IndexFailureDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(row: IndexFailureEntity)
 
-    @Query("DELETE FROM index_failure WHERE media_id IN (:ids)")
-    suspend fun delete(ids: List<Long>)
+    @Query("DELETE FROM index_failure WHERE media_id IN (:ids) AND kind = :kind")
+    suspend fun delete(
+        ids: List<Long>,
+        kind: String,
+    )
+
+    @Query("DELETE FROM index_failure WHERE kind = :kind")
+    suspend fun deleteByKind(kind: String)
 
     @Query("DELETE FROM index_failure")
     suspend fun clearAll()

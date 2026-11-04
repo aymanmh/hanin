@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "17c7cad6a6b667ecff2f4743003b94eb",
+    "identityHash": "b4cb95a01799178dfb3ef28f8787dd18",
     "entities": [
       {
         "tableName": "photo_vector",
@@ -132,7 +132,7 @@
       },
       {
         "tableName": "index_failure",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`media_id` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `reason` TEXT NOT NULL, `generation_modified` INTEGER NOT NULL, `last_attempt_ms` INTEGER NOT NULL, PRIMARY KEY(`media_id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`media_id` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `kind` TEXT NOT NULL, `reason` TEXT NOT NULL, `generation_modified` INTEGER NOT NULL, `last_attempt_ms` INTEGER NOT NULL, PRIMARY KEY(`media_id`))",
         "fields": [
           {
             "fieldPath": "mediaId",
@@ -144,6 +144,12 @@
             "fieldPath": "attempts",
             "columnName": "attempts",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
             "notNull": true
           },
           {
@@ -195,11 +201,114 @@
             "query"
           ]
         }
+      },
+      {
+        "tableName": "video_item",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`media_id` INTEGER NOT NULL, `volume` TEXT NOT NULL, `generation_modified` INTEGER NOT NULL, `date_taken_ms` INTEGER NOT NULL, `bucket_id` INTEGER NOT NULL, `display_name` TEXT NOT NULL, `duration_ms` INTEGER NOT NULL, `frame_count` INTEGER NOT NULL, `indexed_at_ms` INTEGER NOT NULL, PRIMARY KEY(`media_id`))",
+        "fields": [
+          {
+            "fieldPath": "mediaId",
+            "columnName": "media_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "volume",
+            "columnName": "volume",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generationModified",
+            "columnName": "generation_modified",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateTakenMs",
+            "columnName": "date_taken_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bucketId",
+            "columnName": "bucket_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "duration_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "frameCount",
+            "columnName": "frame_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "indexedAtMs",
+            "columnName": "indexed_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "media_id"
+          ]
+        }
+      },
+      {
+        "tableName": "video_frame",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`media_id` INTEGER NOT NULL, `frame_ms` INTEGER NOT NULL, `embedding` BLOB NOT NULL, `backend` TEXT NOT NULL, PRIMARY KEY(`media_id`, `frame_ms`))",
+        "fields": [
+          {
+            "fieldPath": "mediaId",
+            "columnName": "media_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "frameMs",
+            "columnName": "frame_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "embedding",
+            "columnName": "embedding",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "backend",
+            "columnName": "backend",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "media_id",
+            "frame_ms"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '17c7cad6a6b667ecff2f4743003b94eb')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b4cb95a01799178dfb3ef28f8787dd18')"
     ]
   }
 }

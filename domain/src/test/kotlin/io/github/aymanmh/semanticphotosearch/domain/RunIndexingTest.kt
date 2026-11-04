@@ -218,6 +218,7 @@ class RunIndexingTest {
             val runIndexing =
                 RunIndexing(
                     catalog = env.catalog,
+                    frames = env.frames,
                     vectorIndex = env.index,
                     failureLog = env.failureLog,
                     engine = env.engine,
@@ -494,6 +495,7 @@ class RunIndexingTest {
             env.failureLog.entries[MediaId(99)] =
                 FakeFailureLog.Entry(
                     attempts = 3,
+                    kind = MediaKind.PHOTO,
                     reason = FailureReason.DECODE,
                     generationModified = 1L,
                 )
@@ -502,6 +504,22 @@ class RunIndexingTest {
 
             assertEquals(IndexPhase.DIFFING, progresses.first().phase)
             assertEquals(1, progresses.first().skipped)
+        }
+
+    @Test
+    fun uCoord20PendingCountIsInWorkUnits() =
+        runTest {
+            val env =
+                environment(
+                    photos =
+                        (1L..400L).map { photo(it) } +
+                            (1L..20L).map { video(10_000L + it, durationMs = 60_000) },
+                )
+
+            assertEquals(400 + 20 * 12, env.runIndexing.pendingCount())
+
+            val photosOnly = environment(photos = (1L..400L).map { photo(it) })
+            assertEquals(400, photosOnly.runIndexing.pendingCount())
         }
 
     @Test

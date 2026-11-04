@@ -9,6 +9,7 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -90,6 +91,37 @@ class BannerCountsTest {
         )
     }
 
+    @Test
+    fun pendingCountsItemsWhileProgressAndEtaUseWorkUnits() {
+        val counts =
+            BannerCountsRule.derive(
+                active = true,
+                progress =
+                    IndexProgress(
+                        phase = IndexPhase.INDEXING,
+                        done = 30,
+                        total = 70,
+                        skipped = 0,
+                        backend = BackendKind.GPU,
+                        msPerPhoto = null,
+                        eta = Eta.Unknown,
+                        pause = null,
+                        abort = null,
+                        kind = MediaKind.VIDEO,
+                        photosDone = 2,
+                        photosTotal = 5,
+                        videosDone = 1,
+                        videosTotal = 3,
+                    ),
+                indexed = 0,
+                eligible = 0,
+                skipped = 0,
+                excluded = 0,
+            )
+
+        assertEquals(5, counts.pending)
+    }
+
     private fun progress(
         done: Int,
         total: Int,
@@ -104,5 +136,8 @@ class BannerCountsTest {
             eta = Eta.Unknown,
             pause = null,
             abort = null,
+            kind = MediaKind.PHOTO,
+            photosDone = done,
+            photosTotal = total,
         )
 }
