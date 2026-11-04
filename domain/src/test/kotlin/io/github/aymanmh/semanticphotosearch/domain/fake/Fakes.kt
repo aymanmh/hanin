@@ -405,6 +405,8 @@ class FakeFailureLog : FailureLog {
                 )
             }
 
+    override suspend fun failureKinds(): Map<MediaId, MediaKind> = entries.mapValues { it.value.kind }
+
     override suspend fun clear(id: MediaId) {
         entries.remove(id)
     }

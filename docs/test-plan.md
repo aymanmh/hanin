@@ -42,6 +42,8 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 > **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** new families U-SAMPLE, U-HASH (slice 10), U-VSET (slice 13); additions U-NAME 9–10, U-DIFF 9–11, U-GUARD 11–13, U-RUN 15–24, U-COORD 20, U-DAO 9–16, U-WORK 6–7, U-REC 7–10, U-SEARCH 11–15, U-CACHE 5–8, U-FLOOR 4, U-ETA 8, U-ONB 7–9, U-VIEW 10–12; device checks D-20–D-25; eval E-3. Re-runs with videos on: D-7, D-8b, D-8c, D-10, D-11, D-14, D-15, D-18. Existing IDs are unchanged.
 >
 > **Rev. 4.1 (2026-11-04, slice 11 and patch 11.1 closed):** D-22 passed. D-7, D-8b, D-8c and D-18 re-run with videos in the plan and passed. U-DAO 14–16 added by patch 11.1. D-18 is re-run once more after slice 13.
+>
+> **Rev. 4.2 (2026-11-04, slice 12):** U-DAO 17 and U-REC 11–12 added: an `index_failure` row for an ID with no vector row is removed by `delete` and pruned by reconcile when the item is gone; a video failure-only row is kept while video access is missing.
 
 Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `RulePauseConditions` (a hot fake that applies the real pause rule, for hysteresis), `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
 
@@ -176,6 +178,7 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 14. `deleteAllVideos` removes a video failure with no `video_item` row. (Patch 11.1.)
 15. Photo failures survive `deleteAllVideos`. (Patch 11.1.)
 16. A photo delete leaves video failures alone. (Patch 11.1.)
+17. A failure-only ID (no vector row) is removed by `delete`, whatever its kind. (Slice 12.)
 
 **U-SET: settings and run store**
 1. Defaults equal `AppSettings()` from the contracts.
@@ -383,6 +386,8 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 8. With `indexVideos` on and `videoAccess()` false, no video row is pruned and none requests a run.
 9. With `indexVideos` off, leftover video rows are pruned.
 10. `NONE` access purges photos and videos.
+11. A failure-only ID (an `index_failure` row with no vector) missing from MediaStore is pruned by reconcile. (Slice 12.)
+12. With `indexVideos` on and no video access, a video failure-only ID is kept. (Slice 12.)
 
 **U-BE additions (patch 8.3)**
 4. A `FIRST_INDEX`/`REINDEX` dropped while a run holds the slot is replayed after that run, and the bulk flag is re-armed before the replay so a process death still resumes it.

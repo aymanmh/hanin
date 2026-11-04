@@ -172,7 +172,6 @@ class IndexViewModel
             }
         }
 
-
         /**
          * Dev-tools shortcut until slice 13 adds SetVideoIndexing and the Settings toggle. Enabling
          * also requests the normal update path, so a switch flipped after the automatic first index

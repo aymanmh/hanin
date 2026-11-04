@@ -117,6 +117,7 @@ class ReconcileIndex
     constructor(
         private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
+        private val failureLog: FailureLog,
         private val embedderFactory: EmbedderFactory,
         private val settings: SettingsRepository,
         private val clock: Clock,
@@ -128,10 +129,11 @@ class ReconcileIndex
             val access = catalog.accessLevel()
             val appSettings = settings.settings.first()
             val indexed = vectorIndex.indexedGenerations()
+            val failures = failureLog.failureKinds()
             if (access == PhotoAccess.NONE) {
                 // Nothing indexed means nothing to purge; this also makes repeated resumes cheap.
-                if (indexed.isEmpty()) return ReconcileResult.NoChange
-                val hadVectors = indexed.size
+                if (indexed.isEmpty() && failures.isEmpty()) return ReconcileResult.NoChange
+                val hadItems = indexed.size + failures.keys.count { it !in indexed }
                 val visionTokens = appSettings.visionTokens
                 vectorIndex.resetFor(
                     IndexMetadata.from(
@@ -139,7 +141,7 @@ class ReconcileIndex
                         createdAtMs = clock.nowMs(),
                     ),
                 )
-                return ReconcileResult.Changed(removed = hadVectors, purged = true, indexingNeeded = false)
+                return ReconcileResult.Changed(removed = hadItems, purged = true, indexingNeeded = false)
             }
             val excludedBucketIds = appSettings.excludedBucketIds
             val includeVideos = appSettings.indexVideos && catalog.videoAccess()
@@ -162,6 +164,14 @@ class ReconcileIndex
                 } else {
                     indexed
                 }
+            // Failure-only rows: an ID with an index_failure row and no vector row is invisible to
+            // indexedGenerations(), so it would otherwise never be pruned. Video failure rows obey
+            // the video rule above.
+            val failureOnly =
+                failures.filter { (id, kind) ->
+                    id !in indexed &&
+                        !(appSettings.indexVideos && !includeVideos && kind == MediaKind.VIDEO)
+                }
             val excludedIds =
                 if (excludedBucketIds.isEmpty()) {
                     emptySet()
@@ -182,10 +192,11 @@ class ReconcileIndex
                     mountedVolumes = catalog.mountedVolumes(),
                     excludedIds = excludedIds,
                 )
+            val failureRemovals = failureOnly.keys.filter { it !in exposed }
             // D1: never prune on the first suspicious pass after a reboot/rescan. The arm is
             // process-local, so a process restart re-arms and cannot wipe the index by accident.
             if (deferPrune(
-                    indexedCount = comparableIndexed.size,
+                    indexedCount = comparableIndexed.size + failureOnly.size,
                     exposedCount = exposed.size,
                     firstSuspiciousAtMs = firstSuspiciousAtMs,
                     nowMs = clock.nowMs(),
@@ -193,15 +204,18 @@ class ReconcileIndex
                 )
             ) {
                 if (firstSuspiciousAtMs == null) firstSuspiciousAtMs = clock.nowMs()
-                return ReconcileResult.PruneDeferred(wouldRemove = plan.removed.size)
+                return ReconcileResult.PruneDeferred(
+                    wouldRemove = plan.removed.size + failureRemovals.size,
+                )
             }
             firstSuspiciousAtMs = null
-            if (plan.removed.isNotEmpty()) vectorIndex.delete(plan.removed)
-            return if (plan.noChange) {
+            val removed = plan.removed + failureRemovals
+            if (removed.isNotEmpty()) vectorIndex.delete(removed)
+            return if (plan.noChange && failureRemovals.isEmpty()) {
                 ReconcileResult.NoChange
             } else {
                 ReconcileResult.Changed(
-                    removed = plan.removed.size,
+                    removed = removed.size,
                     purged = false,
                     indexingNeeded = plan.indexingNeeded,
                 )

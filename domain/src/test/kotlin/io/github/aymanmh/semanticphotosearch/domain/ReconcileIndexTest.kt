@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.domain
 
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeClock
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeEmbedderFactory
+import io.github.aymanmh.semanticphotosearch.domain.fake.FakeFailureLog
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakePhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeSettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeVectorIndex
@@ -23,6 +24,8 @@ class ReconcileIndexTest {
         indexed: List<IndexedPhoto>,
         access: PhotoAccess = PhotoAccess.FULL,
         mounted: Set<String> = setOf("external_primary"),
+        failures: FakeFailureLog = FakeFailureLog(),
+        settings: AppSettings = AppSettings(visionTokens = 70),
     ): Pair<ReconcileResult, FakeVectorIndex> {
         val catalog = FakePhotoCatalog(photos.toMutableList(), access)
         catalog.mounted.clear()
@@ -33,8 +36,9 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = failures,
                 embedderFactory = FakeEmbedderFactory(),
-                settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                settings = FakeSettingsRepository(settings),
                 clock = FakeClock(1_000),
             )
         return runBlocking { useCase() } to index
@@ -98,6 +102,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
                 clock = FakeClock(1_000),
@@ -133,6 +138,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
                 clock = clock,
@@ -161,6 +167,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
                 clock = clock,
@@ -208,6 +215,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
                 clock = clock,
@@ -242,6 +250,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
                 clock = FakeClock(1_000),
@@ -263,6 +272,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
                 clock = FakeClock(1_000),
@@ -288,6 +298,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
                 clock = FakeClock(1_000),
@@ -309,6 +320,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = false)),
                 clock = FakeClock(1_000),
@@ -331,6 +343,7 @@ class ReconcileIndexTest {
             ReconcileIndex(
                 catalog = catalog,
                 vectorIndex = index,
+                failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
                 clock = FakeClock(1_000),
@@ -341,6 +354,56 @@ class ReconcileIndexTest {
         assertEquals(ReconcileResult.Changed(removed = 2, purged = true, indexingNeeded = false), result)
         assertTrue(index.rows.isEmpty())
         assertTrue(index.videoRows.isEmpty())
+    }
+
+    @Test
+    fun uRec11AFailureOnlyIdMissingFromMediaStoreIsPrunedByReconcile() {
+        val failures = FakeFailureLog()
+        failures.entries[MediaId(2)] =
+            FakeFailureLog.Entry(
+                attempts = 2,
+                kind = MediaKind.PHOTO,
+                reason = FailureReason.DECODE,
+                generationModified = 5,
+            )
+
+        val (result, index) =
+            reconcile(
+                photos = listOf(photo(1)),
+                indexed = listOf(indexedPhoto(1)),
+                failures = failures,
+            )
+
+        assertEquals(ReconcileResult.Changed(removed = 1, purged = false, indexingNeeded = false), result)
+        assertEquals(listOf(setOf(MediaId(2))), index.deleteCalls)
+    }
+
+    @Test
+    fun uRec12WithoutVideoAccessAVideoFailureOnlyIdIsKept() {
+        val failures = FakeFailureLog()
+        failures.entries[MediaId(2)] =
+            FakeFailureLog.Entry(
+                attempts = 3,
+                kind = MediaKind.VIDEO,
+                reason = FailureReason.EMBED,
+                generationModified = 20,
+            )
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        catalog.videoAccessValue = false
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                failureLog = failures,
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                clock = FakeClock(1_000),
+            )
+
+        assertEquals(ReconcileResult.NoChange, runBlocking { useCase() })
+        assertTrue(index.deleteCalls.isEmpty())
     }
 
     @Test

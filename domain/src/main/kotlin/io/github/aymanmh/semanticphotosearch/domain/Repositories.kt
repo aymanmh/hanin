@@ -184,6 +184,13 @@ interface FailureLog {
     /** Attempts >= MAX_ATTEMPTS. */
     suspend fun skipped(): Map<MediaId, SkippedPhoto>
 
+    /**
+     * Every `index_failure` row, skipped or not, with its kind. Reconcile and the run's removal
+     * step use it to prune failure rows whose item is gone from MediaStore: an ID that has no
+     * vector row has no other way to be found.
+     */
+    suspend fun failureKinds(): Map<MediaId, MediaKind>
+
     suspend fun clear(id: MediaId)
 
     /** "Retry skipped". */

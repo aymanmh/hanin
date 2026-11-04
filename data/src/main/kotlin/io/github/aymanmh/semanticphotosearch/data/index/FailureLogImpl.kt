@@ -63,6 +63,14 @@ class FailureLogImpl
                         )
                 }
 
+        override suspend fun failureKinds(): Map<MediaId, MediaKind> =
+            failureDao
+                .failureKinds()
+                .associate { row ->
+                    MediaId(row.mediaId) to
+                        (MediaKind.entries.firstOrNull { it.name == row.kind } ?: MediaKind.PHOTO)
+                }
+
         override suspend fun clear(id: MediaId) {
             inTransaction {
                 failureDao.delete(listOf(id.value), MediaKind.PHOTO.name)

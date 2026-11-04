@@ -433,6 +433,20 @@ class RoomStorageTest {
             assertEquals(MediaKind.VIDEO.name, requireNotNull(failureDao.get(3)).kind)
         }
 
+    @Test
+    fun uDao17DeleteRemovesAFailureOnlyId() =
+        runBlocking {
+            // An ID that only has an index_failure row has no vector row to classify it.
+            failureLog.recordFailure(MediaId(5), MediaKind.VIDEO, 20, FailureReason.DECODE)
+            failureLog.recordFailure(MediaId(6), MediaKind.PHOTO, 10, FailureReason.EMBED)
+
+            vectorIndex.delete(listOf(MediaId(5)))
+
+            assertNull(failureDao.get(5))
+            assertNotNull(failureDao.get(6))
+            assertEquals(0, vectorIndex.count())
+        }
+
     private fun indexedVideo(
         id: Long,
         generation: Long = 10,

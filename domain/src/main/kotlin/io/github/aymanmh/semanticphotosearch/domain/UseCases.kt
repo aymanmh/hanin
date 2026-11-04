@@ -249,15 +249,20 @@ class RunIndexing
                 // banner's queued decision never compares against a stale previous run (9.4).
                 recordScope(media, appSettings, access)
 
+                val indexedGenerations = vectorIndex.indexedGenerations()
                 val plan =
                     IndexDiff.plan(
                         catalog = media,
                         excludedBucketIds = appSettings.excludedBucketIds,
-                        indexed = vectorIndex.indexedGenerations(),
+                        indexed = indexedGenerations,
                         skipped = initialSkipped,
                         rebuiltVolumes = rebuiltVolumes(),
                     )
 
+                val eligibleIds =
+                    media
+                        .filter { it.bucketId !in appSettings.excludedBucketIds }
+                        .mapTo(mutableSetOf()) { it.id }
                 val indexedVolumes = vectorIndex.indexedVolumes()
                 val keepVideosWithoutAccess = appSettings.indexVideos && !includeVideos
                 applyRemovals(
@@ -265,6 +270,17 @@ class RunIndexing
                     removable = removableIds(plan.toRemove, indexedVolumes, keepVideosWithoutAccess),
                     indexedCount = vectorIndex.count(),
                 )
+                // Failure-only rows have no vector row, so the diff cannot see them. Remove those
+                // whose item is no longer eligible; a video failure follows the video rule above.
+                val failureOnlyRemovals =
+                    failureLog
+                        .failureKinds()
+                        .filter { (id, kind) ->
+                            id !in indexedGenerations &&
+                                id !in eligibleIds &&
+                                !(keepVideosWithoutAccess && kind == MediaKind.VIDEO)
+                        }.keys
+                if (failureOnlyRemovals.isNotEmpty()) vectorIndex.delete(failureOnlyRemovals)
                 recordScope(media, appSettings, access)
 
                 val byId = media.associateBy { it.id }

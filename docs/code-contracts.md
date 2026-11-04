@@ -280,6 +280,11 @@ interface VectorIndex {
     /** One transaction: delete all vectors (photos, videos, frames) and failures, write [new] metadata. */
     suspend fun resetFor(new: IndexMetadata)
     suspend fun upsert(photos: List<IndexedPhoto>)
+    /**
+     * Removes every photo row, video row, video frame and index_failure row for [ids]. Failure
+     * rows go by ID alone (media_id is unique across kinds), so an ID with only a failure row is
+     * removed too.
+     */
     suspend fun delete(ids: Collection<MediaId>)          // photos and videos (frames included)
     suspend fun indexedGenerations(): Map<MediaId, Long>  // for the diff; photos and videos
     /** Volume of every indexed row (photos and videos); used by the unmounted-volume guard. */
@@ -324,6 +329,8 @@ interface FailureLog {
     /** [kind] is stored in index_failure.kind; every write path sets it. */
     suspend fun recordFailure(id: MediaId, kind: MediaKind, generationModified: Long, reason: FailureReason)
     suspend fun skipped(): Map<MediaId, SkippedPhoto>    // attempts >= MAX_ATTEMPTS; photos and videos
+    /** Every index_failure row, skipped or not, with its kind; lets reconcile prune failure-only IDs. */
+    suspend fun failureKinds(): Map<MediaId, MediaKind>
     suspend fun clear(id: MediaId)                        // both kinds for that ID
     suspend fun clearAll()                               // "Retry skipped"
     companion object { const val MAX_ATTEMPTS = 3 }
@@ -880,6 +887,7 @@ fun interface IndexReconciler {
 class ReconcileIndex @Inject constructor(
     private val catalog: MediaCatalog,
     private val vectorIndex: VectorIndex,
+    private val failureLog: FailureLog,
     private val embedderFactory: EmbedderFactory,
     private val settings: SettingsRepository,
     private val clock: Clock,
@@ -901,6 +909,7 @@ sealed interface ReconcileResult {
 
 - `NONE` access → purge: `vectorIndex.resetFor(IndexMetadata.from(descriptorFor(visionTokens), now))` removes every vector and failure row (the metadata row is rewritten).
 - Otherwise it compares both directions: indexed − exposed is pruned except vectors on an unmounted volume; exposed − indexed (or a changed generation) means `indexingNeeded`.
+- Failure-only IDs (`failureLog.failureKinds()` without a vector row) are pruned too when exposed no longer contains them; they are part of the rescan-deferral count and of `removed`.
 - A failed catalog read returns `Unavailable` and deletes nothing.
 - `mountedVolumes()`/`indexedVolumes()` supply the unmounted-volume guard.
 - **Videos (rev. 4.0):** it reads the catalog as the run does (`allMedia(includeVideos = settings.indexVideos && catalog.videoAccess())`). With `indexVideos` on but no video access, video rows are left out of the comparison (never pruned, never `indexingNeeded`). With `indexVideos` off, any leftover video rows are pruned. A new or edited video sets `indexingNeeded`. The rescan-like-exposure deferral counts items.
@@ -1040,7 +1049,7 @@ float16 conversion lives in `data` (`android.util.Half` or a manual bit conversi
 | `generation_modified` | INTEGER NOT NULL | at the last attempt |
 | `last_attempt_ms` | INTEGER NOT NULL | |
 
-A successful embed deletes the row. `deleteAllVideos` removes every row with `kind = VIDEO`, including videos that never acquired a `video_item` row; photo deletes remove only `kind = PHOTO` rows. The table is not shown anywhere except the "N photos skipped" list.
+A successful embed deletes the row. `delete(ids)` removes the failure row for every ID passed in, whatever its kind and whether or not a vector row exists, because `media_id` is unique across photos and videos. `deleteAllVideos` removes every row with `kind = VIDEO`, including videos that never acquired a `video_item` row. Reconcile and the run's removal step pass failure-only IDs (no vector row) to `delete` when their item is gone from MediaStore; with `indexVideos` on and no video access, video failure rows are kept. The table is not shown anywhere except the "N photos skipped" list.
 
 ### 3.3a `video_item` (rev. 4.0)
 

@@ -92,18 +92,13 @@ class VectorIndexImpl
         override suspend fun delete(ids: Collection<MediaId>) {
             if (ids.isEmpty()) return
             val values = ids.map { it.value }
-            val photoIds = vectorDao.existingIds(values)
-            val videoIds = videoItemDao.existingIds(values)
             inTransaction {
-                if (photoIds.isNotEmpty()) {
-                    vectorDao.delete(photoIds)
-                    failureDao.delete(photoIds, MediaKind.PHOTO.name)
-                }
-                if (videoIds.isNotEmpty()) {
-                    videoFrameDao.delete(videoIds)
-                    videoItemDao.delete(videoIds)
-                    failureDao.delete(videoIds, MediaKind.VIDEO.name)
-                }
+                vectorDao.delete(values)
+                videoFrameDao.delete(values)
+                videoItemDao.delete(values)
+                // media_id is unique across photos and videos, so failure rows go by ID alone:
+                // an ID that only has an index_failure row has no vector row to classify it.
+                failureDao.deleteAny(values)
             }
         }
 
