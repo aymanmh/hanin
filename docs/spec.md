@@ -34,6 +34,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 4.1 (2026-11-04, slice 11 closed):** D-22 (first index with videos) passed; D-7, D-8b, D-8c and D-18 re-run with videos in the plan and passed (§12). Two decisions confirmed (Appendix B): no per-video checkpoint; turning videos off still deletes the video index. Next: slice 12.
 >
 > **Rev. 4.2 (2026-11-04, slice 12.1):** video result tiles open externally through Open with until slice 13; the Viewer paging snapshot is photo-only; the type filter is three segmented chips; `VideoThumbnail` carries its volume. Four decision-log entries and one known limitation (Appendix B).
+>
+> **Rev. 4.3 (2026-11-04, slice 12 closed):** D-23 passed. Find similar is disabled for a video name match, which has no matching moment (§4.4, §4.5, rule 9; built in slice 13). The D-3 re-run with videos moves to slice 13. One decision-log entry.
 
 ## Document set
 
@@ -184,7 +186,7 @@ Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_
 - **Videos:** one tile per video, scored by its best frame. The tile is the system thumbnail with a play icon, the duration (bottom right) and the matching moment ("at 1:23", bottom left; none for a name match). `minScore`, the divider and the match-score label use the best-frame score.
 - **Type chip:** All / Photos / Videos next to Date and Folders, applied before ranking, same reset rules. Shown only while video indexing is on.
 - Name matches cover video file names; a trailing video extension (`mp4`, `mov`, `3gp`, `mkv`, `webm`, `m4v`) is stripped from the query like an image one.
-- Multi-select Share works across photos and videos (`*/*` when mixed). Find similar from a video uses its best frame and returns photos and videos.
+- Multi-select Share works across photos and videos (`*/*` when mixed). Find similar from a video uses its best frame and returns photos and videos. It is disabled for a video name match, which has no matching moment.
 
 ### 4.5 Viewer
 - Swipe through the current result list. Zoom (subsampled), Share, Open with, Find similar.
@@ -194,7 +196,7 @@ Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_
 - Missing or deleted files: placeholder, skipped when swiping. Checked when the Viewer opens and every time the app returns to the foreground. The results grid is not refreshed by a deletion; its thumbnail shows the placeholder and opens on the next valid photo.
 - Viewer errors are logged by exception class and media ID only; a file-not-found message would contain the path (§7).
 - **Video pages:** the system thumbnail until the page settles, then one shared Media3 `ExoPlayer` with `PlayerView`'s standard controls, prepared and **paused** at the matching moment (nearest keyframe; 0:00 for a name match). Normal sound when played. No zoom. Leaving the page pauses and detaches the player; the app going to the background releases it, and returning re-prepares it at the last position.
-- Video actions: Share, Open with (another app usually starts at 0:00), Find similar from the opened frame (disabled when the video is not indexed), Info (date, size, resolution, duration, path, opened moment, frames indexed, backend of that frame, model, token budget, runtime in use).
+- Video actions: Share, Open with (another app usually starts at 0:00), Find similar from the opened frame (disabled when the video is not indexed or was opened from a name match), Info (date, size, resolution, duration, path, opened moment, frames indexed, backend of that frame, model, token budget, runtime in use).
 
 ### 4.6 Notifications
 - Bulk-index progress with ETA and pause reason. The progress notification has exactly one action derived from the real state: **Pause** while running, **Resume** while user-paused, none while waiting/inactive/completed. It uses the same pause path as the in-app control and updates when paused/resumed elsewhere. Completion notification (first index, including resumed) has **no actions**, opens the app, is not ongoing and auto-dismisses after 6 seconds. Channels: `runtime-behaviour.md` §6.3.
@@ -399,7 +401,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 6. Divider thresholds belong to one index key; another model, runtime or token budget needs recalibration.
 7. `domain` has no Android dependencies and no `Bitmap`.
 8. One change signal: `generation_modified`.
-9. "Find similar" is disabled for photos not yet indexed; missing files are handled in grid and Viewer.
+9. "Find similar" is disabled for items not yet indexed and for a video without a matching moment (a name match); missing files are handled in grid and Viewer.
 10. One owner for the engine lifecycle; services and workers in the app's own process.
 11. Merge rules: de-duplicate, filters apply to name matches, divider uses semantic scores only.
 12. No paths, names or queries in logs.
@@ -627,3 +629,4 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | `VideoThumbnail` | `VideoThumbnail(id)` | `VideoThumbnail(id, volume)` — approved | Non-primary volumes need their own content URI (slice 12.1) |
 | Failure rows on an unmounted volume | Add a volume column to `index_failure` | Known limitation: failure-only rows are pruned as not exposed; attempts restart on remount, no vectors are lost. Add the volume column at the next schema migration that is already happening for other reasons | `index_failure` has no volume column and no standalone migration is planned (slice 12.1) |
 | Folders sheet video counts | Show "N photos · M videos" in the results folder sheet | Deferred to the type-chip/folders follow-up | Video counts are not needed for the type filter itself; the excluded-folders screen already shows both (slice 12.1) |
+| Find similar on a video name match | Use the first stored frame (the contract fallback) | Disabled in the grid and the Viewer (slice 13); the `:domain` fallback stays but is never sent | The first frame is arbitrary (often black or a title card) and its results read as noise (D-23 review) |

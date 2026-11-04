@@ -33,6 +33,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 > **Rev. 2.12 (2026-10-27, slice 9.3):** new pure `chargingWaitMode` (§1.8) and the `:data` wait ports `ForegroundState`, `BackgroundIndexWait`/`BackgroundWait` (§1.5b). A wait is in-process only with a visible foreground app; otherwise it is the unique charging-constrained `index_when_charging` one-shot and takes no run slot. `ServiceStarter.start` gains `forceNow` for **Index now** on a service trigger. `withIndexingStopped` cancels both wait kinds. Additive except the `ServiceStarter` defaulted parameter.
 >
 > **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** renames `Photo` → `MediaItem`, `PhotoCatalog` → `MediaCatalog`, `allPhotos` → `allMedia`, `ScoredPhoto` → `ScoredItem` (§1.2, §1.5, §1.7); `MediaKind`, `Folder.videoCount`, `MediaCatalog.videoAccess()` and `includeVideos`; `VideoFrameSource`/`VideoFrameReader`/`VideoFrame` (§1.5); `IndexedFrame`, `IndexedVideo` and the `VectorIndex` video methods (§1.5); `SearchFilters.kinds`, `SearchInput.Similar.frameMs`, `NameMatch` (§1.7); `FrameSampler`, `FrameHash`, `WorkUnits`, `FileNameMatcher.MEDIA_EXTENSIONS` (§1.8); `IndexProgress` per-kind fields, `IndexStage.EXTRACT`, the video path of `RunIndexing`, video rules for `SearchableCount` and `ReconcileIndex`, new `SetVideoIndexing` (§1.9); `AppSettings.indexVideos` and key `index_videos` (§1.6, §4); tables `video_item`, `video_frame` (§3, Room still version 1); work units for the gates (§1.5b, §1.8). Rev. notes above keep the phase-1 names.
+>
+> **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -705,7 +707,7 @@ class IndexMismatchException(val engineKey: String, val indexKey: String) : Exce
 Behaviour:
 1. `vectorIndex.metadata()` is null → return an empty result with `indexedFraction = 0f`.
 2. **Text:** `engine.use(UI, preferred)`, where `preferred` is GPU if `backendMode == GPU`, else CPU. Inside the block, if `embedder.descriptor.indexKey != metadata.indexKey`, throw `IndexMismatchException`; otherwise call `embedText`. Name matches come from `vectorSearch.nameMatches(FileNameMatcher.tokenizeQuery(q), filters, config.nameMatchCap)`. Semantic results come from `topK(…, config.topK, exclude = nameMatches)`. The year suggestion comes from `YearDetector` and is never applied.
-3. **Similar:** for a photo `vectorIndex.get(source)`; for a video `vectorIndex.frame(source, frameMs ?: 0)` (the first stored frame when `frameMs` is null). Null means an empty result. No embedder call and no key check. No name matches. `exclude = {source}` (the whole video). `yearSuggestion = null`.
+3. **Similar:** for a photo `vectorIndex.get(source)`; for a video `vectorIndex.frame(source, frameMs ?: 0)` (the first stored frame when `frameMs` is null; rev. 4.1: the UI never sends a null `frameMs` for a video, because Find similar is disabled for a name match). Null means an empty result. No embedder call and no key check. No name matches. `exclude = {source}` (the whole video). `yearSuggestion = null`.
 4. `dividerIndex = Divider.index(semantic scores, scoring.forIndex(metadata.indexKey))`, on item scores (a video's best frame); `minScore` likewise (text only).
 5. `indexedFraction` (items): `eligible = runStore.lastEligibleCount()`. If eligible is 0, the value is `1f`; otherwise `min(1f, vectorIndex.count().toFloat() / eligible)`.
 6. It does not write search history. The UI does that on submit or when a result is opened.
@@ -954,7 +956,7 @@ Order:
 
 Crash recovery: a crash between `resetFor` and the settings write leaves the index key and the engine key different. Search then throws `IndexMismatchException`, whose "Rebuild index" action calls `ChangeModel(currentTokens)`. "Clear index" in Settings is `ChangeModel(current visionTokens)`.
 
-`FindSimilar` is not a separate class: `SearchInput.Similar` reuses the stored vector of the source photo or video frame (no embedder call). It is unavailable for items not yet indexed (`VectorIndex.get(id) == null` for a photo, `getVideo(id) == null` for a video).
+`FindSimilar` is not a separate class: `SearchInput.Similar` reuses the stored vector of the source photo or video frame (no embedder call). It is unavailable for items not yet indexed (`VectorIndex.get(id) == null` for a photo, `getVideo(id) == null` for a video), and, from rev. 4.1, for a video without a frame time (a name match).
 
 #### `SetVideoIndexing` (rev. 4.0)
 
