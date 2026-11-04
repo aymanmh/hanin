@@ -61,7 +61,7 @@ class SearchPhotos
                                     query = embedding,
                                     filters = filters,
                                     k = config.topK,
-                                    exclude = nameMatches.toSet(),
+                                    exclude = nameMatches.mapTo(HashSet()) { it.id },
                                 ).filter { it.score >= config.minScore }
                         SearchResult(
                             nameMatches = nameMatches,
@@ -74,12 +74,15 @@ class SearchPhotos
                 }
 
                 is SearchInput.Similar -> {
-                    val source =
-                        vectorIndex.get(input.source)
+                    // A photo's stored vector, or the video frame at frameMs (its first stored
+                    // frame when null). An unindexed item returns null and gives an empty result.
+                    val sourceEmbedding =
+                        vectorIndex.get(input.source)?.embedding
+                            ?: vectorIndex.frame(input.source, input.frameMs ?: 0)?.embedding
                             ?: return emptyResult(indexedFraction)
                     val semantic =
                         vectorSearch.topK(
-                            query = source.embedding,
+                            query = sourceEmbedding,
                             filters = filters,
                             k = config.topK,
                             exclude = setOf(input.source),

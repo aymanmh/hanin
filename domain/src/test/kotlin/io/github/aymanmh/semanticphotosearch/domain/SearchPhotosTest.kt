@@ -32,10 +32,10 @@ class SearchPhotosTest {
             val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
 
             assertEquals(20, result.nameMatches.size)
-            assertEquals((25L downTo 6L).map { MediaId(it) }, result.nameMatches)
-            assertTrue(result.semantic.none { it.id in result.nameMatches })
+            assertEquals((25L downTo 6L).map { NameMatch(MediaId(it), MediaKind.PHOTO) }, result.nameMatches)
+            assertTrue(result.semantic.none { scored -> result.nameMatches.any { it.id == scored.id } })
             assertEquals(
-                result.nameMatches.toSet(),
+                result.nameMatches.map { it.id }.toSet(),
                 env.search.topKCalls
                     .single()
                     .exclude,
@@ -88,6 +88,20 @@ class SearchPhotosTest {
         }
 
     @Test
+    fun uFloor4TheMinimumScoreAppliesToAVideosBestFrame() =
+        runTest {
+            val env = Environment()
+            env.search.seed(photo(1), score = 0.90f)
+            // A video is scored by its best frame; the cache collapses the other frames first.
+            env.search.seed(video(2), score = 0.61f)
+            env.search.seed(video(3), score = 0.59f)
+
+            val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
+
+            assertEquals(listOf(MediaId(1), MediaId(2)), result.semantic.map { it.id })
+        }
+
+    @Test
     fun filtersApplyToNameMatchesAndSemanticResults() =
         runTest {
             val env = Environment()
@@ -98,7 +112,7 @@ class SearchPhotosTest {
 
             val result = env.searchPhotos(SearchInput.Text("beach"), filters)
 
-            assertEquals(listOf(MediaId(2)), result.nameMatches)
+            assertEquals(listOf(NameMatch(MediaId(2), MediaKind.PHOTO)), result.nameMatches)
             assertEquals(listOf(MediaId(3)), result.semantic.map { it.id })
             assertEquals(
                 filters,
@@ -125,7 +139,7 @@ class SearchPhotosTest {
 
             val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
 
-            assertEquals(listOf(MediaId(9)), result.nameMatches)
+            assertEquals(listOf(NameMatch(MediaId(9), MediaKind.PHOTO)), result.nameMatches)
             assertEquals(3, result.dividerIndex)
         }
 
@@ -234,6 +248,81 @@ class SearchPhotosTest {
             assertEquals(1f, result.indexedFraction)
         }
 
+    @Test
+    fun uSearch11SimilarVideoUsesTheFrameVectorAndExcludesTheWholeVideo() =
+        runTest {
+            val env = Environment()
+            env.index.seedVideo(indexedVideo(10, frameTimes = listOf(1_000, 5_000)))
+            env.search.seed(photo(1), score = 0.9f)
+            env.search.seed(video(10), score = 0.95f)
+            env.search.seed(photo(2), score = 0.8f)
+
+            val result =
+                env.searchPhotos(
+                    SearchInput.Similar(MediaId(10), frameMs = 5_000),
+                    SearchFilters(),
+                )
+
+            assertEquals(listOf(MediaId(10) to 5_000L), env.index.frameCalls)
+            assertTrue(env.engine.useCalls.isEmpty())
+            assertEquals(listOf(MediaId(1), MediaId(2)), result.semantic.map { it.id })
+            assertEquals(
+                setOf(MediaId(10)),
+                env.search.topKCalls
+                    .single()
+                    .exclude,
+            )
+        }
+
+    @Test
+    fun uSearch12SimilarVideoWithoutAFrameUsesTheFirstStoredFrame() =
+        runTest {
+            val env = Environment()
+            env.index.seedVideo(indexedVideo(10, frameTimes = listOf(1_000, 5_000)))
+
+            val result = env.searchPhotos(SearchInput.Similar(MediaId(10)), SearchFilters())
+
+            assertEquals(listOf(MediaId(10) to 0L), env.index.frameCalls)
+            assertTrue(env.engine.useCalls.isEmpty())
+            assertTrue(result.nameMatches.isEmpty())
+            assertTrue(result.semantic.isEmpty())
+        }
+
+    @Test
+    fun uSearch13NameMatchesIncludeVideosAndHonourKinds() =
+        runTest {
+            val env = Environment()
+            env.search.seed(photo(1, name = "beach_1.jpg"), score = 0.5f)
+            env.search.seed(video(2, name = "beach_2.mp4"), score = 0.5f)
+
+            val result =
+                env.searchPhotos(
+                    SearchInput.Text("beach"),
+                    SearchFilters(kinds = setOf(MediaKind.VIDEO)),
+                )
+
+            assertEquals(listOf(NameMatch(MediaId(2), MediaKind.VIDEO)), result.nameMatches)
+            assertEquals(
+                setOf(MediaKind.VIDEO),
+                env.search.nameMatchCalls
+                    .single()
+                    .filters.kinds,
+            )
+        }
+
+    @Test
+    fun uSearch14IndexedFractionCountsItems() =
+        runTest {
+            val env = Environment()
+            env.index.seed(indexedPhoto(1))
+            env.index.seedVideo(indexedVideo(2, frameTimes = listOf(1_000)))
+            env.runStore.eligible = 2
+
+            val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
+
+            assertEquals(1f, result.indexedFraction)
+        }
+
     private class Environment {
         val settings = FakeSettingsRepository()
         val index = FakeVectorIndex()
@@ -280,4 +369,47 @@ private fun photo(
         width = 100,
         height = 100,
         durationMs = 0,
+    )
+
+private fun video(
+    id: Long,
+    dateTakenMs: Long = id * 1_000,
+    name: String = "video_$id.mp4",
+): MediaItem =
+    MediaItem(
+        id = MediaId(id),
+        kind = MediaKind.VIDEO,
+        volume = "external_primary",
+        displayName = name,
+        bucketId = 1,
+        bucketName = "Camera",
+        dateTakenMs = dateTakenMs,
+        generationModified = 1,
+        mimeType = "video/mp4",
+        sizeBytes = 100,
+        width = 1920,
+        height = 1080,
+        durationMs = 10_000,
+    )
+
+private fun indexedVideo(
+    id: Long,
+    frameTimes: List<Long>,
+): IndexedVideo =
+    IndexedVideo(
+        id = MediaId(id),
+        volume = "external_primary",
+        generationModified = 1,
+        dateTakenMs = id * 1_000,
+        bucketId = 1,
+        displayName = "video_$id.mp4",
+        durationMs = 10_000,
+        frames =
+            frameTimes.map { timeMs ->
+                IndexedFrame(
+                    timeMs = timeMs,
+                    embedding = Embedding.of(FloatArray(768) { if (it == 0) 1f else 0f }),
+                    backend = BackendKind.CPU,
+                )
+            },
     )

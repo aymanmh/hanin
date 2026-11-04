@@ -8,6 +8,8 @@ package io.github.aymanmh.semanticphotosearch.data.search
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
+import io.github.aymanmh.semanticphotosearch.domain.NameMatch
 import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import org.junit.Assert.assertEquals
@@ -38,7 +40,7 @@ class CacheSnapshotTest {
         val expected =
             rows
                 .map { row ->
-                    ScoredItem(MediaId(row.id), query dot Embedding.of(row.embedding))
+                    ScoredItem(MediaId(row.id), MediaKind.PHOTO, query dot Embedding.of(row.embedding), frameMs = null)
                 }.sortedByDescending { it.score }
                 .take(20)
 
@@ -84,13 +86,100 @@ class CacheSnapshotTest {
         assertFalse(withoutOne.any { it.id == MediaId(1) })
 
         val newestBeach = snapshot.nameMatches(listOf("beach"), SearchFilters(), cap = 1)
-        assertEquals(listOf(MediaId(2)), newestBeach)
+        assertEquals(listOf(NameMatch(MediaId(2), MediaKind.PHOTO)), newestBeach)
 
         val bothWords = snapshot.nameMatches(listOf("beach", "sunset"), SearchFilters(), cap = 10)
-        assertEquals(listOf(MediaId(1)), bothWords)
+        assertEquals(listOf(NameMatch(MediaId(1), MediaKind.PHOTO)), bothWords)
 
         val filtered = snapshot.nameMatches(listOf("beach"), SearchFilters(bucketIds = setOf(1)), cap = 10)
-        assertEquals(listOf(MediaId(1)), filtered)
+        assertEquals(listOf(NameMatch(MediaId(1), MediaKind.PHOTO)), filtered)
+    }
+
+    @Test
+    fun uCache5AVideoIsScoredByItsBestFrameAndCarriesThatFrameTime() {
+        val snapshot =
+            CacheSnapshot.from(
+                listOf(
+                    CacheRow(10, axisVector(1), 1_000, 1, "VID_10.mp4", MediaKind.VIDEO, frameMs = 1_000),
+                    CacheRow(10, axisVector(0), 1_000, 1, "VID_10.mp4", MediaKind.VIDEO, frameMs = 5_000),
+                    CacheRow(1, axisVector(2), 1_000, 1, "photo_1.jpg"),
+                ),
+            )
+        val query = Embedding.of(axisVector(0))
+
+        val result = snapshot.topK(query, SearchFilters(), k = 10)
+
+        val video = result.first { it.id == MediaId(10) }
+        assertEquals(MediaKind.VIDEO, video.kind)
+        assertEquals(5_000L, video.frameMs)
+        assertEquals(1f, video.score, 1e-5f)
+        assertEquals(1, result.count { it.id == MediaId(10) })
+    }
+
+    @Test
+    fun uCache6KCountsItemsAndAVideoAppearsOnce() {
+        val rows = ArrayList<CacheRow>()
+        // One video with 30 top-scoring frames.
+        repeat(30) { index ->
+            rows += CacheRow(1, axisVector(0), 1_000, 1, "VID_1.mp4", MediaKind.VIDEO, frameMs = index * 1_000L)
+        }
+        // 100 lower-scoring photos.
+        (2L..101L).forEach { id ->
+            rows += CacheRow(id, axisVector(1), 1_000, 1, "photo_$id.jpg")
+        }
+        val snapshot = CacheSnapshot.from(rows)
+
+        val result = snapshot.topK(Embedding.of(axisVector(0)), SearchFilters(), k = 100)
+
+        assertEquals(100, result.size)
+        assertEquals(1, result.count { it.id == MediaId(1) })
+        assertEquals(MediaKind.VIDEO, result.first().kind)
+    }
+
+    @Test
+    fun uCache7KindsFilterPhotosAndVideosAndEmptyMeansBoth() {
+        val snapshot =
+            CacheSnapshot.from(
+                listOf(
+                    CacheRow(1, axisVector(0), 1_000, 1, "photo_1.jpg"),
+                    CacheRow(2, axisVector(0), 1_000, 1, "VID_2.mp4", MediaKind.VIDEO, frameMs = 500),
+                ),
+            )
+        val query = Embedding.of(axisVector(0))
+
+        val photosOnly = snapshot.topK(query, SearchFilters(kinds = setOf(MediaKind.PHOTO)), k = 10)
+        assertEquals(listOf(MediaId(1)), photosOnly.map { it.id })
+        assertTrue(photosOnly.all { it.kind == MediaKind.PHOTO })
+
+        val videosOnly = snapshot.topK(query, SearchFilters(kinds = setOf(MediaKind.VIDEO)), k = 10)
+        assertEquals(listOf(MediaId(2)), videosOnly.map { it.id })
+        assertTrue(videosOnly.all { it.kind == MediaKind.VIDEO })
+
+        val both = snapshot.topK(query, SearchFilters(), k = 10)
+        assertEquals(setOf(MediaId(1), MediaId(2)), both.map { it.id }.toSet())
+    }
+
+    @Test
+    fun uCache8ExcludingAVideoRemovesAllItsFrames() {
+        val snapshot =
+            CacheSnapshot.from(
+                listOf(
+                    CacheRow(2, axisVector(0), 1_000, 1, "photo_2.jpg"),
+                    CacheRow(10, axisVector(0), 1_000, 1, "VID_10.mp4", MediaKind.VIDEO, frameMs = 1_000),
+                    CacheRow(10, axisVector(0), 1_000, 1, "VID_10.mp4", MediaKind.VIDEO, frameMs = 5_000),
+                ),
+            )
+
+        val result =
+            snapshot.topK(
+                Embedding.of(axisVector(0)),
+                SearchFilters(),
+                k = 10,
+                exclude = setOf(MediaId(10)),
+            )
+
+        assertEquals(listOf(MediaId(2)), result.map { it.id })
+        assertFalse(result.any { it.id == MediaId(10) })
     }
 
     private fun unitVector(random: Random): FloatArray = Embedding.of(randomValues(random)).values

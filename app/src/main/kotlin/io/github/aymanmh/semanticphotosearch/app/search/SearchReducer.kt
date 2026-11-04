@@ -8,6 +8,7 @@ package io.github.aymanmh.semanticphotosearch.app.search
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
 import java.time.Instant
@@ -71,6 +72,11 @@ sealed interface SearchEvent {
     ) : SearchEvent
 
     data object FoldersCleared : SearchEvent
+
+    /** null = All; otherwise exactly one kind. */
+    data class KindFilterSelected(
+        val kind: MediaKind?,
+    ) : SearchEvent
 
     data object YearSuggestionApplied : SearchEvent
 
@@ -205,6 +211,19 @@ object SearchReducer {
                 SearchReduction(state.copy(filters = state.filters.copy(bucketIds = emptySet())))
             }
 
+            is SearchEvent.KindFilterSelected -> {
+                SearchReduction(
+                    state.copy(
+                        filters =
+                            state.filters.copy(
+                                kinds =
+                                    event.kind?.let { setOf(it) }
+                                        ?: emptySet(),
+                            ),
+                    ),
+                )
+            }
+
             SearchEvent.YearSuggestionApplied -> {
                 SearchReduction(applyYearSuggestion(state))
             }
@@ -258,9 +277,16 @@ object SearchReducer {
         }
         val nameItems =
             result.nameMatches
-                .filter { isSearchable(it) }
-                .map { id ->
-                    ResultItem(id = id, photo = event.photos[id], nameMatch = true, score = null, dimmed = false)
+                .filter { isSearchable(it.id) }
+                .map { match ->
+                    ResultItem(
+                        id = match.id,
+                        photo = event.photos[match.id],
+                        nameMatch = true,
+                        score = null,
+                        dimmed = false,
+                        kind = match.kind,
+                    )
                 }
         val semanticItems =
             result.semantic
@@ -272,6 +298,8 @@ object SearchReducer {
                         nameMatch = false,
                         score = scored.score,
                         dimmed = result.dividerIndex?.let { index >= it } == true,
+                        kind = scored.kind,
+                        frameMs = scored.frameMs,
                     )
                 }
         return state.copy(

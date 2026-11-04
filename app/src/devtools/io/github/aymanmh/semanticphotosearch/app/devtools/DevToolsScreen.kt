@@ -490,6 +490,7 @@ private fun StoragePanel(
 ) {
     Text(stringResource(R.string.storage_title), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.storage_rows, state.rowCount))
+    Text(stringResource(R.string.storage_frames, state.frameCount))
     Text(stringResource(R.string.storage_db_size, state.dbSizeBytes / (1024.0 * 1024.0)))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = viewModel::insertFakeRows, enabled = !state.busy) {

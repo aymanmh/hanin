@@ -77,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -99,8 +100,10 @@ import io.github.aymanmh.semanticphotosearch.app.search.SearchReducer
 import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
 import io.github.aymanmh.semanticphotosearch.app.search.matchScoreLabel
+import io.github.aymanmh.semanticphotosearch.app.viewer.formatMediaTime
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccessSurfaces
@@ -749,6 +752,24 @@ private fun FilterChips(
                 )
             },
         )
+        if (state.indexVideos) {
+            val selectedKind = state.filters.kinds.singleOrNull()
+            FilterChip(
+                selected = selectedKind == null,
+                onClick = { viewModel.setKindFilter(null) },
+                label = { Text(stringResource(R.string.search_kind_all)) },
+            )
+            FilterChip(
+                selected = selectedKind == MediaKind.PHOTO,
+                onClick = { viewModel.setKindFilter(MediaKind.PHOTO) },
+                label = { Text(stringResource(R.string.search_kind_photos)) },
+            )
+            FilterChip(
+                selected = selectedKind == MediaKind.VIDEO,
+                onClick = { viewModel.setKindFilter(MediaKind.VIDEO) },
+                label = { Text(stringResource(R.string.search_kind_videos)) },
+            )
+        }
         state.yearSuggestion?.let { suggestion ->
             AssistChip(
                 onClick = viewModel::applyYearSuggestion,
@@ -841,7 +862,7 @@ private fun ResultsContent(
                                     }
                                 },
                                 onLongClick = { viewModel.toggleSelection(item.id) },
-                                onFindSimilar = { viewModel.onFindSimilar(item.id) },
+                                onFindSimilar = { viewModel.onFindSimilar(item.id, item.frameMs) },
                             )
                         }
                     }
@@ -866,7 +887,7 @@ private fun ResultsContent(
                                         }
                                     },
                                     onLongClick = { viewModel.toggleSelection(item.id) },
-                                    onFindSimilar = { viewModel.onFindSimilar(item.id) },
+                                    onFindSimilar = { viewModel.onFindSimilar(item.id, item.frameMs) },
                                 )
                             }
                         }
@@ -916,6 +937,7 @@ private fun PhotoCell(
                     onLongClick = onLongClick,
                 ),
     ) {
+        val isVideo = item.kind == MediaKind.VIDEO
         if (item.photo == null) {
             // The catalog does not know this row (revoked access, deleted file): never build a URI
             // that cannot be opened; show the placeholder until the prune removes it (item D).
@@ -927,13 +949,18 @@ private fun PhotoCell(
             )
         } else {
             AsyncImage(
-                model = photoUri(item.photo, item.id),
+                model =
+                    if (isVideo) {
+                        VideoThumbnail(id = item.id, volume = item.photo.volume)
+                    } else {
+                        photoUri(item.photo, item.id)
+                    },
                 contentDescription =
                     stringResource(
-                        if (loadFailed) {
-                            R.string.viewer_missing_photo
-                        } else {
-                            R.string.search_photo_content_description
+                        when {
+                            loadFailed -> R.string.viewer_missing_photo
+                            isVideo -> R.string.search_video_content_description
+                            else -> R.string.search_photo_content_description
                         },
                     ),
                 error = painterResource(R.drawable.ic_broken_image),
@@ -943,22 +970,41 @@ private fun PhotoCell(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (showScore) {
-            matchScoreLabel(item.score)?.let { label ->
-                Text(
-                    text = stringResource(R.string.search_match_score, label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                            .background(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                                RoundedCornerShape(4.dp),
-                            ).padding(horizontal = 4.dp, vertical = 2.dp),
-                )
+        if (isVideo && !loadFailed) {
+            Icon(
+                painter = painterResource(R.drawable.ic_play),
+                contentDescription = stringResource(R.string.search_video_play_content_description),
+                tint = Color.White,
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .size(36.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        .padding(6.dp),
+            )
+        }
+        val frameMs = item.frameMs
+        val bottomBadges =
+            buildList {
+                if (showScore) matchScoreLabel(item.score)?.let { add(stringResource(R.string.search_match_score, it)) }
+                if (isVideo && !item.nameMatch && frameMs != null) {
+                    add(stringResource(R.string.search_video_at_time, formatMediaTime(frameMs)))
+                }
             }
+        if (bottomBadges.isNotEmpty()) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                bottomBadges.forEach { label -> PhotoBadge(label) }
+            }
+        }
+        val durationMs = item.photo?.durationMs ?: 0L
+        if (isVideo && durationMs > 0) {
+            PhotoBadge(
+                text = formatMediaTime(durationMs),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+            )
         }
         if (!state.selectionMode) {
             Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
@@ -997,6 +1043,24 @@ private fun PhotoCell(
             }
         }
     }
+}
+
+@Composable
+private fun PhotoBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier =
+            modifier
+                .background(
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                    RoundedCornerShape(4.dp),
+                ).padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -1141,10 +1205,24 @@ private fun sharePhotos(
 ) {
     if (items.isEmpty()) return
     val uris = ArrayList<Uri>(items.size)
-    items.forEach { uris += photoUri(it.photo, it.id) }
+    items.forEach { item ->
+        uris +=
+            if (item.kind == MediaKind.VIDEO) {
+                videoUri(item.photo?.volume, item.id)
+            } else {
+                photoUri(item.photo, item.id)
+            }
+    }
+    val kinds = items.mapTo(HashSet()) { it.kind }
+    val type =
+        when (kinds) {
+            setOf(MediaKind.PHOTO) -> "image/*"
+            setOf(MediaKind.VIDEO) -> "video/*"
+            else -> "*/*"
+        }
     val send =
         Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/*"
+            this.type = type
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -1159,11 +1237,18 @@ private fun openWith(
     context: Context,
     item: ResultItem,
 ) {
+    val uri =
+        if (item.kind == MediaKind.VIDEO) {
+            videoUri(item.photo?.volume, item.id)
+        } else {
+            photoUri(item.photo, item.id)
+        }
+    val fallbackType = if (item.kind == MediaKind.VIDEO) "video/*" else "image/*"
     val view =
         Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(
-                photoUri(item.photo, item.id),
-                item.photo?.mimeType?.takeIf { it.isNotBlank() } ?: "image/*",
+                uri,
+                item.photo?.mimeType?.takeIf { it.isNotBlank() } ?: fallbackType,
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

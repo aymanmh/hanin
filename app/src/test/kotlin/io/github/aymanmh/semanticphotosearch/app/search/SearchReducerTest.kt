@@ -9,6 +9,7 @@ import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.MediaKind
+import io.github.aymanmh.semanticphotosearch.domain.NameMatch
 import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
@@ -195,6 +196,7 @@ class SearchReducerTest {
                 SearchEvent.DateCleared,
                 SearchEvent.FolderToggled(7L),
                 SearchEvent.FoldersCleared,
+                SearchEvent.KindFilterSelected(MediaKind.VIDEO),
                 SearchEvent.YearSuggestionApplied,
                 SearchEvent.SelectionToggled(MediaId(1)),
                 SearchEvent.SelectionCleared,
@@ -214,8 +216,12 @@ class SearchReducerTest {
         val photos = mapOf(MediaId(1) to photo(1))
         val result =
             SearchResult(
-                nameMatches = listOf(MediaId(1), MediaId(2)),
-                semantic = listOf(ScoredItem(MediaId(2), 0.9f), ScoredItem(MediaId(1), 0.5f)),
+                nameMatches = listOf(NameMatch(MediaId(1), MediaKind.PHOTO), NameMatch(MediaId(2), MediaKind.PHOTO)),
+                semantic =
+                    listOf(
+                        ScoredItem(MediaId(2), MediaKind.PHOTO, 0.9f, frameMs = null),
+                        ScoredItem(MediaId(1), MediaKind.PHOTO, 0.5f, frameMs = null),
+                    ),
                 dividerIndex = null,
                 yearSuggestion = null,
                 indexedFraction = 1f,
@@ -236,8 +242,8 @@ class SearchReducerTest {
             )
         val result =
             SearchResult(
-                nameMatches = listOf(MediaId(1)),
-                semantic = listOf(ScoredItem(MediaId(2), 0.9f)),
+                nameMatches = listOf(NameMatch(MediaId(1), MediaKind.PHOTO)),
+                semantic = listOf(ScoredItem(MediaId(2), MediaKind.PHOTO, 0.9f, frameMs = null)),
                 dividerIndex = null,
                 yearSuggestion = null,
                 indexedFraction = 1f,
@@ -315,7 +321,12 @@ class SearchReducerTest {
     private fun filteredState(query: String = "beach"): SearchUiState =
         SearchUiState(
             query = query,
-            filters = SearchFilters(dateRange = DateRange(1_000, 2_000), bucketIds = setOf(7L)),
+            filters =
+                SearchFilters(
+                    dateRange = DateRange(1_000, 2_000),
+                    bucketIds = setOf(7L),
+                    kinds = setOf(MediaKind.VIDEO),
+                ),
             datePreset = DatePreset.CUSTOM,
         )
 

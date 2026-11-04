@@ -75,3 +75,19 @@ fun viewerErrorLine(
 
 /** MediaStore's name for the primary external volume; the path helper stays free of Android types. */
 private const val PRIMARY_VOLUME = "external_primary"
+
+/**
+ * A video time as `m:ss`, or `h:mm:ss` from one hour (U-VIEW 11): 0 → "0:00", 83,000 → "1:23",
+ * 3,723,000 → "1:02:03". Used for the grid duration and matching-moment badges.
+ */
+fun formatMediaTime(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L)) / 1_000L
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(java.util.Locale.ROOT, hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(java.util.Locale.ROOT, minutes, seconds)
+    }
+}

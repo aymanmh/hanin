@@ -82,4 +82,17 @@ class FileNameMatcherTest {
     fun queryWordWithoutLeadingDotIsKept() {
         assertEquals(listOf("beach", "jpg"), FileNameMatcher.tokenizeQuery("beach jpg"))
     }
+
+    @Test
+    fun uName9VideoExtensionIsDroppedFromTheQuery() {
+        assertEquals(
+            listOf("vid", "20240101", "120000"),
+            FileNameMatcher.tokenizeQuery("VID_20240101_120000.mp4"),
+        )
+    }
+
+    @Test
+    fun uName10AWordThatLooksLikeAVideoExtensionIsKeptWithoutTheDot() {
+        assertEquals(listOf("beach", "mp4"), FileNameMatcher.tokenizeQuery("beach mp4"))
+    }
 }

@@ -135,6 +135,13 @@ class ViewerHelpersTest {
         assertFalse(line.contains("could not display"))
     }
 
+    @Test
+    fun uView11FormatMediaTimeUsesMinutesAndHours() {
+        assertEquals("0:00", formatMediaTime(0))
+        assertEquals("1:23", formatMediaTime(83_000))
+        assertEquals("1:02:03", formatMediaTime(3_723_000))
+    }
+
     private fun assertViewerErrorSafe(
         line: String,
         className: String,

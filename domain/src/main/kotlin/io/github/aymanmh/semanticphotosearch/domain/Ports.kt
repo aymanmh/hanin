@@ -18,12 +18,12 @@ interface VectorSearch {
         exclude: Set<MediaId> = emptySet(),
     ): List<ScoredItem>
 
-    /** Rows whose tokenized name matches every word (FileNameMatcher.matches); filtered; newest first; at most [cap]. */
+    /** Items whose tokenized name matches every word (FileNameMatcher.matches); filtered (kinds included); newest first; at most [cap]. */
     suspend fun nameMatches(
         queryWords: List<String>,
         filters: SearchFilters,
         cap: Int,
-    ): List<MediaId>
+    ): List<NameMatch>
 }
 
 enum class ModelStatus {

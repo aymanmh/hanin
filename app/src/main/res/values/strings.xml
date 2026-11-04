@@ -63,6 +63,12 @@
     <string name="search_date_clear">Clear date</string>
     <string name="search_filter_folders">Folders</string>
     <string name="search_filter_folders_count">Folders (%1$d)</string>
+    <string name="search_kind_all">All</string>
+    <string name="search_kind_photos">Photos</string>
+    <string name="search_kind_videos">Videos</string>
+    <string name="search_video_at_time">at %1$s</string>
+    <string name="search_video_content_description">Video</string>
+    <string name="search_video_play_content_description">Video, play</string>
     <string name="search_folders_title">Folders</string>
     <string name="search_folders_all">All folders</string>
     <string name="search_folders_count">%1$d photos</string>
@@ -77,7 +83,7 @@
     <string name="search_selection_close">Clear selection</string>
     <string name="search_selection_share">Share</string>
     <string name="search_selection_open_with">Open with</string>
-    <string name="search_selection_share_title">Share photos</string>
+    <string name="search_selection_share_title">Share</string>
     <string name="search_selection_open_title">Open with</string>
     <string name="search_photo_menu">Photo options</string>
     <string name="search_find_similar">Find similar</string>

@@ -28,6 +28,9 @@ data class ResultItem(
     val nameMatch: Boolean,
     val score: Float?,
     val dimmed: Boolean,
+    val kind: MediaKind = MediaKind.PHOTO,
+    /** A video's matching moment; null for photos and file-name matches. */
+    val frameMs: Long? = null,
 )
 
 enum class DatePreset {
@@ -124,6 +127,8 @@ val IndexingBannerState.queuedText: QueuedBannerText?
 data class SimilarSource(
     val id: MediaId,
     val photo: MediaItem?,
+    /** The frame a video was opened at; null for a photo or a name match. */
+    val frameMs: Long? = null,
 )
 
 data class SearchUiState(

@@ -32,6 +32,7 @@ import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.NameMatch
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PendingMassRemoval
@@ -121,6 +122,7 @@ class FakeVectorIndex : VectorIndex {
     val upsertVideoCalls: MutableList<IndexedVideo> = mutableListOf()
     val deleteCalls: MutableList<Set<MediaId>> = mutableListOf()
     val resetCalls: MutableList<IndexMetadata> = mutableListOf()
+    val frameCalls: MutableList<Pair<MediaId, Long>> = mutableListOf()
     var deleteAllVideosCalls: Int = 0
     private val changesFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
 
@@ -188,6 +190,7 @@ class FakeVectorIndex : VectorIndex {
         id: MediaId,
         timeMs: Long,
     ): IndexedFrame? {
+        frameCalls += id to timeMs
         val video = videoRows[id] ?: return null
         return video.frames.minWithOrNull(
             compareBy<IndexedFrame> { kotlin.math.abs(it.timeMs - timeMs) }.thenBy { it.timeMs },
@@ -321,7 +324,7 @@ class FakeVectorSearch : VectorSearch {
         topKCalls += TopKCall(k = k, exclude = exclude, filters = filters)
         return photos
             .filter { matchesFilters(it, filters) && it.id !in exclude }
-            .map { ScoredItem(it.id, scores[it.id] ?: 0f) }
+            .map { ScoredItem(it.id, it.kind, scores[it.id] ?: 0f, frameMs = null) }
             .sortedByDescending { it.score }
             .take(k)
     }
@@ -330,7 +333,7 @@ class FakeVectorSearch : VectorSearch {
         queryWords: List<String>,
         filters: SearchFilters,
         cap: Int,
-    ): List<MediaId> {
+    ): List<NameMatch> {
         nameMatchCalls += NameMatchCall(words = queryWords, filters = filters, cap = cap)
         return photos
             .filter { photo ->
@@ -338,13 +341,14 @@ class FakeVectorSearch : VectorSearch {
                     FileNameMatcher.matches(queryWords, FileNameMatcher.tokenize(photo.displayName))
             }.sortedByDescending { it.dateTakenMs }
             .take(cap)
-            .map { it.id }
+            .map { NameMatch(it.id, it.kind) }
     }
 
     private fun matchesFilters(
         photo: MediaItem,
         filters: SearchFilters,
     ): Boolean {
+        if (filters.kinds.isNotEmpty() && photo.kind !in filters.kinds) return false
         if (filters.bucketIds.isNotEmpty() && photo.bucketId !in filters.bucketIds) return false
         val range = filters.dateRange ?: return true
         return photo.dateTakenMs >= range.fromMs && photo.dateTakenMs < range.toMsExclusive

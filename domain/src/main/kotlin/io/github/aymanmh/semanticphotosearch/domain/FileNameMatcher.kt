@@ -6,9 +6,24 @@
 package io.github.aymanmh.semanticphotosearch.domain
 
 object FileNameMatcher {
-    /** Image extensions stripped from a query that ends with ".<ext>" (case-insensitive). */
+    /** Image and video extensions stripped from a query that ends with ".<ext>" (case-insensitive). */
     val MEDIA_EXTENSIONS: Set<String> =
-        setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif")
+        setOf(
+            "jpg",
+            "jpeg",
+            "png",
+            "webp",
+            "heic",
+            "heif",
+            "avif",
+            "gif",
+            "mp4",
+            "mov",
+            "3gp",
+            "mkv",
+            "webm",
+            "m4v",
+        )
 
     private val separators = Regex("[_\\s.-]+")
 

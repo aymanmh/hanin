@@ -34,6 +34,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
@@ -298,14 +299,15 @@ class SearchViewModel
             runSearch(SearchInput.Text(query))
         }
 
-        fun onFindSimilar(id: MediaId) {
-            val photo =
-                mutableState.value.allItems
-                    .firstOrNull { it.id == id }
-                    ?.photo
+        fun onFindSimilar(
+            id: MediaId,
+            frameMs: Long? = null,
+        ) {
+            val item = mutableState.value.allItems.firstOrNull { it.id == id }
+            val frame = frameMs ?: item?.frameMs
             debounceJob?.cancel()
-            reduce(SearchEvent.FindSimilarStarted(SimilarSource(id = id, photo = photo)))
-            runSearch(SearchInput.Similar(id))
+            reduce(SearchEvent.FindSimilarStarted(SimilarSource(id = id, photo = item?.photo, frameMs = frame)))
+            runSearch(SearchInput.Similar(id, frame))
         }
 
         fun onResultOpened() {
@@ -349,6 +351,11 @@ class SearchViewModel
 
         fun clearFolders() {
             reduce(SearchEvent.FoldersCleared)
+            refreshSearch()
+        }
+
+        fun setKindFilter(kind: MediaKind?) {
+            reduce(SearchEvent.KindFilterSelected(kind))
             refreshSearch()
         }
 
@@ -669,9 +676,17 @@ class SearchViewModel
             val current = mutableState.value
             val input =
                 when {
-                    current.similarSource != null -> SearchInput.Similar(current.similarSource.id)
-                    current.query.isNotBlank() -> SearchInput.Text(current.query)
-                    else -> null
+                    current.similarSource != null -> {
+                        SearchInput.Similar(current.similarSource.id, current.similarSource.frameMs)
+                    }
+
+                    current.query.isNotBlank() -> {
+                        SearchInput.Text(current.query)
+                    }
+
+                    else -> {
+                        null
+                    }
                 }
             if (input != null) runSearch(input)
         }
@@ -689,7 +704,8 @@ class SearchViewModel
                         val filters = mutableState.value.filters
                         val result = searchPhotos(input, filters)
                         val cached = ensurePhotos()
-                        val resultIds = (result.nameMatches + result.semantic.map { it.id }).toSet()
+                        val resultIds =
+                            (result.nameMatches.map { it.id } + result.semantic.map { it.id }).toSet()
                         val photos = if (resultIds.any { it !in cached }) ensurePhotos(force = true) else cached
                         val indexedIds = quietly { vectorIndex.indexedGenerations().keys }.orEmpty()
                         val excludedBucketIds =
@@ -714,7 +730,7 @@ class SearchViewModel
         private suspend fun ensurePhotos(force: Boolean = false): Map<MediaId, MediaItem> {
             val cached = photosCache
             if (cached != null && !force) return cached
-            val loaded = quietly { catalog.allMedia(includeVideos = false) } ?: return cached ?: emptyMap()
+            val loaded = quietly { catalog.allMedia(includeVideos = includeVideos()) } ?: return cached ?: emptyMap()
             val byId = loaded.associateBy { it.id }
             photosCache = byId
             mutableState.update {
@@ -727,10 +743,13 @@ class SearchViewModel
             return byId
         }
 
+        /** The loaded catalog the reducer checks rows against includes videos when they are on. */
+        private fun includeVideos(): Boolean = mutableState.value.indexVideos && catalog.videoAccess()
+
         /** Loads the catalog and reports whether its ID set differs from the previous snapshot. */
         private suspend fun reloadPhotosAndCheckChange(): Boolean {
             val previous = photosCache?.keys
-            val loaded = quietly { catalog.allMedia(includeVideos = false) } ?: return false
+            val loaded = quietly { catalog.allMedia(includeVideos = includeVideos()) } ?: return false
             val ids = loaded.mapTo(LinkedHashSet()) { it.id }
             val byId = loaded.associateBy { it.id }
             photosCache = byId

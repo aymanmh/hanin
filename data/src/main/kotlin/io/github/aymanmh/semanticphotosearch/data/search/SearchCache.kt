@@ -7,12 +7,15 @@ package io.github.aymanmh.semanticphotosearch.data.search
 
 import io.github.aymanmh.semanticphotosearch.data.db.Float16Codec
 import io.github.aymanmh.semanticphotosearch.data.db.PhotoVectorDao
+import io.github.aymanmh.semanticphotosearch.data.db.VideoFrameDao
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
+import io.github.aymanmh.semanticphotosearch.domain.NameMatch
 import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
@@ -37,6 +40,7 @@ class SearchCache
     @Inject
     constructor(
         private val vectorDao: PhotoVectorDao,
+        private val videoFrameDao: VideoFrameDao,
         vectorIndex: VectorIndex,
         runStore: IndexRunStore,
         coordinator: IndexingCoordinator,
@@ -77,7 +81,7 @@ class SearchCache
             queryWords: List<String>,
             filters: SearchFilters,
             cap: Int,
-        ): List<MediaId> = currentSnapshot().nameMatches(queryWords, filters, cap)
+        ): List<NameMatch> = currentSnapshot().nameMatches(queryWords, filters, cap)
 
         /** Forces a fresh snapshot; used by the dev Storage panel for its timing. */
         suspend fun rebuild() {
@@ -112,15 +116,30 @@ class SearchCache
             try {
                 val rows =
                     withContext(Dispatchers.IO) {
-                        vectorDao.all().map { entity ->
-                            CacheRow(
-                                id = entity.mediaId,
-                                embedding = Float16Codec.decode(entity.embedding),
-                                dateTakenMs = entity.dateTakenMs,
-                                bucketId = entity.bucketId,
-                                displayName = entity.displayName,
-                            )
-                        }
+                        val photos =
+                            vectorDao.all().map { entity ->
+                                CacheRow(
+                                    id = entity.mediaId,
+                                    embedding = Float16Codec.decode(entity.embedding),
+                                    dateTakenMs = entity.dateTakenMs,
+                                    bucketId = entity.bucketId,
+                                    displayName = entity.displayName,
+                                    kind = MediaKind.PHOTO,
+                                )
+                            }
+                        val frames =
+                            videoFrameDao.allWithParent().map { row ->
+                                CacheRow(
+                                    id = row.mediaId,
+                                    embedding = Float16Codec.decode(row.embedding),
+                                    dateTakenMs = row.dateTakenMs,
+                                    bucketId = row.bucketId,
+                                    displayName = row.displayName,
+                                    kind = MediaKind.VIDEO,
+                                    frameMs = row.frameMs,
+                                )
+                            }
+                        photos + frames
                     }
                 val built = CacheSnapshot.from(rows)
                 snapshotRef.set(built)

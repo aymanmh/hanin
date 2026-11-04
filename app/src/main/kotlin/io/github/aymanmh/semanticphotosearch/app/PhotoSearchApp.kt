@@ -6,16 +6,20 @@
 package io.github.aymanmh.semanticphotosearch.app
 
 import android.app.Application
+import android.content.Context
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import dagger.hilt.android.HiltAndroidApp
 import io.github.aymanmh.semanticphotosearch.BuildConfig
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingAppStartup
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
 import io.github.aymanmh.semanticphotosearch.app.logging.FileLogTree
+import io.github.aymanmh.semanticphotosearch.app.ui.VideoThumbnailFetcher
 import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadPhases
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
@@ -38,7 +42,8 @@ import javax.inject.Inject
 @HiltAndroidApp
 class PhotoSearchApp :
     Application(),
-    Configuration.Provider {
+    Configuration.Provider,
+    SingletonImageLoader.Factory {
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
@@ -64,6 +69,13 @@ class PhotoSearchApp :
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
+
+    /** Slice 12: the one custom fetcher, for video thumbnails; photos stay on Coil's defaults. */
+    override fun newImageLoader(context: Context): ImageLoader =
+        ImageLoader
+            .Builder(context)
+            .components { add(VideoThumbnailFetcher.Factory(context)) }
+            .build()
 
     override fun onCreate() {
         super.onCreate()
