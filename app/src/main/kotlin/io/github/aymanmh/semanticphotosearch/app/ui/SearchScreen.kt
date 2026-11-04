@@ -71,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +98,7 @@ import io.github.aymanmh.semanticphotosearch.app.search.DatePreset
 import io.github.aymanmh.semanticphotosearch.app.search.ResultItem
 import io.github.aymanmh.semanticphotosearch.app.search.SearchError
 import io.github.aymanmh.semanticphotosearch.app.search.SearchReducer
+import io.github.aymanmh.semanticphotosearch.app.search.SearchUiEffect
 import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
 import io.github.aymanmh.semanticphotosearch.app.search.matchScoreLabel
@@ -108,6 +110,7 @@ import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccessSurfaces
 import io.github.aymanmh.semanticphotosearch.domain.photoAccessSurfaces
+import kotlinx.coroutines.flow.collect
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -119,6 +122,28 @@ fun SearchScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
+    val latestOnOpenViewer by rememberUpdatedState(onOpenViewer)
+    // Slice 12.1: a photo tile opens the Viewer; a video tile opens externally until slice 13.
+    // The reducer makes the decision; this screen only starts the Viewer or the intent.
+    LaunchedEffect(viewModel) {
+        viewModel.uiEffects.collect { effect ->
+            when (effect) {
+                is SearchUiEffect.NavigateToViewer -> {
+                    latestOnOpenViewer(effect.snapshotToken, effect.id)
+                }
+
+                is SearchUiEffect.OpenExternally -> {
+                    openMediaExternally(
+                        context = context,
+                        id = effect.id,
+                        kind = effect.kind,
+                        volume = effect.volume,
+                        mimeType = effect.mimeType,
+                    )
+                }
+            }
+        }
+    }
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoPermissionResult() }
     val requestBatteryExemption = rememberBatteryExemptionRequester { viewModel.onBatteryExemptionResult() }
     val importModel =
@@ -172,7 +197,11 @@ fun SearchScreen(
                     canOpenWith = selected.size == 1,
                     onClose = viewModel::clearSelection,
                     onShare = { sharePhotos(context, selected) },
-                    onOpenWith = { selected.firstOrNull()?.let { openWith(context, it) } },
+                    onOpenWith = {
+                        selected.firstOrNull()?.let { item ->
+                            openMediaExternally(context, item.id, item.kind, item.photo?.volume, item.photo?.mimeType)
+                        }
+                    },
                 )
             } else {
                 HomeTopBar(onOpenSettings = onOpenSettings)
@@ -238,7 +267,6 @@ fun SearchScreen(
                         state = state,
                         viewModel = viewModel,
                         surfaces = surfaces,
-                        onOpenViewer = onOpenViewer,
                         onAddPhotos = requestPhotoAccess,
                         onAllowAll = onAllowAll,
                         showScores = state.showMatchScores,
@@ -789,7 +817,6 @@ private fun ResultsContent(
     state: SearchUiState,
     viewModel: SearchViewModel,
     surfaces: PhotoAccessSurfaces,
-    onOpenViewer: (Long, MediaId) -> Unit,
     onAddPhotos: () -> Unit,
     onAllowAll: () -> Unit,
     showScores: Boolean,
@@ -862,8 +889,7 @@ private fun ResultsContent(
                                     if (state.selectionMode) {
                                         viewModel.toggleSelection(item.id)
                                     } else {
-                                        viewModel.onResultOpened()
-                                        onOpenViewer(viewModel.snapshotForViewer(), item.id)
+                                        viewModel.onResultTapped(item.id)
                                     }
                                 },
                                 onLongClick = { viewModel.toggleSelection(item.id) },
@@ -887,8 +913,7 @@ private fun ResultsContent(
                                         if (state.selectionMode) {
                                             viewModel.toggleSelection(item.id)
                                         } else {
-                                            viewModel.onResultOpened()
-                                            onOpenViewer(viewModel.snapshotForViewer(), item.id)
+                                            viewModel.onResultTapped(item.id)
                                         }
                                     },
                                     onLongClick = { viewModel.toggleSelection(item.id) },
@@ -1238,22 +1263,29 @@ private fun sharePhotos(
     }
 }
 
-private fun openWith(
+/**
+ * The one kind-aware Open with path: the multi-select action and a video tile tap both use it.
+ * A missing or failing app is a no-op, as before.
+ */
+internal fun openMediaExternally(
     context: Context,
-    item: ResultItem,
+    id: MediaId,
+    kind: MediaKind,
+    volume: String?,
+    mimeType: String?,
 ) {
     val uri =
-        if (item.kind == MediaKind.VIDEO) {
-            videoUri(item.photo?.volume, item.id)
+        if (kind == MediaKind.VIDEO) {
+            videoUri(volume, id)
         } else {
-            photoUri(item.photo, item.id)
+            photoUri(volume, id)
         }
-    val fallbackType = if (item.kind == MediaKind.VIDEO) "video/*" else "image/*"
+    val fallbackType = if (kind == MediaKind.VIDEO) "video/*" else "image/*"
     val view =
         Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(
                 uri,
-                item.photo?.mimeType?.takeIf { it.isNotBlank() } ?: fallbackType,
+                mimeType?.takeIf { it.isNotBlank() } ?: fallbackType,
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

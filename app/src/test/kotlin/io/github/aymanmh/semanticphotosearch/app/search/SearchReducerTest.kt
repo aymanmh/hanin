@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.search
 
+import io.github.aymanmh.semanticphotosearch.app.viewer.ViewerPaging
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaItem
@@ -289,6 +290,82 @@ class SearchReducerTest {
         assertTrue(reloaded.semantic.isEmpty())
     }
 
+    @Test
+    fun uSearch16AVideoResultTapYieldsTheExternalOpenEffect() {
+        val tapped = video(10, volume = "sdcard")
+        val state =
+            SearchUiState(
+                query = "beach",
+                semantic =
+                    listOf(
+                        ResultItem(
+                            id = MediaId(10),
+                            photo = tapped,
+                            nameMatch = false,
+                            score = 0.9f,
+                            dimmed = false,
+                            kind = MediaKind.VIDEO,
+                            frameMs = 5_000,
+                        ),
+                    ),
+            )
+
+        val effects = reduction(state, SearchEvent.ResultTapped(MediaId(10))).effects
+
+        assertEquals(
+            listOf(SearchEffect.OpenExternally(MediaId(10), MediaKind.VIDEO, "sdcard", "video/mp4")),
+            effects.filterIsInstance<SearchEffect.OpenExternally>(),
+        )
+        assertTrue(effects.none { it is SearchEffect.NavigateToViewer })
+        assertTrue(effects.contains(SearchEffect.SaveHistory("beach")))
+    }
+
+    @Test
+    fun uSearch17APhotoResultTapStillNavigatesToTheViewer() {
+        val state =
+            SearchUiState(
+                query = "beach",
+                semantic =
+                    listOf(
+                        ResultItem(
+                            id = MediaId(1),
+                            photo = photo(1),
+                            nameMatch = false,
+                            score = 0.9f,
+                            dimmed = false,
+                        ),
+                    ),
+            )
+
+        val effects = reduction(state, SearchEvent.ResultTapped(MediaId(1))).effects
+
+        assertEquals(
+            listOf(SearchEffect.NavigateToViewer(MediaId(1))),
+            effects.filterIsInstance<SearchEffect.NavigateToViewer>(),
+        )
+        assertTrue(effects.none { it is SearchEffect.OpenExternally })
+        assertTrue(effects.contains(SearchEffect.SaveHistory("beach")))
+    }
+
+    @Test
+    fun uSearch18TheViewerSnapshotKeepsOnlyPhotosAndTheTappedPhotoIndex() {
+        val items =
+            listOf(
+                ResultItem(MediaId(10), video(10), false, 0.9f, false, MediaKind.VIDEO, 5_000),
+                ResultItem(MediaId(1), photo(1), true, null, false),
+                ResultItem(MediaId(11), video(11), false, 0.8f, false, MediaKind.VIDEO, 1_000),
+                ResultItem(MediaId(2), photo(2), false, 0.7f, false),
+            )
+
+        val viewerList = viewerIds(items)
+
+        assertEquals(listOf(MediaId(1), MediaId(2)), viewerList)
+        assertEquals(0, ViewerPaging.indexFor(viewerList, viewerList, MediaId(1)))
+        assertEquals(1, ViewerPaging.indexFor(viewerList, viewerList, MediaId(2)))
+        assertFalse(MediaId(10) in viewerList)
+        assertFalse(MediaId(11) in viewerList)
+    }
+
     private fun photo(
         id: Long,
         volume: String = "external_primary",
@@ -307,6 +384,26 @@ class SearchReducerTest {
         width = 100,
         height = 100,
         durationMs = 0,
+    )
+
+    private fun video(
+        id: Long,
+        volume: String = "external_primary",
+        bucketId: Long = 1,
+    ) = MediaItem(
+        id = MediaId(id),
+        kind = MediaKind.VIDEO,
+        volume = volume,
+        displayName = "video_$id.mp4",
+        bucketId = bucketId,
+        bucketName = "Camera",
+        dateTakenMs = id * 1000,
+        generationModified = 1,
+        mimeType = "video/mp4",
+        sizeBytes = 1_000,
+        width = 1920,
+        height = 1080,
+        durationMs = 10_000,
     )
 
     private fun emptyResult(): SearchResult =

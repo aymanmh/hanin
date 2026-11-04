@@ -55,6 +55,11 @@ sealed interface SearchEvent {
 
     data object ResultOpened : SearchEvent
 
+    /** A result tile tap; the reducer decides whether it opens the Viewer or an external app. */
+    data class ResultTapped(
+        val id: MediaId,
+    ) : SearchEvent
+
     data class DatePresetSelected(
         val preset: DatePreset,
         val nowMs: Long,
@@ -91,6 +96,34 @@ sealed interface SearchEffect {
     data class SaveHistory(
         val query: String,
     ) : SearchEffect
+
+    /** A photo tile: open the in-app Viewer. */
+    data class NavigateToViewer(
+        val id: MediaId,
+    ) : SearchEffect
+
+    /** A video tile: open it in another app until slice 13 adds in-app video pages. */
+    data class OpenExternally(
+        val id: MediaId,
+        val kind: MediaKind,
+        val volume: String?,
+        val mimeType: String?,
+    ) : SearchEffect
+}
+
+/** One-off UI work a reducer effect turns into; collected by the search screen. */
+sealed interface SearchUiEffect {
+    data class NavigateToViewer(
+        val snapshotToken: Long,
+        val id: MediaId,
+    ) : SearchUiEffect
+
+    data class OpenExternally(
+        val id: MediaId,
+        val kind: MediaKind,
+        val volume: String?,
+        val mimeType: String?,
+    ) : SearchUiEffect
 }
 
 data class SearchReduction(
@@ -171,6 +204,32 @@ object SearchReducer {
 
             SearchEvent.SearchSubmitted, SearchEvent.ResultOpened -> {
                 SearchReduction(state, historyEffects(state))
+            }
+
+            is SearchEvent.ResultTapped -> {
+                val item = state.allItems.firstOrNull { it.id == event.id }
+                val routing =
+                    when (item?.kind) {
+                        MediaKind.VIDEO -> {
+                            listOf(
+                                SearchEffect.OpenExternally(
+                                    id = item.id,
+                                    kind = item.kind,
+                                    volume = item.photo?.volume,
+                                    mimeType = item.photo?.mimeType,
+                                ),
+                            )
+                        }
+
+                        MediaKind.PHOTO -> {
+                            listOf(SearchEffect.NavigateToViewer(item.id))
+                        }
+
+                        null -> {
+                            emptyList()
+                        }
+                    }
+                SearchReduction(state, historyEffects(state) + routing)
             }
 
             is SearchEvent.DatePresetSelected -> {
@@ -360,6 +419,12 @@ object SearchReducer {
         return listOf(SearchEffect.SaveHistory(query))
     }
 }
+
+/**
+ * The IDs the Viewer pages over: photos only. A video tile opens externally until slice 13, so
+ * swiping from a photo must never reach a video.
+ */
+internal fun viewerIds(items: List<ResultItem>): List<MediaId> = items.filter { it.kind == MediaKind.PHOTO }.map { it.id }
 
 internal fun yearRange(year: Int): DateRange =
     DateRange(

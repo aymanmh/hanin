@@ -57,9 +57,11 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +70,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -110,6 +113,9 @@ class SearchViewModel
                 ),
             )
         val state: StateFlow<SearchUiState> = mutableState.asStateFlow()
+
+        private val uiEffectChannel = Channel<SearchUiEffect>(Channel.BUFFERED)
+        val uiEffects: Flow<SearchUiEffect> = uiEffectChannel.receiveAsFlow()
 
         private var searchJob: Job? = null
         private var debounceJob: Job? = null
@@ -314,8 +320,13 @@ class SearchViewModel
             reduce(SearchEvent.ResultOpened)
         }
 
-        /** Stores the grid's current order (name matches first, then semantic) for the Viewer. */
-        fun snapshotForViewer(): Long = snapshots.put(mutableState.value.allItems.map { it.id })
+        /** A result tile tap: a photo opens the Viewer, a video opens in another app (slice 12.1). */
+        fun onResultTapped(id: MediaId) {
+            reduce(SearchEvent.ResultTapped(id))
+        }
+
+        /** Stores only the photo IDs for the Viewer; swiping from a photo must never reach a video. */
+        private fun viewerSnapshotToken(): Long = snapshots.put(viewerIds(mutableState.value.allItems))
 
         fun onDeleteRecentSearch(query: String) {
             scope.launch { searchHistory.remove(query) }
@@ -433,6 +444,7 @@ class SearchViewModel
         }
 
         override fun onCleared() {
+            uiEffectChannel.close()
             scope.cancel()
         }
 
@@ -452,7 +464,29 @@ class SearchViewModel
             }
             for (effect in effects) {
                 when (effect) {
-                    is SearchEffect.SaveHistory -> scope.launch { searchHistory.add(effect.query) }
+                    is SearchEffect.SaveHistory -> {
+                        scope.launch { searchHistory.add(effect.query) }
+                    }
+
+                    is SearchEffect.NavigateToViewer -> {
+                        uiEffectChannel.trySend(
+                            SearchUiEffect.NavigateToViewer(
+                                snapshotToken = viewerSnapshotToken(),
+                                id = effect.id,
+                            ),
+                        )
+                    }
+
+                    is SearchEffect.OpenExternally -> {
+                        uiEffectChannel.trySend(
+                            SearchUiEffect.OpenExternally(
+                                id = effect.id,
+                                kind = effect.kind,
+                                volume = effect.volume,
+                                mimeType = effect.mimeType,
+                            ),
+                        )
+                    }
                 }
             }
             return reduced

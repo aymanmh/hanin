@@ -3,6 +3,8 @@
 **Prerequisites:** slice 11, D-22 passed. **Next:** slice 13.
 
 > **Rev. 1 (2026-11-04):** planned from the phase-2 design; the normative text is in the rev. 4.0 documents.
+>
+> **Rev. 2 (2026-11-04, slice 12.1):** a video result tile opens the video externally through the kind-aware Open with action until slice 13; the Viewer's paging snapshot contains photo IDs only. The type filter is three segmented FilterChips. `VideoThumbnail` carries `volume` for non-primary volumes.
 
 ## Read first
 - `AGENTS.md` (Bundle-storable lazy keys, strings in resources)
@@ -21,8 +23,8 @@ Text search and find similar return photos and videos, one tile per video at its
 | Cache rows | Photos and frames in one matrix, with parent ID and kind per row |
 | Video score | Best frame; that frame's time travels in `ScoredItem.frameMs` |
 | `topK` | k items after collapsing; a video appears once |
-| Thumbnail | `ContentResolver.loadThumbnail` through a small Coil `Fetcher` for a `VideoThumbnail(id)` data type. No `coil-video` |
-| Type chip | All / Photos / Videos; hidden while `indexVideos` is off; resets with the other filters |
+| Thumbnail | `ContentResolver.loadThumbnail` through a small Coil `Fetcher` for a `VideoThumbnail(id, volume)` data type. No `coil-video` |
+| Type chip | All / Photos / Videos as three segmented FilterChips; hidden while `indexVideos` is off; resets with the other filters |
 | Find similar | From a frame vector; excludes the whole source video |
 | Minimum score | `minScore` on item scores (best frame); find similar ignores it, as today |
 
@@ -42,15 +44,15 @@ Text search and find similar return photos and videos, one tile per video at its
 
 ### `:app`
 - Search screen:
-  - Type chip next to Date and Folders (bottom sheet or segmented choice, three options). Filter reset rules of `spec.md` §4.4 include it.
-  - Grid tiles for videos: `VideoThumbnail(id)` through the Coil fetcher, play icon, duration (bottom right), "at 1:23" from `frameMs` (bottom left, omitted for name matches). Time formatting through the helper U-VIEW 11 tests (built here, in `:app`).
+  - Type filter next to Date and Folders as three segmented FilterChips (All / Photos / Videos). Filter reset rules of `spec.md` §4.4 include it.
+  - Grid tiles for videos: `VideoThumbnail(id, volume)` through the Coil fetcher, play icon, duration (bottom right), "at 1:23" from `frameMs` (bottom left, omitted for name matches). Time formatting through the helper U-VIEW 11 tests (built here, in `:app`).
   - Grid lazy keys are built from `id.value` (Bundle-storable, one per item, unique across photos and videos since IDs are Files `_ID`s).
   - Multi-select Share: `ACTION_SEND_MULTIPLE`, MIME `image/*`, `video/*` or `*/*` for a mix.
   - "Find similar" from a grid tile passes `frameMs` for videos.
   - The "X% indexed" notice uses the item fraction.
   - The match-score overlay draws on video tiles from `ScoredItem.score`.
   - The loaded catalog the reducer checks rows against includes videos (`allMedia(includeVideos = …)`), so video rows are not dropped as unknown.
-- The Viewer is not changed here: tapping a video tile opens the existing Viewer, which shows the system thumbnail as a still with the info sheet disabled for videos. Slice 13 replaces this.
+- A video result tile opens the video in an external app via the same kind-aware Open with action (`ACTION_VIEW` on the video content URI, read-URI permission, correct volume); in-app video viewing stays in slice 13. Photo tiles still open the Viewer, and the Viewer's paging snapshot contains photo IDs only, so swiping from a photo never reaches a video.
 
 ## Not in this slice
 - The player, onboarding, Settings (slice 13).
@@ -58,7 +60,7 @@ Text search and find similar return photos and videos, one tile per video at its
 - Scoring adjustments per kind (only if E-3 calls for them).
 
 ## Tests
-U-NAME 9–10, U-CACHE 5–8, U-SEARCH 11–14, U-FLOOR 4, U-VIEW 11 (time formatting, used by the grid badge). All phase-1 search tests pass with the renamed types.
+U-NAME 9–10, U-CACHE 5–8, U-SEARCH 11–14, U-FLOOR 4, U-VIEW 11 (time formatting, used by the grid badge), plus the slice 12.1 routing tests U-SEARCH 16–18. All phase-1 search tests pass with the renamed types.
 
 ## Done when
 - [ ] `./gradlew check` passes.

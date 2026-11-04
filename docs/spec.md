@@ -32,6 +32,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 4.0 (2026-11-04, phase 2: videos):** videos are in v1, optional and chosen in onboarding (§1, §4.2). Frames every 5 s, at most 30 per video, near-duplicates dropped by dHash before embedding (§3.5, §6.1). One run and one plan: photos first, then videos (§6.2). One tile per video at its best moment, a type filter, an in-app Media3 player paused at the moment (§4.4, §4.5). Work units drive the gates and the ETA (§6.6, §6.8). New rules 17–21 (§10), open items 10–14 (§11). Source: `phase2-video.md` (now history).
 >
 > **Rev. 4.1 (2026-11-04, slice 11 closed):** D-22 (first index with videos) passed; D-7, D-8b, D-8c and D-18 re-run with videos in the plan and passed (§12). Two decisions confirmed (Appendix B): no per-video checkpoint; turning videos off still deletes the video index. Next: slice 12.
+>
+> **Rev. 4.2 (2026-11-04, slice 12.1):** video result tiles open externally through Open with until slice 13; the Viewer paging snapshot is photo-only; the type filter is three segmented chips; `VideoThumbnail` carries its volume. Four decision-log entries and one known limitation (Appendix B).
 
 ## Document set
 
@@ -608,7 +610,6 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Schema change | v1 → v2 migration | Edit Room version 1 in place | No public database exists yet |
 | Video run | Separate chained run with a VIDEO trigger | One plan: photos, then videos | Same user-visible order with no new trigger, chaining or resume rules |
 | Turning videos off | Ask: delete or keep hidden | Always delete, after a confirmation | No hidden state or stale vectors; avoids the large-drop guard. Re-confirmed 2026-11-04 after slice 11 |
-
 | Video checkpoint | Save frames as they are embedded and resume mid-video | One `upsertVideo` after the last frame (2026-11-04, after slice 11) | An interrupted video costs at most ~25–35 s to redo on GPU (~2 min on CPU screen off), bounded by the 30-frame cap; partial videos would add a new state for search, reconcile, dedupe resume and the ETA |
 | Video permission | Requested only if the user opts in | Always requested with images | One dialog, one `PhotoAccess` value |
 | Onboarding video step | Before the permission; after the folders step | Between MODEL and FOLDERS | Real counts need the permission; the folder counts depend on the choice |
@@ -621,3 +622,8 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Grouping | One tile per moment | One tile per video, best frame | A video cannot fill the grid |
 | Frame extraction | Media3 `FrameExtractor` | `MediaMetadataRetriever` | No dependency in `:data`; Media3 stays in `:app` |
 | Gate units | Gates count items | Gates count work units; labels count items | A long video costs 30 embeds, a photo one; the gates are about time |
+| Video tile tap | Open the Viewer with a video ID | Open the video externally via Open with until slice 13 (interim) | The Viewer resolves IDs through MediaStore.Images, so a video landed on the missing-photo placeholder; proper video pages arrive in slice 13 (U-VIEW 10) |
+| `FailureLog.failureKinds()` | Add a read-only failure API and the `ReconcileIndex` parameter | Approved | Failure-only rows have no vector row to classify or find; reconcile and the run's removal step need them to prune (slice 12 Task 0) |
+| `VideoThumbnail` | `VideoThumbnail(id)` | `VideoThumbnail(id, volume)` — approved | Non-primary volumes need their own content URI (slice 12.1) |
+| Failure rows on an unmounted volume | Add a volume column to `index_failure` | Known limitation: failure-only rows are pruned as not exposed; attempts restart on remount, no vectors are lost. Add the volume column at the next schema migration that is already happening for other reasons | `index_failure` has no volume column and no standalone migration is planned (slice 12.1) |
+| Folders sheet video counts | Show "N photos · M videos" in the results folder sheet | Deferred to the type-chip/folders follow-up | Video counts are not needed for the type filter itself; the excluded-folders screen already shows both (slice 12.1) |

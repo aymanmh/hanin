@@ -44,6 +44,8 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 > **Rev. 4.1 (2026-11-04, slice 11 and patch 11.1 closed):** D-22 passed. D-7, D-8b, D-8c and D-18 re-run with videos in the plan and passed. U-DAO 14–16 added by patch 11.1. D-18 is re-run once more after slice 13.
 >
 > **Rev. 4.2 (2026-11-04, slice 12):** U-DAO 17 and U-REC 11–12 added: an `index_failure` row for an ID with no vector row is removed by `delete` and pruned by reconcile when the item is gone; a video failure-only row is kept while video access is missing.
+>
+> **Rev. 4.3 (2026-11-04, slice 12.1):** U-SEARCH 16–18 added: a video result tile opens externally until slice 13, a photo tile still opens the Viewer, and the Viewer paging snapshot is photo-only.
 
 Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `RulePauseConditions` (a hot fake that applies the real pause rule, for hysteresis), `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
 
@@ -372,6 +374,11 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 3. The queued-run banner label is visible only while a run holds the slot and a trigger waits.
 4. The limited-access banner count is the shared count: 15 selected with 2 excluded → 13; a selection change and an exclusion change recompute (patch 8.4).
 15. Photos + videos indexed ∩ eligible; a video in an excluded folder is not counted. (Slice 11; the number continues the `SearchPhotos` list above.)
+
+**U-SEARCH: result tap routing (slice 12.1, `:app`)**
+16. A `ResultItem` tap on a video yields `SearchEffect.OpenExternally` with the item's id, `VIDEO` kind, volume and MIME; no Viewer navigation.
+17. A `ResultItem` tap on a photo yields `SearchEffect.NavigateToViewer` for that id and still records history; no external-open effect.
+18. The Viewer paging snapshot keeps only photos (`viewerIds`); a tapped photo's index in the filtered list is correct in a mixed result list.
 
 **U-ONB additions (patch 8.3)**
 5. The furthest-reached step is persisted: a cold start with a READY model resumes at the persisted step, never at MODEL; a revoked permission or a missing model clamps back; Back never lowers it; completion and reset write 0.
