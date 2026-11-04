@@ -4,7 +4,7 @@ Rules for any coding agent working in this repository. Read this file first, eve
 
 ## The project
 
-**Semantic Photo Search**: on-device semantic photo search for Android. The user types a description, the app finds matching photos using EmbeddingGemma 2 embeddings computed on the phone with LiteRT-LM. No accounts, no cloud, GPL-3.0. Phase 1 is **photos only**.
+**Semantic Photo Search**: on-device semantic photo search for Android. The user types a description, the app finds matching photos and videos using EmbeddingGemma 2 embeddings computed on the phone with LiteRT-LM. No accounts, no cloud, GPL-3.0. Phase 1 (photos) is built; **phase 2 (videos) is slices 10–13**, and v1 ships with both.
 
 ## Documents (in `docs/`)
 
@@ -16,6 +16,7 @@ Rules for any coding agent working in this repository. Read this file first, eve
 | `toolchain-versions.md` | Exact versions, the version catalog, build-file rules |
 | `test-plan.md` | Every test by ID; slices name the IDs they must make pass |
 | `slices/NN-*.md` | The current unit of work |
+| `phase2-video.md` | **History only.** The phase-2 design delta, merged into the documents above as rev. 4.0. Do not implement from it; where it differs from them, they win |
 
 Precedence when they disagree: the slice doc for its own scope → `code-contracts.md` → `runtime-behaviour.md` → `toolchain-versions.md` → `spec.md`. **Report every disagreement** instead of silently picking one.
 
@@ -46,7 +47,7 @@ Precedence when they disagree: the slice doc for its own scope → `code-contrac
 - **Tests are JVM unit tests only** (`src/test`). No instrumented tests, no Robolectric, no mocking library (use the hand-written fakes).
 - **Deterministic coroutine tests.** Use `runTest` with the test scheduler; no real `delay`, sleeps, polling loops or retries in tests. Wait for the event the assertion is about (e.g. a `CompletableDeferred` completed by the fake), not for a state flag that is set earlier. A class whose coroutines a test must control may get an `internal` constructor taking a `CoroutineDispatcher`; the Hilt `@Inject` constructor stays as in the contracts. A flaky test is a bug to fix in its own patch, never something to re-run until it passes (patch 7.2).
 - **ABI is arm64-v8a only.** There is no emulator target; device checks are done by the human on a Galaxy S22.
-- **Phase 1 only.** No videos, documents, LAN indexing, image-as-query, tablets or translations.
+- **Scope: photos and videos.** No documents, video audio or speech, video-as-query, LAN indexing, image-as-query, tablets or translations. Video work happens only in slices 10–13; before slice 13, no Media3.
 
 ## Code style
 

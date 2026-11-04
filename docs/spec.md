@@ -28,6 +28,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 > **Rev. 3.3 (2026-10-27, slice 9.5):** notification Pause/Resume follows the real run state; completion has no actions and auto-dismisses; Excluded folders is a screen; minimum score 0.60; activity-resume re-check; background-wait merge rules.
 >
 > **Rev. 3.2 (2026-10-27, slice 9.4):** one size-based charging rule (all triggers wait only above 100 pending, §4.7); minimum score 0.58 and the reachable no-match state (§5.4); the top "Searching N selected photos · Manage" line is removed; the allow-all explainer sheet; model-loading phases; the queued-line table; app-wide access re-check; worker continuation for `index_when_charging`.
+>
+> **Rev. 4.0 (2026-11-04, phase 2: videos):** videos are in v1, optional and chosen in onboarding (§1, §4.2). Frames every 5 s, at most 30 per video, near-duplicates dropped by dHash before embedding (§3.5, §6.1). One run and one plan: photos first, then videos (§6.2). One tile per video at its best moment, a type filter, an in-app Media3 player paused at the moment (§4.4, §4.5). Work units drive the gates and the ETA (§6.6, §6.8). New rules 17–21 (§10), open items 10–14 (§11). Source: `phase2-video.md` (now history).
 
 ## Document set
 
@@ -40,6 +42,8 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 | `test-plan.md` | Every unit test, eval and device check by ID |
 | `AGENTS.md` | Rules for the coding agent (goes in the repository root) |
 | `slices/00…09-*.md` | One build slice each, in order: skeleton, domain core, (1a) release signing, embedder, storage, indexing core, background indexing, search UI, viewer, onboarding and model download, settings and release |
+| `slices/10…13-*.md` | Phase 2 (videos): catalog and frame extraction, storage and indexing, search and results, player with onboarding and settings |
+| `phase2-video.md` | History: the phase-2 design delta merged into rev. 4.0. Not a working document |
 | `slices/05-2-diagnostics-patch.md` | Patch 5.2: per-stage timing and pause logging, between slices 5 and 6 |
 | Patches 6.1–6.3 | Slice 6 follow-ups (search screen rules, banner counts, engine at run start and end). No separate file; recorded in `slices/06-search-ui.md` |
 | `slices/06-4-6-6-battery-saver-patches.md` | Patches 6.4–6.6: pause signals for the whole process, pause hysteresis, restart after process death, deletion-only worker runs (found during D-9) |
@@ -51,20 +55,23 @@ The companion documents are more detailed than this one. If one disagrees with `
 
 ## 1. Product
 
-- Local-first Android app to search the photos on the phone with natural language, using EmbeddingGemma 2 embeddings computed on the device. **No accounts, no cloud.** The only network use is the one-time model download from Hugging Face.
+- Local-first Android app to search the photos and videos on the phone with natural language, using EmbeddingGemma 2 embeddings computed on the device. **No accounts, no cloud.** The only network use is the one-time model download from Hugging Face.
 - Open source, **GPL-3.0**. Distributed as an APK on GitHub releases, installed and updated through Obtainium. Not on Google Play or F-Droid. **Name: Semantic Photo Search.** Application ID: **`io.github.aymanmh.semanticphotosearch`** (permanent).
-- Read-only: search and a viewer (swipe, zoom, share, "open with", "find similar"). The app **never edits, moves or deletes** the user's files.
+- Read-only: search and a viewer (swipe, zoom, share, "open with", "find similar"; videos play in-app from the matching moment). The app **never edits, moves or deletes** the user's files.
+- Videos are optional: the user chooses in onboarding (with a time estimate) and can change it in Settings. They are searched by frames, not by sound.
 
 ### Phases
 
 | Phase | Scope |
 |---|---|
-| **1 (this spec)** | Photos |
-| 2 | Videos: frames at a fixed interval, near-duplicate frames dropped, timestamps kept so the viewer opens at the matching moment, a cap per video |
+| 1 | Photos. Built (slices 0–9) |
+| **2 (in v1)** | Videos: a frame every 5 s, near-duplicate frames dropped, at most 30 frames per video, timestamps kept so the viewer opens at the matching moment (slices 10–13) |
 | 3 | Documents |
 
-### Not in phase 1
-- Videos, documents.
+### Not in v1
+- Documents.
+- Video audio or speech, video as the query, editing or trimming.
+- Timeline markers for a video's other matching moments, and matching-frame grid thumbnails (both candidates after release).
 - Photo from the gallery or the live camera as the query.
 - LAN indexing (a remote `Embedder` on a desktop running `litert-lm serve`). Only the `Embedder` interface keeps the door open; nothing is built or shown.
 - Index export/import.
@@ -110,6 +117,9 @@ The companion documents are more detailed than this one. If one disagrees with `
 ### 3.5 Image preprocessing
 Every photo goes through one preprocessor before any embedder: `ImageDecoder` (HEIC/HEIF, EXIF rotation), downsampled to a **1024 px long side**, re-encoded as **JPEG q90**. Every embedder, local or a future remote one, receives these bytes. The spike used 512 px PNGs; the 0.18.1 quick check (§12) confirmed 1024 px JPEG keeps recall and MRR (Appendix A.5). Decoding real photos costs ~60 ms (app visible) to ~180 ms (screen off) per photo, 15–20% of the per-photo time on the GPU plateau; the embed call is the rest (D-6b, Appendix A.7). The 1024 px size stays.
 
+### 3.6 Video frames
+Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_SYNC, 1024, 1024)`: the nearest keyframe to the sampled time, long side ≤ 1024 px, upright, then the same JPEG q90 encoder as photos. The **requested** time is stored. Sampling: `n = clamp(ceil(duration / 5 s), 1, 30)` frames at `(i + 0.5) × duration / n`, so videos up to 2.5 min get a frame about every 5 s and longer ones 30 frames spread evenly. No length or size limit. Frames are never stored as images; only their vectors are.
+
 ---
 
 ## 4. UI
@@ -119,19 +129,20 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Search-centric shell, no navigation bar; Settings via a top-bar icon. Navigation 3.
 - Both orientations, adaptive grid columns.
 - English only, all strings in resources (translation-ready). Material accessibility defaults.
-- Search works on a partial index (including during the first bulk index) with an "X% indexed" notice. Indexing runs newest first, so recent photos become searchable first.
-- Android 14+ "selected photos only": lighter surfaces instead of a warning banner. Copy always says "selected photos" and never "N of M": a neutral intro card on Home (dismissible), an end-of-results nudge, and a zero-access state. The Settings row always shows the current state. See §4.3, §4.4 and §4.7.
+- Search works on a partial index (including during the first bulk index) with an "X% indexed" notice. Indexing runs newest first, so recent photos become searchable first; photos are indexed before videos.
+- Android 14+ "selected photos only": lighter surfaces instead of a warning banner. Copy always says "selected photos" and never "N of M": a neutral intro card on Home (dismissible), an end-of-results nudge, and a zero-access state. The Settings row always shows the current state. See §4.3, §4.4 and §4.7. The system picker shares photos and videos together; with video indexing on, the same surfaces say "photos and videos" (counts from `SearchableCount`, in items).
 - Model missing: search and indexing are disabled with a **Download model** / **Import from file** action; the index is kept (`runtime-behaviour.md` §5.4). A search returns the model-missing state, never an empty result that looks like "no matches".
 - Screen changes are instantaneous: no navigation animation, and the window background follows light/dark so no flash leaks between screens. Home's banner/intro/history area renders nothing until its state has really loaded, and the Home ViewModel survives navigation to Settings/Advanced/About and back.
 
 ### 4.2 Onboarding
-1. Photo permission.
+1. Photo permission. The one request asks for photos and videos (`READ_MEDIA_VIDEO` with the image permissions), whatever is chosen in step 3.
 2. Model download. States plainly that this download from Hugging Face is the app's only network use.
    - Wi-Fi by default; asks before using mobile data, showing the size.
    - Resumable, with SHA-256 check. Import from a local file as an alternative.
-3. Optional excluded-folders step: folders with photo counts, nothing excluded by default, Skip allowed.
-4. Notification permission and battery-optimization exemption. If the exemption is declined, ask again in context later when updates are being delayed.
-5. Start indexing. **No live benchmark.** The ETA is a range until the rate has stabilised, then a single rolling estimate (§6.6). On the S22 the first display is roughly "about 2–4 h" for 10k photos (a 650 ms start, up to 2x slower), not "1.1 h"; the measured outcome was ~2.5 h (Appendix A.6).
+3. **Videos (optional):** "Search your videos too? You have N videos (H hours in total). Indexing them adds about X–2X h to the first index. You can change this later in Settings." **[Include videos] [Photos only]**. X = the videos' work units × 0.9 s (the S22 GPU average, §6.5); the range is up to 2x. Skipped when there are no videos (video indexing stays off). The choice is written on tap.
+4. Optional excluded-folders step: folders with photo counts (and video counts when videos are included), nothing excluded by default, Skip allowed.
+5. Notification permission and battery-optimization exemption. If the exemption is declined, ask again in context later when updates are being delayed.
+6. Start indexing. **No live benchmark.** The ETA is a range until the rate has stabilised, then a single rolling estimate (§6.6). On the S22 the first display is roughly "about 2–4 h" for 10k photos (a 650 ms start, up to 2x slower), not "1.1 h"; the measured outcome was ~2.5 h (Appendix A.6).
 
 ### 4.3 Home
 - Home and Results are **one screen**. With no query, no find-similar source and no filter it shows the Home state (hint, recent searches, banner); otherwise it shows results. System back from results clears the search (query, filters, find-similar source) and returns to the Home state; a second back leaves the app.
@@ -147,6 +158,9 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
   - current thermal state (a warm phone starts slower)
   - pause/resume
   - "N photos skipped": tap for a plain list
+  - with video indexing on, the same counts for videos
+- While a run is active the banner names its part: "Indexing photos · 1,230 / 6,091", then "Photos done · indexing videos · 40 / 512". Progress and ETA use work units (§6.6); the counts shown are items.
+- Charging wait: "Waiting for charger · N photos" becomes "Waiting for charger · N photos and videos" when the pending plan contains videos.
 - The banner shows a pause reason only while a run is active (a stopped worker run leaves no pause on screen).
 
 ### 4.4 Results
@@ -163,6 +177,10 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - **Partial access:** no top scope line (removed in 9.4). With results, a footnote after the last item: "Not finding it? You're searching N selected photos." with **Add photos**. With no results: "No matches in your N selected photos." with **Add photos** / **Allow all**. Never dismissible.
 - **Scroll:** a new result set — text search, filter change or find similar — starts the grid at the top, whatever the previous scroll position. A configuration change or a recomposition of the same result set does not move it.
 - **Match scores:** Advanced can draw a "Match N.NN" label on each result thumbnail (`showMatchScores`, off by default). File-name matches show none. This works in every build.
+- **Videos:** one tile per video, scored by its best frame. The tile is the system thumbnail with a play icon, the duration (bottom right) and the matching moment ("at 1:23", bottom left; none for a name match). `minScore`, the divider and the match-score label use the best-frame score.
+- **Type chip:** All / Photos / Videos next to Date and Folders, applied before ranking, same reset rules. Shown only while video indexing is on.
+- Name matches cover video file names; a trailing video extension (`mp4`, `mov`, `3gp`, `mkv`, `webm`, `m4v`) is stripped from the query like an image one.
+- Multi-select Share works across photos and videos (`*/*` when mixed). Find similar from a video uses its best frame and returns photos and videos.
 
 ### 4.5 Viewer
 - Swipe through the current result list. Zoom (subsampled), Share, Open with, Find similar.
@@ -171,6 +189,8 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 - Info panel: date, size, dimensions (rotation-corrected), path, and index details (model with its file tag, backend of this photo's vector, token budget, the runtime version in use). The runtime version is not stored per index.
 - Missing or deleted files: placeholder, skipped when swiping. Checked when the Viewer opens and every time the app returns to the foreground. The results grid is not refreshed by a deletion; its thumbnail shows the placeholder and opens on the next valid photo.
 - Viewer errors are logged by exception class and media ID only; a file-not-found message would contain the path (§7).
+- **Video pages:** the system thumbnail until the page settles, then one shared Media3 `ExoPlayer` with `PlayerView`'s standard controls, prepared and **paused** at the matching moment (nearest keyframe; 0:00 for a name match). Normal sound when played. No zoom. Leaving the page pauses and detaches the player; the app going to the background releases it, and returning re-prepares it at the last position.
+- Video actions: Share, Open with (another app usually starts at 0:00), Find similar from the opened frame (disabled when the video is not indexed), Info (date, size, resolution, duration, path, opened moment, frames indexed, backend of that frame, model, token budget, runtime in use).
 
 ### 4.6 Notifications
 - Bulk-index progress with ETA and pause reason. The progress notification has exactly one action derived from the real state: **Pause** while running, **Resume** while user-paused, none while waiting/inactive/completed. It uses the same pause path as the in-app control and updates when paused/resumed elsewhere. Completion notification (first index, including resumed) has **no actions**, opens the app, is not ongoing and auto-dismisses after 6 seconds. Channels: `runtime-behaviour.md` §6.3.
@@ -181,16 +201,17 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
   - **PARTIAL:** the current selection, **Add or change selected photos** (requests `READ_MEDIA_VISUAL_USER_SELECTED` plus `READ_MEDIA_IMAGES`, showing the system multi-select), and **Allow access to all photos**, which first shows the explainer sheet and then opens the app's permission settings with "Choose Photos and videos → Allow all". Re-requesting the permission cannot show an allow-all dialog in this state.
   - **NONE:** the normal permission request; when permanently denied, the small allow-all explainer sheet instead.
   - In PARTIAL and NONE with permanent denial, **Allow all** first opens a small sheet with "Permissions → Photos and videos → Allow all", **Open settings** (`ACTION_APPLICATION_DETAILS_SETTINGS`) and Cancel. In NONE, not permanently denied, the normal system permission dialog is used with no sheet. The same rule applies from the Home intro card, zero-access state, the no-match state and the Settings sheet.
-- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The row opens a dedicated **Excluded folders** screen (top app bar with back; no bottom sheet), a single LazyColumn with folder name, photo count, checkbox and whole-row toggle; 45+ folders scroll to the last row.
+- Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The row opens a dedicated **Excluded folders** screen (top app bar with back; no bottom sheet), a single LazyColumn with folder name, photo count, checkbox and whole-row toggle; 45+ folders scroll to the last row. With video indexing on, each row shows "N photos · M videos".
 - Search history: toggle, clear.
-- Storage used (model, index).
+- **Search videos** toggle. On: shows the onboarding estimate, then indexes videos through the normal start path (charging gate and escalation apply). Off: "Delete the video index? N videos. Turning videos back on indexes them again, about X–2X h." Confirm deletes the video index with indexing stopped.
+- Storage used (model, index; the video index shown separately).
 - Retry skipped photos.
 - **Advanced**, behind a clear warning:
-  - **Index status** (read-only, all builds): photo access, photos in library, photos indexed, database rows, skipped, pending, current state, progress, backend and pause reason.
+  - **Index status** (read-only, all builds): photo access, photos in library, photos indexed, database rows, skipped, pending, current state, progress, backend and pause reason; with video indexing on, videos in library, videos indexed and frames stored.
   - **Index large batches only while charging** (default on): "Small batches still run right away". Every trigger, including FIRST_INDEX and REINDEX, waits only above 100 pending photos; at or below 100 it runs immediately. Pending for FIRST_INDEX/REINDEX is all eligible photos; for an update it is new/changed photos. In the foreground the in-app banner shows "Waiting for charger · N photos" with **Index now**; plugging in starts it. With no visible UI the wait becomes a charging-constrained one-shot, so no service, worker or notification stays up; the banner reappears when the app is foreground. **Index now**, an in-app plug-in run, turning the setting off, `ChangeModel`, Clear index and Delete model cancel the pending wait. Unplugging after the run starts does not stop it.
   - Backend: Auto / GPU / CPU. Auto = GPU for the bulk index, CPU otherwise.
-  - Quality: 70 / 140 vision tokens (default 70). Changing it wipes and rebuilds the index; 140 roughly doubles the time (~5 h per 10k photos on the S22, estimated from the measured ~2.5 h at 70) and helps with small text in scenes. The warning says so.
-  - **Clear index**, with a confirmation. It is destructive, so it sits behind the same warning gate.
+  - Quality: 70 / 140 vision tokens (default 70). Changing it wipes and rebuilds the index; 140 roughly doubles the time (~5 h per 10k photos on the S22, estimated from the measured ~2.5 h at 70) and helps with small text in scenes. The warning says so. The rebuild covers videos too, and the estimate includes them.
+  - **Clear index** (photos and videos), with a confirmation. It is destructive, so it sits behind the same warning gate.
   - **Show match scores** (default off): "Shows how closely each result matches the search". It is available in every build. Every Advanced row uses the same `ListItem` padding as main Settings, so text starts at the same x in portrait, landscape and large font.
   - **Model management**: download/replace the model, import from a file, delete the model (with confirmation). The model-missing banner on Home is unchanged.
 - No LAN settings. No in-app update check (Obtainium handles updates).
@@ -198,6 +219,7 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 ### 4.8 About
 - Version, GPL-3.0 notice, third-party licenses, model license notice, GitHub link.
   - Model license: **Apache License 2.0** (confirmed 2026-10-22 on both `google/embeddinggemma-2` and the LiteRT-LM bundle repo; Google's text: https://gemma.ai/resources/apache-2/). About shows "EmbeddingGemma 2 by Google, licensed under the Apache License 2.0" with the full license text. The app does not modify or redistribute the model (it downloads it from Hugging Face), so no NOTICE or change marking applies; the notice is shown as a courtesy and for clarity.
+- Third-party licenses include Media3 (Apache 2.0).
 - **Export logs.**
 
 ---
@@ -207,10 +229,10 @@ Every photo goes through one preprocessor before any embedder: `ImageDecoder` (H
 ### 5.1 Modules
 | Module | Contents |
 |---|---|
-| `domain` | Pure Kotlin. `Embedder` and repository interfaces, the port interfaces the use cases need (`code-contracts.md` §1.5a), the use cases themselves (implemented here against those interfaces), the pure search and indexing logic. Its own image type (`EncodedImage`); no `Bitmap` |
+| `domain` | Pure Kotlin. `Embedder` and repository interfaces, the port interfaces the use cases need (`code-contracts.md` §1.5a), the use cases themselves (implemented here against those interfaces), the pure search and indexing logic (including the frame sampler and the frame hash). Its own image type (`EncodedImage`); no `Bitmap` |
 | `embedding-litert` | The LiteRT-LM `Embedder` and the model artifact config |
-| `data` | MediaStore, preprocessor, Room, vector store and search cache, indexing coordinator, model download; implementations of the domain interfaces |
-| `app` | All screens (as packages), Hilt wiring, the foreground service, workers |
+| `data` | MediaStore, preprocessor, video frame source (`MediaMetadataRetriever`), Room, vector store and search cache, indexing coordinator, model download; implementations of the domain interfaces. No Media3 |
+| `app` | All screens (as packages), Hilt wiring, the foreground service, workers, the video player (Media3) and the video thumbnail fetcher |
 
 No convention plugins at 4 modules. Presentation is MVVM: one immutable `UiState` StateFlow per ViewModel, one-off effects through a channel. Signatures: `code-contracts.md`.
 
@@ -229,6 +251,7 @@ No convention plugins at 4 modules. Presentation is MVVM: one immutable `UiState
 - In-memory cache: vector matrix plus tokenized file names, date and folder (~31 MB per 10k photos). Brute-force cosine (fine below ~100k photos).
   - Index changes mark it stale; the next search rebuilds it. During the bulk index, at most once every **~20 s**. The old copy serves searches during the rebuild.
 - **Model change** (token budget): verify the new model → in one transaction wipe the vectors and update the metadata row → reindex. Search works on the partial index meanwhile.
+- **Videos:** `video_item` (one row per indexed video) and `video_frame` (one row per kept frame: media ID, frame time, float16 vector, backend). `photo_vector` is unchanged. A video is written in one transaction with all its frames. The cache holds photo rows and frame rows in one matrix with a parent ID and kind per row (~3 KB per row in memory: 1,000 one-minute videos, ~12k frames, add ~37 MB); scoring collapses frames to their video (best frame, whose time travels with the result). Brute force stays fine below ~100k rows. Model change and Clear index clear the video tables too.
 - Not backed up (the app has backup off entirely).
 
 ### 5.4 Scoring and the weak-match divider
@@ -248,17 +271,18 @@ Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much
 - **Per-model config, not constants**, keyed by the index key (model, runtime, quantization, tokens, dims).
 - **Calibrated keys:** only the 70-token index key has its own config (the starting values above). Any other key, including 140 tokens, uses the same defaults with a logged warning until E-2 calibrates it.
 - Mixed GPU/CPU vectors move scores by ±0.01–0.02; no threshold should sit on a knife edge.
+- **Videos:** the divider and `minScore` apply to item scores, a video's being its best frame. **Known risk:** a video gets up to 30 chances to score high, so it may rank above an equally relevant photo. E-3 measures it; the fix, if needed, is a per-kind adjustment in `ScoringConfig`, not a code-path change.
 
 ### 5.5 Search pipeline
 1. Query arrives, debounced ~200 ms.
 2. Year-chip detection (suggestion only).
-3. Filters (date, folders) become an ID mask over the cache. **Filters apply before ranking.**
-4. Brute-force cosine over the masked set; top 100.
-5. File-name matches: query and names split on `_ - .` and whitespace, lowercased, extension dropped (for the query, only a trailing image extension such as `.jpg`). **Every** query word must equal a file-name word (so "2023" doesn't match `20230712`). Filters apply. Newest first, max 20.
+3. Filters (date, folders, type) become a row mask over the cache. **Filters apply before ranking.**
+4. Brute-force cosine over the masked rows; frames collapse to their video (best frame); top 100 items.
+5. File-name matches: query and names split on `_ - .` and whitespace, lowercased, extension dropped (for the query, only a trailing image or video extension such as `.jpg` or `.mp4`). **Every** query word must equal a file-name word (so "2023" doesn't match `20230712`). Filters apply. Newest first, max 20.
 6. Merge: name matches first, then semantic results, de-duplicated. Name matches are exempt from the divider.
 7. Divider from the config for the loaded index; the top semantic result is exempt.
 
-"Find similar" uses the stored vector of the source photo (no embedder call) and leaves the source photo out of the results.
+"Find similar" uses the stored vector of the source photo, or of the video frame the Viewer opened at (no embedder call), and leaves the whole source item out of the results.
 
 ---
 
@@ -267,21 +291,24 @@ Below ~0.69 relevance falls steadily (except the top hit); below 0.64 it is much
 Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards): **`runtime-behaviour.md`**. The rules below are the ones that matter for correctness.
 
 ### 6.1 What gets indexed
-- Every photo MediaStore returns (JPEG, PNG, WebP, HEIC/HEIF, AVIF, GIF first frame), minus user-excluded folders. RAW/DNG excluded in phase 1. Android 14+ partial access is supported.
+- Every photo MediaStore returns (JPEG, PNG, WebP, HEIC/HEIF, AVIF, GIF first frame), minus user-excluded folders. RAW/DNG excluded. Android 14+ partial access is supported.
+- With video indexing on, every `video/*` item MediaStore returns, from the same Files query, minus excluded folders. A file the retriever cannot decode is a failure, not an exclusion.
+- Near-duplicate frames: a 64-bit dHash of a 9×8 grayscale copy, compared with the last kept frame of the same video; within `DEDUPE_MAX_DISTANCE` (start 6, set by D-20) the frame is dropped before embedding. The first frame is always kept.
 
 ### 6.2 Diff each run (no queue table)
 - eligible = MediaStore − excluded folders; to index = eligible − indexed − skipped; to remove = indexed − eligible; edited = higher `generation_modified`.
-- Computed once per run, newest first; writes are idempotent; checkpoint every 16 photos.
+- Computed once per run over photos and videos: reindexed photos, new photos, reindexed videos, new videos, each newest first. One run, one plan; videos have no trigger of their own. Writes are idempotent; checkpoint every 16 photos and after each whole video (a partial photo batch is saved before the first video).
 - **Change signal is `GENERATION_MODIFIED` only**, never `DATE_MODIFIED`. No content observer.
 
 ### 6.3 Never wipe the index by accident
 - Missing permission or a failed MediaStore query → abort the run; nothing is deleted.
-- An empty result with full access → treated as a failure. With partial access, empty is legitimate and removals go ahead.
-- Vectors on unmounted volumes (SD card out) are kept.
+- An empty result with full access (no photos and no videos) → treated as a failure. With partial access, empty is legitimate and removals go ahead.
+- Vectors on unmounted volumes (SD card out) are kept. Video vectors are kept while video access is missing.
+- Turning video indexing off deletes the video index as an explicit action with indexing stopped, never through the diff or this guard.
 - A diff that would remove > 30% and > 500 photos is confirmed by a second run before applying (not under partial access, where the selection defines what is eligible).
 
 ### 6.4 Failures
-- A failure table counts attempts; after **3** a photo is skipped. It is retried when its `generation_modified` changes, on a reindex, or via "Retry skipped".
+- A failure table counts attempts; after **3** a photo or video is skipped (per video, not per frame; a later frame that fails to decode is just left out). It is retried when its `generation_modified` changes, on a reindex, or via "Retry skipped".
 
 ### 6.5 First bulk index
 - `specialUse` foreground service (the `dataSync`/`mediaProcessing` types have a 6-hour cap on Android 15+), partial wake lock, battery-optimization exemption. `START_STICKY`; an interrupted run resumes on the next app open. The persisted "bulk index in progress" flag is cleared only when a run reaches DONE or ABORTED, never by cancellation (service teardown, force-stop, process death), so an interrupted run is always restarted. The run's trigger is persisted with the flag, so a restarted first index is still a first index and posts its completion notification (patch 6.6).
@@ -289,7 +316,8 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Per-stage split (D-6b, Appendix A.7): cold, embed 285–430 ms plus read + preprocess 60–150 ms; on the plateau after ~7 minutes, embed ~845 ms plus read ~180 ms; upsert ~1 ms. The slowdown is entirely in the embed call; our own stages stay flat.
 
 ### 6.6 ETA
-- After ~20 photos, show a range from the measured rate up to 2x slower ("about 1–2 h" per the spike; with the measured 650 ms start expect "about 2–4 h" for 10k photos).
+- All counts are **work units**: 1 per photo, `n` (§3.6) per video, a dropped near-duplicate counting as done.
+- After ~20 units, show a range from the measured rate up to 2x slower ("about 1–2 h" per the spike; with the measured 650 ms start expect "about 2–4 h" for 10k photos).
 - After ~10 minutes, switch to a single estimate from the rate over the last ~5 minutes; keep recomputing.
 - Times are active indexing time: paused time counts toward neither the elapsed time nor the rate.
 - The D-6 run showed the range design holds: the real ~2.5 h falls inside the range computed from the 650 ms start (about 1.8–3.6 h).
@@ -302,7 +330,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ### 6.8 Updates
 - On app open, plus a periodic WorkManager job (every 6 h; no WorkManager charging constraint — the size-based charging gate decides), on CPU.
-- More than 50 photos → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** (The threshold was set for ~5 s/photo CPU. D-6c confirmed that a CPU run in the background still takes ~5–6 s/photo on 0.18.1, so 500 photos ≈ 45–50 min; 500 stays.) An `APP_OPEN` run starts at ~1.1 s/photo while the app is visible and slows ~5x once the user leaves it.
+- More than 50 work units → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** The charging gate (> 100) and the background-wait merge also compare work units. (The threshold was set for ~5 s/photo CPU. D-6c confirmed that a CPU run in the background still takes ~5–6 s/photo on 0.18.1, so 500 photos ≈ 45–50 min; 500 stays.) An `APP_OPEN` run starts at ~1.1 s/photo while the app is visible and slows ~5x once the user leaves it.
 - A periodic run with nothing to embed still runs its diff, so deletions and folder exclusions are applied without opening the app (patch 6.6).
 - One run at a time; extra triggers are dropped, and each drop is logged with its reason.
 - Photos deleted between runs may briefly appear in results; the UI tolerates missing files.
@@ -313,8 +341,9 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 ## 7. Diagnostics and privacy
 
 - Timber with a rotating file log, exportable from About.
-- **Never log** photo content, queries, file paths or file names.
+- **Never log** photo or video content, queries, file paths or file names.
 - During bulk indexing, log per-minute median ms/photo, thermal status and thermal headroom (`PowerManager.getThermalHeadroom()`). Battery temperature is too coarse to rely on. Patch 5.2 adds the per-stage split (read + preprocess, embed, upsert) and pause/resume transitions with their reason.
+- The per-minute line adds frames embedded, frames dropped as near-duplicates and the extract stage median. Media IDs and frame times may be logged; `MediaMetadataRetriever` and ExoPlayer messages never (they can contain paths). ExoPlayer runs without its event logger.
 - Every trigger received, dropped or skipped (with the reason), every run start and end, and every change of the pause reasons is logged, with enums and counts only (patch 6.4). No path from a trigger to a run is silent.
 - No analytics, no crash reporting service, no network besides the model download.
 
@@ -329,7 +358,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
   - **debug**.
   - **release**: R8 code and resource shrinking; keep rules for LiteRT-LM.
   - **benchmark**: release-like, debug-signed, `.benchmark` application ID suffix so it installs next to release; includes the dev tools. The match-score overlay, index-status section, model-management, queued-line, allow-all explainer and loading-phase strings are in release too; other dev-tools strings stay in debug/benchmark.
-- Libraries: Hilt, Navigation 3, Room (platform SQLite), DataStore, WorkManager, Coil 3, Telephoto, OkHttp, Coroutines/Flow, LiteRT-LM, Timber. Nothing else without a spec change.
+- Libraries: Hilt, Navigation 3, Room (platform SQLite), DataStore, WorkManager, Coil 3, Telephoto, OkHttp, Coroutines/Flow, LiteRT-LM, Timber, Media3 (`media3-exoplayer`, `media3-ui`; `:app` only, from slice 13). Nothing else without a spec change.
 
 ### 8.2 Quality
 - Spotless with ktlint, GPL license headers on every source file.
@@ -352,6 +381,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - Private set: 200 photos, 38 queries in the spike, 40 queries in E-1 (done; results in Appendix A).
 - Public, openly licensed set: **needed before the first release**. Must include generic queries ("traffic"), text-in-scene, file-name and "query + year" queries, with relevant results labelled per query.
 - Used for: divider calibration (FLOOR, GAP), the name-match cap, the cache reload interval, CPU-query vs GPU-index ranking, and 70 vs 140 tokens.
+- Videos (E-3): 20 videos with labelled moments mixed into the photo set; recall@10 and MRR for video queries, and how often a video outranks a relevant photo.
 
 ---
 
@@ -373,6 +403,11 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 14. `bulk_index_in_progress` is cleared only at DONE or ABORTED, never by cancellation (`runtime-behaviour.md` §2).
 15. Pause state is process-wide and seeded at process start. It is never tied to the service's lifetime, and hysteresis holds across checks (`runtime-behaviour.md` §3).
 16. No trigger is dropped or skipped silently; each drop is logged with its reason (`runtime-behaviour.md` §1).
+17. A video is indexed only when all its kept frames and its `video_item` row are written in one transaction.
+18. Turning video indexing off deletes the video index through `SetVideoIndexing`, with indexing stopped, never through the diff.
+19. Videos never use a separate trigger or run: one plan, photos before videos.
+20. Missing video permission never removes video vectors; `ReconcileIndex` sees videos exactly as the run does.
+21. Frames are extracted only by the indexing run and the dev tools; only vectors are stored, never frame images.
 
 ### Accepted risks
 - Battery drain of a ~2.5 h GPU index on battery is unmeasured; the 15% auto-pause is the guard.
@@ -392,6 +427,11 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 7. ~~Sustained CPU speed~~ Resolved by D-6c (2026-10-25): ~1.1 s/photo with the screen on, ~5–6 s/photo with the screen off, at thermal 0. The 500-photo escalation stays (§6.8); §3.3 corrected (Appendix A.7).
 8. ~~GPU sawtooth~~ Closed by D-6b (2026-10-25): the slowdowns are in the embed call (GPU and runtime); read, preprocess and upsert stay flat. Not ours to fix (Appendix A.7).
 9. **Device checks after patches 6.4–6.6:** passed 2026-10-25: D-7 re-run (a resumed first index posts its completion notification), D-8b (all steps), D-8c and D-9. **Still open: the D-7b re-run** (force-stop or service stop mid-index; service teardown now cancels only its own run). Does not block slice 7.
+10. **Video near-duplicate threshold** `DEDUPE_MAX_DISTANCE` (D-20).
+11. **Frame orientation and HDR** from `MediaMetadataRetriever` on the S22 (D-20): rotate by `METADATA_KEY_VIDEO_ROTATION` if frames come out sideways; record washed-out HDR as a known limitation.
+12. **Files query under partial access** (D-21); fallback: two queries behind the same `allMedia` contract.
+13. **Video score inflation** from max-over-frames (E-3).
+14. **Per-frame extract cost** with the screen off (D-20); if large, the onboarding estimate gets a per-video term.
 
 ---
 
@@ -402,7 +442,8 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.** After patch 6.6: D-7 re-run **passed 2026-10-25** (a resumed first index posts its completion notification); the D-7b re-run is pending.
 - **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**).
 - **Viewer (D-10):** swiping, zoom with subsampling (HEIC and a very large photo), missing files on resume, info panel, actions, rotation, process death, revoked access and the log check. **Passed 2026-10-25.**
-- **Release build check:** the R8 build loads the model, embeds one photo and one query, and every screen opens.
+- **Release build check:** the R8 build loads the model, embeds one photo and one query, every screen opens, and (from slice 13) a video plays.
+- **Videos (D-20–D-25):** frame extraction and the dedupe threshold, the Files query and permission, a first index with videos including a kill mid-video, video search, the player, onboarding and the toggle (`test-plan.md`).
 
 ---
 
@@ -558,3 +599,18 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Viewer title | "Photo"; date taken; position counter | No title | The generic word looked odd; a date needs a lookup per page and a counter shifts as missing photos drop out (patch 7.1) |
 | Compose list keys | Domain types such as `MediaId` | Bundle-storable values only (`id.value`) | A `MediaId` pager key compiled and passed every JVM test, then crashed the Viewer on open (slice 7; rule in `AGENTS.md`) |
 | Coroutine tests | Real `delay` and waiting on state flags | Test scheduler, wait on the asserted event | A flag set before the run started made a coordinator test fail 2 runs in 3 (patch 7.2; rule in `AGENTS.md`) |
+| Phase 2 timing | After v1 | Before v1, after slice 9 | Ship photos and videos together; no migration for public users (rev. 4.0) |
+| Schema change | v1 → v2 migration | Edit Room version 1 in place | No public database exists yet |
+| Video run | Separate chained run with a VIDEO trigger | One plan: photos, then videos | Same user-visible order with no new trigger, chaining or resume rules |
+| Turning videos off | Ask: delete or keep hidden | Always delete, after a confirmation | No hidden state or stale vectors; avoids the large-drop guard |
+| Video permission | Requested only if the user opts in | Always requested with images | One dialog, one `PhotoAccess` value |
+| Onboarding video step | Before the permission; after the folders step | Between MODEL and FOLDERS | Real counts need the permission; the folder counts depend on the choice |
+| Grid thumbnail | Matching frame via `coil-video` | System thumbnail | No new library, no per-tile decode; revisit after release |
+| Timeline markers | Above-divider frames on the seek bar | Best moment only | Optional; revisit after release |
+| Catalog | Two queries (Images, Video) | One Files query | One list for the diff, guards and volume versions; fallback if D-21 fails |
+| Near-duplicates | Embedding cosine after embedding | dHash before embedding | Saves the expensive step |
+| Timestamp | Exact frame | Nearest keyframe | Exact decoding can cost as much as the embed |
+| Sampling | 2 s / cap 60; 10 s / cap 20; hard stop | 5 s, cap 30, interval stretches | Bounded cost, long videos covered end to end |
+| Grouping | One tile per moment | One tile per video, best frame | A video cannot fill the grid |
+| Frame extraction | Media3 `FrameExtractor` | `MediaMetadataRetriever` | No dependency in `:data`; Media3 stays in `:app` |
+| Gate units | Gates count items | Gates count work units; labels count items | A long video costs 30 embeds, a photo one; the gates are about time |

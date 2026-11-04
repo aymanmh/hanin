@@ -61,6 +61,8 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > - One charging policy gates every indexing start in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. FIRST_INDEX/REINDEX wait while the setting is on and the device is unplugged; update triggers wait only above 100 pending photos. The waiting run holds the slot and shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it (§1, §2).
 > - Reconcile no longer treats photos in excluded folders as missing from the index, so a resume with exclusions does not start a no-op run (§7.2).
 >
+>
+> **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** videos join the one plan after photos, with no new trigger (§1, §2); work units drive escalation, the charging gate and the background-wait merge (§1); a video is checkpointed whole and pause/cancellation are checked between frames (§2); `READ_MEDIA_VIDEO` in every request and `videoAccess()` (§4.1); the Files query (§4.2); guards and reconcile over items, video vectors kept without video access (§4.4); manifest additions (§6); the `VIDEOS` onboarding step (§7.1); reconcile sees videos as the run does (§7.2); `minScore` on item scores (§7.3).
 
 ---
 
@@ -76,7 +78,9 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 | `APP_OPEN` | Coroutine in the app's process scope (not a worker) | CPU | The coordinator calls `RunIndexing.pendingCount()` first; above 500 it requests `IndexingService` instead. Otherwise same rules as `PERIODIC`, except that it pauses in place (below) |
 | `PERIODIC` | `UpdateWorker` (WorkManager, every 6 h) | CPU | The coordinator calls `pendingCount()` first; above 500 it requests `IndexingService`. Otherwise the run is requested **even when the count is 0**, so plans that only remove photos (and the large-drop confirmation, §4.4) are applied. An empty plan ends at DONE without loading the engine. Calls `setForeground` if the plan has > 50 photos |
 
-**Escalation rule.** If any update plan (app open, periodic, retry) has **more than 500 photos to embed**, it does not run them on CPU (~5 s/photo on the S22, so > 40 min). It starts `IndexingService` with GPU instead. Typical cause: restored phone, newly mounted SD card, a big camera import.
+**Work units (rev. 4.0).** Every count in this section that decides something (escalation > 500, foreground > 50, the charging gate > 100, the background-wait merge) is in work units: 1 per photo, `FrameSampler.frameCount` per video (`code-contracts.md` §1.8). Labels the user reads count items.
+
+**Escalation rule.** If any update plan (app open, periodic, retry) has **more than 500 work units to embed**, it does not run them on CPU (~5 s/photo on the S22, so > 40 min). It starts `IndexingService` with GPU instead. Typical cause: restored phone, newly mounted SD card, a big camera import.
 
 **Collision rules.**
 - A trigger that arrives while a run is active is **dropped**, not queued (the active run's diff already covers it, or the next trigger will). Exception (patches 8.2–8.3): a dropped trigger is remembered and replayed once that run ends — an update trigger (`APP_OPEN`, `PERIODIC`, `RETRY_SKIPPED`) so an access change is not lost, and `FIRST_INDEX`/`REINDEX` so a first index requested during a run is not lost. A service trigger outranks a deferred update. The replay waits ~1 s so the finished run's notification is posted first. A deferred service trigger re-arms `bulk_index_in_progress` before the replay, so a process death in the window still resumes it on app start.
@@ -87,7 +91,7 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 | Run state | Access | Deferred trigger | Shown? | Text |
 |---|---|---|---|---|
 | idle | any | any | no | — |
-| waiting for charger | any | any | no | only "Waiting for charger · N photos" |
+| waiting for charger | any | any | no | only "Waiting for charger · N photos" ("N photos and videos" when videos are pending; rev. 4.0) |
 | running | FULL | `FIRST_INDEX` | only if scope differs | Full library queued |
 | running | FULL | `REINDEX` | yes | Full library queued |
 | running | FULL | update / reselection / exclusion change | only if scope differs | More photos queued |
@@ -99,7 +103,7 @@ All indexing goes through one `@Singleton IndexingCoordinator` in the app proces
 Reselection and exclusion change arrive as an update trigger (`APP_OPEN`); the scope comparison is what distinguishes "the active run already picked it up" from "a second run will add work".
 
 **Charging gate (slice 9.2, hand-off slice 9.3).** Every start path goes through `IndexingCoordinator`: service FIRST_INDEX/REINDEX, app-open, periodic, retry, escalated updates and deferred replays. With "Index large batches only while charging" on and the device unplugged:
-- Every trigger waits only when its pending count is above 100; at or below 100 it runs immediately. `FIRST_INDEX`/`REINDEX` pending = all eligible photos; update pending = new/changed photos.
+- Every trigger waits only when its pending count is above 100 work units; at or below 100 it runs immediately. `FIRST_INDEX`/`REINDEX` pending = all eligible photos; update pending = new/changed photos.
 - **App in the foreground:** the wait keeps the active-run slot. Its state carries `waitingForCharger`, `waitingTrigger` and `waitingPending`; the banner shows "Waiting for charger · N photos" with an **Index now** action. Plugging in or **Index now** starts it; turning the setting off also lets it run.
 - **No visible UI (periodic worker, service, background start):** the coordinator takes no slot, returns immediately and enqueues the unique one-shot `index_when_charging` with `setRequiresCharging(true)`. While the work is **ENQUEUED/BLOCKED**, a new trigger merges without downgrading: REINDEX > FIRST_INDEX > update, and the larger pending scope wins; the merged work is enqueued with `REPLACE`. While it is **RUNNING**, a new trigger never cancels it: `APPEND_OR_REPLACE` records the continuation (and the coordinator also defers a trigger that arrives while its run is active). The service/worker ends; no foreground service and no preparing notification stay up. The one-shot re-enters the normal start path; when it fires, the policy sees charging and runs.
 - **Foreground with a pending one-shot:** the coordinator exposes the waiting state, so the in-app banner appears with **Index now**. **Index now** cancels the work and forces that one trigger; an in-app plug-in/charging start cancels the work and runs in the app. If the app goes to the background during an in-app wait, the wait is handed to the one-shot and the slot is released.
@@ -126,6 +130,8 @@ After a worker-path stop, the coordinator returns to idle: no active run, and ph
 
 **Engine at run start.** The UI may already hold a CPU engine when a GPU run starts (the app-start preload, `spec.md` §5.2), and `ModelEngine.use` serves whatever is loaded. So the coordinator switches the engine to GPU before each GPU attempt (`code-contracts.md` §1.4). UI queries then use the GPU for the rest of the run.
 
+**Videos (rev. 4.0).** There is no video trigger and no video run. With `indexVideos` on, every run's plan holds videos after photos; `FIRST_INDEX` therefore finishes, and posts its completion notification, when photos **and** videos are done. Worker continuation (8-minute budget) needs no change: the checkpoint is the last complete photo batch or video, and one video costs at most ~3 min on background CPU (30 frames × ~6 s), so every execution makes progress. `SetVideoIndexing(false)` runs inside `withIndexingStopped`, which cancels any charging wait as for `ChangeModel`.
+
 **Logging.** One log line, with enums and counts only (no names, paths, queries or IDs), for each of:
 - a trigger received, and its source;
 - a trigger dropped or skipped, with the reason (`run_active`, `with_indexing_stopped`, `bulk_index_in_progress`, `service_trigger`, `escalated_to_service`, `escalation_postponed`, `service_start_failed`);
@@ -139,6 +145,8 @@ No path from a trigger to a run is silent.
 ---
 
 ## 2. Indexing run state machine
+
+Rev. 4.0: the states are unchanged for videos. INDEXING works through the photo part, then the video part; a photo batch is the checkpoint for photos and a whole video for videos (a partial photo batch is saved before the first video). Pause and cancellation are checked between frames; a paused run keeps the current video's frames, a cancelled run or a worker-path stop discards them. `IndexProgress.kind` says which part is running.
 
 ```
             ┌──────────► ABORTED(reason)            reason: NO_PERMISSION, CATALOG_FAILED,
@@ -219,7 +227,7 @@ Service teardown (`onDestroy`) cancels only a run the service itself owns, never
 
 ### 4.1 Permissions (minSdk 33)
 
-Request `READ_MEDIA_IMAGES` and, on API 34+, `READ_MEDIA_VISUAL_USER_SELECTED` **in the same request**, so Android 14+ shows "Allow all / Select photos".
+Request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` (rev. 4.0) and, on API 34+, `READ_MEDIA_VISUAL_USER_SELECTED` **in the same request**, so Android shows one "photos and videos" dialog and Android 14+ offers "Allow all / Select photos". This applies to every path that requests: onboarding, the NONE request and **Add or change selected photos**. Videos are requested whatever the video choice; the choice controls indexing only.
 
 | Granted | `PhotoAccess` |
 |---|---|
@@ -229,35 +237,39 @@ Request `READ_MEDIA_IMAGES` and, on API 34+, `READ_MEDIA_VISUAL_USER_SELECTED` *
 
 - Access is re-checked on every app resume and before every diff (the user can change it in system settings at any time).
 - "Select more" repeats the same permission request (Android shows the picker again). "Grant full access" opens the app's system settings page.
-- Not requested: `READ_EXTERNAL_STORAGE` (below minSdk), `ACCESS_MEDIA_LOCATION` (no GPS data is used), `READ_MEDIA_VIDEO` (phase 2).
+- `PhotoAccess` still comes from the image permission alone (table above). `MediaCatalog.videoAccess()` is true when `READ_MEDIA_VIDEO` or `READ_MEDIA_VISUAL_USER_SELECTED` is granted; under partial access the selected videos are visible without `READ_MEDIA_VIDEO`. If it is false while `indexVideos` is on, videos are not queried, their vectors are **kept** (like an unmounted volume), and the banner offers "Allow video access".
+- Not requested: `READ_EXTERNAL_STORAGE` (below minSdk), `ACCESS_MEDIA_LOCATION` (no GPS data is used).
 
 ### 4.2 The query
 
-- URI: `MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)` (all mounted external volumes, including an SD card).
-- Projection: `_ID`, `VOLUME_NAME`, `DISPLAY_NAME`, `BUCKET_ID`, `BUCKET_DISPLAY_NAME`, `DATE_TAKEN`, `DATE_ADDED`, `GENERATION_MODIFIED`, `MIME_TYPE`, `SIZE`, `WIDTH`, `HEIGHT`.
+- URI (rev. 4.0): `MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)` (all mounted external volumes, including an SD card), one query for images and videos.
+- Projection: `_ID`, `VOLUME_NAME`, `DISPLAY_NAME`, `BUCKET_ID`, `BUCKET_DISPLAY_NAME`, `DATE_TAKEN`, `DATE_ADDED`, `GENERATION_MODIFIED`, `MIME_TYPE`, `SIZE`, `WIDTH`, `HEIGHT`, `MEDIA_TYPE`, `DURATION` (0 when missing).
 - Pending and trashed items are excluded by MediaStore's default matching; do not override it.
-- Selection: `MIME_TYPE IN (...)` with the list below. No `.nomedia` handling of our own: whatever MediaStore returns is what the user sees in their gallery.
+- Selection: `(MEDIA_TYPE = IMAGE AND MIME_TYPE IN (<image list below>)) OR (MEDIA_TYPE = VIDEO AND MIME_TYPE LIKE 'video/%')`, the video half only when `includeVideos`. No `.nomedia` handling of our own: whatever MediaStore returns is what the user sees in their gallery.
 - `dateTakenMs` = `DATE_TAKEN` if > 0, else `DATE_ADDED * 1000`.
 - One query, cursor read into a list on `Dispatchers.IO`. About 10k rows is a few hundred ms.
+- **To verify (D-21):** the Files query returns exactly the selected items under partial access on Android 14+ and 16. If it does not: two queries (Images, Video) merged behind the same `allMedia` contract, with the shared volume versions. The contract does not change either way.
 
 **Included MIME types:** `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, `image/avif`, `image/gif` (first frame).
-**Excluded in phase 1:** RAW/DNG (usually a duplicate of a JPEG, and slow to decode), SVG, BMP/ICO, all video.
+**Included video MIME types (rev. 4.0, when `indexVideos`):** every `video/*` MediaStore returns. A file the retriever cannot decode is a DECODE failure, not an exclusion.
+**Excluded:** RAW/DNG (usually a duplicate of a JPEG, and slow to decode), SVG, BMP/ICO.
 
 ### 4.3 Change detection
 
-- Edited photo: catalog `GENERATION_MODIFIED` > stored value.
+- Edited photo or video: catalog `GENERATION_MODIFIED` > stored value. Generations live in the one Files table, so photos and videos share these rules.
 - Generation counters are per volume. Keep `MediaStore.getVersion(context, volume)` per volume in DataStore (`mediastore_versions`, a `Set<String>` of `volume=version`). If a volume's version changed (MediaStore database rebuilt), compare with `!=` instead of `>` for that volume on the next diff (`IndexDiff.plan` `rebuiltVolumes`), and store the new version only when the run reaches DONE, so an interrupted run repeats the `!=` comparison. A volume with no stored version (first run, new SD card) is not treated as rebuilt.
-- Folder exclusion is by `BUCKET_ID`. The folder list in onboarding and Settings comes from the same query, grouped by `BUCKET_ID`, with counts.
+- Folder exclusion is by `BUCKET_ID` and covers videos. The folder list in onboarding and Settings comes from the same query, grouped by `BUCKET_ID`, with photo and video counts.
 
 ### 4.4 Guards against wiping the index
 
-These are in addition to "abort on missing permission or a failed query" (`PhotoCatalog` throws, the run goes to ABORTED):
+These are in addition to "abort on missing permission or a failed query" (`MediaCatalog` throws, the run goes to ABORTED). Rev. 4.0: every count here is in items (photos + videos), and an empty result means no photos **and** no videos. Turning video indexing off (`SetVideoIndexing`) never goes through these guards.
 
 1. **Empty result with FULL access** → treat as a failure, abort. (A phone with photos that are actually all deleted keeps stale vectors; the UI already tolerates missing files.)
 2. **Empty result with PARTIAL access** → legitimate (the user selected nothing); removals go ahead, because vectors of no-longer-shared photos must go.
 3. **Unmounted volumes.** Only remove vectors whose `volume` is in `MediaStore.getExternalVolumeNames()`. Photos on a removed SD card keep their vectors; they come back without reindexing when it is re-inserted. Their thumbnails show the missing-file placeholder meanwhile.
-4. **Large-drop check.** If a diff would remove more than 30% of the index *and* more than 500 photos, skip the removals for this run and remember the count and time (`pending_mass_removal`, `pending_mass_removal_at_ms`). Apply them only if a later run, at least 10 minutes after the first sighting, computes a removal set of similar size (±10%). A run within 10 minutes with a similar count keeps the pending value; a run with a count outside ±10% replaces the pending value and starts a new confirmation; a run below the threshold clears it and applies its removals normally. This guards against a transient bad read; a real mass deletion is applied one run later. Exception: while access is PARTIAL the large-drop check is skipped entirely (the selection defines what is eligible, and narrowing it must apply at once).
+4. **Large-drop check.** If a diff would remove more than 30% of the index *and* more than 500 items, skip the removals for this run and remember the count and time (`pending_mass_removal`, `pending_mass_removal_at_ms`). Apply them only if a later run, at least 10 minutes after the first sighting, computes a removal set of similar size (±10%). A run within 10 minutes with a similar count keeps the pending value; a run with a count outside ±10% replaces the pending value and starts a new confirmation; a run below the threshold clears it and applies its removals normally. This guards against a transient bad read; a real mass deletion is applied one run later. Exception: while access is PARTIAL the large-drop check is skipped entirely (the selection defines what is eligible, and narrowing it must apply at once).
 5. **Reconcile (patch 8.2, guarded in 8.3).** `ReconcileIndex` is the other guarded bulk path: it prunes rows MediaStore no longer exposes (deleted photos, photos no longer selected) and, on `NONE` access, purges every vector and failure row (`resetFor`). It reads the catalog first, so a failed query deletes nothing, applies the unmounted-volume rule of point 3, and has no 10-minute confirmation because it compares against the current exposure rather than a diff. Every app start and resume runs it; added or edited photos request `APP_OPEN`, which the coordinator replays if a run holds the slot.
+   - **Videos (rev. 4.0).** It reads the catalog exactly as the run does (`allMedia(includeVideos = indexVideos && videoAccess())`). Without that, every resume would prune every video vector. With `indexVideos` on and no video access, video rows are left out of the comparison (never pruned, never a run request). With `indexVideos` off, leftover video rows are pruned. `NONE` purges photos and videos.
    - **Rescan guard (8.3).** A reboot or OS update can make MediaStore return an empty or much smaller catalog. When the exposure is empty or below half the index, the first pass prunes nothing; the arm is process-local, and the prune only happens on a later pass at least 2 minutes after the first suspicious read. A process restart re-arms, so it cannot wipe the index by accident. An empty catalog with FULL access is the "failed read" rule of point 1 and never prunes. `NONE` access is a synchronous permission check, not a transient read, so the purge is not subject to the guard.
 
 ---
@@ -333,6 +345,7 @@ There is **no automatic cleanup per backend or per model**. A user who switches 
 |---|---|
 | `READ_MEDIA_IMAGES` | Full photo access |
 | `READ_MEDIA_VISUAL_USER_SELECTED` | Android 14+ partial access |
+| `READ_MEDIA_VIDEO` | Full video access (rev. 4.0) |
 | `INTERNET` | Model download only |
 | `ACCESS_NETWORK_STATE` | WorkManager network constraints |
 | `POST_NOTIFICATIONS` | Progress and completion notifications |
@@ -362,7 +375,7 @@ Not declared by `:app`: `RECEIVE_BOOT_COMPLETED`. WorkManager's own manifest add
         android:foregroundServiceType="specialUse">
         <property
             android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-            android:value="On-device photo indexing: computes search embeddings for the user's photos with a local AI model, which can take more than an hour."/>
+            android:value="On-device photo and video indexing: computes search embeddings for the user's photos and videos with a local AI model, which can take more than an hour."/>
     </service>
 
     <!-- WorkManager's own foreground service: add our types -->
@@ -387,6 +400,9 @@ Not declared by `:app`: `RECEIVE_BOOT_COMPLETED`. WorkManager's own manifest add
 - No backup at all: the index (tens of MB) and model (388 MB) are rebuilt or re-downloaded, and settings are few. This also keeps photo-derived data off Google's backup servers. `res/xml/data_extraction_rules.xml` excludes `root`, `file`, `database`, `sharedpref` and `external` (`path="."`) in both `<cloud-backup>` and `<device-transfer>`. Verified in the merged manifest of all three variants (patch 5.1).
 - Why `specialUse`: `dataSync` and `mediaProcessing` have a 6-hour limit per 24 h on Android 15+, and a 140-token first index on a slow phone can exceed it.
 - **Background start.** The service is normally started from the foreground (onboarding, Settings, the app-open check). A restart after process death or the escalation from a background worker relies on the battery-optimization exemption, which lets the app start foreground services from the background. Without the exemption, the escalation is postponed to the next app open, and the banner says so.
+
+- `<queries>` (slice 7) declares `ACTION_VIEW` and `ACTION_SEND` for `image/*`; rev. 4.0 adds the same for `video/*`, so Open with and Share find video handlers.
+- Media3 (`:app`, slice 13) ships its own consumer R8 rules; the release check (D-14) covers playback.
 
 ### 6.3 Notification channels
 
@@ -422,23 +438,24 @@ The visible step is a function of persisted state plus `SavedStateHandle`, not o
 |---|---|
 | no photo access | `PHOTOS` |
 | model not `READY` | `MODEL` (this is the "returned mid-download" case; the screen shows live `WorkInfo` progress) |
-| access + model `READY` | the restored in-session step when present, otherwise the furthest step persisted in `onboarding_step`; a persisted step at or below `MODEL` becomes `FOLDERS`, so a READY model never lands on the model step (patch 8.3) |
+| access + model `READY` | the restored in-session step when present, otherwise the furthest step persisted in `onboarding_step`; a persisted step at or below `MODEL` becomes `VIDEOS` (rev. 4.0; was `FOLDERS`), so a READY model never lands on the model step (patch 8.3) |
 
 - The step is saved to `SavedStateHandle` on every navigation and on resume (activity recreation, "Don't keep activities", system process death), and the furthest-reached step is persisted in `onboarding_step` so a swipe-away/force-stop resumes there too. The persisted step is cleared when onboarding completes and by reset-onboarding. Back never lowers it.
 - A prerequisite lost while away moves back (revoked permission → `PHOTOS`, model deleted → `MODEL`); Back still reaches `PHOTOS` because a clamp never moves forward.
 - A grant observed on resume advances from `PHOTOS` to `MODEL`.
 - The download is unique work (`REPLACE`), so a second Download tap cannot start a second download; its `.part` is resumed with `Range` (8.1 §5.2).
 - Photo permission states: `GRANTED_FULL`, `PARTIAL`, `PARTIAL_EMPTY` (API 34+ only), `DENIED_CAN_ASK`, `DENIED_PERMANENT`. Permanent denial requires a persisted "asked before" flag (`photo_permission_asked`) because the rationale flag is also false before the first ask. The flag is written when the permission dialog **returns**, so a process death while it is open is not read as a permanent denial (8.3). `DENIED_PERMANENT` replaces the primary button with **Open Settings** (application details) and a short explanation; re-checking on resume advances when the permission is granted. `PARTIAL_EMPTY` is a normal partial state: onboarding completes, and the always-visible limited-access notification is deferred to slice 9.
+- **Steps (rev. 4.0):** `PHOTOS, MODEL, VIDEOS, FOLDERS, NOTIFICATIONS, START`. `VIDEOS` asks whether to include videos, with real counts and the estimate (`spec.md` §4.2). It is skipped forwards and backwards when the catalog has no videos (`indexVideos` stays false). The choice is written on tap, so a process death on the step shows it again. Inserting the step shifts the persisted ordinals; there are no public installs, so development phones reset onboarding once.
 - Excluded folders: every row toggles the bucket in `excluded_bucket_ids`, persisted immediately and applied by the next diff. Under limited access the list and the counts come from the selected photos only.
 
 ### 7.2 Index reconcile and results
 
 - The access re-check is app-wide (9.5): **`MainActivity.onResume`** calls `ResumeRecheck` once for the whole app (serialized through `RecheckAccess`). Permission-result callbacks in Settings/Home also call it explicitly. Per-screen resume calls were removed from `SettingsViewModel.refresh` and `IndexingAppStartup`; Home never requests from its own resume path. `RecheckAccess` requests `APP_OPEN` only when `ReconcileResult.Changed.indexingNeeded`, so repeated resumes without changes start nothing. Returning from the App info page to Home therefore updates the limited-access UI and starts indexing.
 - The queued line follows the table in §1; it is text only and does not preempt the run (8.3).
-- It compares indexed IDs with the exposed catalog in both directions, prunes rows that are gone (unmounted volumes kept), purges the index on `NONE` access, and requests `APP_OPEN` when photos were added or edited. Photos in excluded folders are not expected in the index and never request a run (slice 9.2: before this, every resume with an exclusion started a no-op run and flashed the banner). A trigger that arrives while a run is active is replayed (see §1).
-- The results grid only shows rows the loaded catalog knows; unknown rows are dropped by the reducer and, if one still reaches the layout, it renders the missing-photo placeholder without building a URI. A catalog reload refreshes the loaded rows and drops the vanished ones.
+- It compares indexed IDs (photos and videos, rev. 4.0; see §4.4 point 5) with the exposed catalog in both directions, prunes rows that are gone (unmounted volumes kept), purges the index on `NONE` access, and requests `APP_OPEN` when photos were added or edited. Photos in excluded folders are not expected in the index and never request a run (slice 9.2: before this, every resume with an exclusion started a no-op run and flashed the banner). A trigger that arrives while a run is active is replayed (see §1).
+- The results grid only shows rows the loaded catalog knows (the loaded catalog includes videos when `indexVideos` is on); unknown rows are dropped by the reducer and, if one still reaches the layout, it renders the missing-photo placeholder without building a URI. A catalog reload refreshes the loaded rows and drops the vanished ones.
 - Limited access is deliberately **not** a warning (slice 9): the intro card, end-of-results nudge and zero-access state come from the pure `photoAccessSurfaces` function in `:domain`, and the intro flag resets when access is FULL, NONE or PARTIAL with 0 selected. The top "Searching N selected photos · Manage" line was removed in 9.4. The completion notification and the indexing banner still read the shared `SearchableCount`.
 
 ### 7.3 Minimum score and no-match
 
-`ScoringConfig.minScore` is 0.60 for the calibrated 70-token key and the uncalibrated defaults (140 tokens). The value was set from device observation: results below 0.60 were always irrelevant. Text search drops semantic results below it; if none remain (and there are no name matches), the existing no-match empty state is shown. Find similar does not apply the floor. The floor is part of the per-index-key config next to the model/quantization key, not user-editable. Existing private-eval measurements (`spec.md` §5.4): specific best 0.8x to late 0.7x, typical ~0.70, generic 0.66–0.69; below 0.64 relevance falls, below 0.60 it is irrelevant. 0.60 matches the observed irrelevant boundary and biases towards showing too much rather than hiding real matches.
+`ScoringConfig.minScore` is 0.60 for the calibrated 70-token key and the uncalibrated defaults (140 tokens). The value was set from device observation: results below 0.60 were always irrelevant. Text search drops semantic results below it; if none remain (and there are no name matches), the existing no-match empty state is shown. Find similar does not apply the floor. Rev. 4.0: the floor applies to item scores, a video's being its best frame. The floor is part of the per-index-key config next to the model/quantization key, not user-editable. Existing private-eval measurements (`spec.md` §5.4): specific best 0.8x to late 0.7x, typical ~0.70, generic 0.66–0.69; below 0.64 relevance falls, below 0.60 it is irrelevant. 0.60 matches the observed irrelevant boundary and biases towards showing too much rather than hiding real matches.

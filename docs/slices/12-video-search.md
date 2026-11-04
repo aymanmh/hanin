@@ -1,0 +1,67 @@
+# Slice 12: Video search and results
+
+**Prerequisites:** slice 11, D-22 passed. **Next:** slice 13.
+
+> **Rev. 1 (2026-11-04):** planned from the phase-2 design; the normative text is in the rev. 4.0 documents.
+
+## Read first
+- `AGENTS.md` (Bundle-storable lazy keys, strings in resources)
+- `runtime-behaviour.md` §7.2 (results only show rows the loaded catalog knows), §7.3 (minimum score)
+- `spec.md` §4.4 (videos, type chip), §5.3–§5.5
+- `code-contracts.md` §1.5a (`VectorSearch`), §1.7, §1.8 (`MEDIA_EXTENSIONS`), §1.9 `SearchPhotos`, §3.5
+- `slices/06-search-ui.md`
+
+## Goal
+Text search and find similar return photos and videos, one tile per video at its best moment, with a type filter and video badges in the grid.
+
+## Decisions (settled; do not re-open)
+
+| Question | Decision |
+|---|---|
+| Cache rows | Photos and frames in one matrix, with parent ID and kind per row |
+| Video score | Best frame; that frame's time travels in `ScoredItem.frameMs` |
+| `topK` | k items after collapsing; a video appears once |
+| Thumbnail | `ContentResolver.loadThumbnail` through a small Coil `Fetcher` for a `VideoThumbnail(id)` data type. No `coil-video` |
+| Type chip | All / Photos / Videos; hidden while `indexVideos` is off; resets with the other filters |
+| Find similar | From a frame vector; excludes the whole source video |
+| Minimum score | `minScore` on item scores (best frame); find similar ignores it, as today |
+
+## Build
+
+### `:domain`
+- `SearchFilters.kinds`, `SearchInput.Similar.frameMs`, `ScoredItem`, `NameMatch`, `SearchResult` (`code-contracts.md` §1.7).
+- `FileNameMatcher.MEDIA_EXTENSIONS` gains the video extensions.
+- `SearchPhotos`: the `Similar` and `indexedFraction` changes of `code-contracts.md` §1.9. Divider and `minScore` on item scores.
+
+### `:data`
+- `SearchCache`:
+  - Rebuild reads photos and video frames. Parallel arrays gain `parentId` and `kind`; frame rows carry `frameMs`; name tokens per item (for name matching, one entry per item, not per frame).
+  - `topK`: mask by filters (date, folder and kind apply per row via the parent's values), score every row, keep the best row per parent, return the top k items.
+  - `nameMatches`: photos and videos, newest first, honouring `kinds`.
+  - Same rebuild throttle (~20 s during a bulk run).
+
+### `:app`
+- Search screen:
+  - Type chip next to Date and Folders (bottom sheet or segmented choice, three options). Filter reset rules of `spec.md` §4.4 include it.
+  - Grid tiles for videos: `VideoThumbnail(id)` through the Coil fetcher, play icon, duration (bottom right), "at 1:23" from `frameMs` (bottom left, omitted for name matches). Time formatting through the helper U-VIEW 11 tests (built here, in `:app`).
+  - Grid lazy keys are built from `id.value` (Bundle-storable, one per item, unique across photos and videos since IDs are Files `_ID`s).
+  - Multi-select Share: `ACTION_SEND_MULTIPLE`, MIME `image/*`, `video/*` or `*/*` for a mix.
+  - "Find similar" from a grid tile passes `frameMs` for videos.
+  - The "X% indexed" notice uses the item fraction.
+  - The match-score overlay draws on video tiles from `ScoredItem.score`.
+  - The loaded catalog the reducer checks rows against includes videos (`allMedia(includeVideos = …)`), so video rows are not dropped as unknown.
+- The Viewer is not changed here: tapping a video tile opens the existing Viewer, which shows the system thumbnail as a still with the info sheet disabled for videos. Slice 13 replaces this.
+
+## Not in this slice
+- The player, onboarding, Settings (slice 13).
+- Matching-frame thumbnails and timeline markers (after release).
+- Scoring adjustments per kind (only if E-3 calls for them).
+
+## Tests
+U-NAME 9–10, U-CACHE 5–8, U-SEARCH 11–14, U-FLOOR 4, U-VIEW 11 (time formatting, used by the grid badge). All phase-1 search tests pass with the renamed types.
+
+## Done when
+- [ ] `./gradlew check` passes.
+- [ ] D-23 passed. If videos crowd out relevant photos, record the examples for E-3; do not tune in this slice.
+- [ ] D-3 re-run with 10k photos plus 12k frames: cache rebuild and search times recorded (pass: rebuild < 4 s, search < 150 ms).
+- [ ] The report lists every deviation from this slice.

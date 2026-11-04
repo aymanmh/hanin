@@ -1,6 +1,6 @@
 # Toolchain versions
 
-Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
+Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
 
 ## Toolchain
 
@@ -33,6 +33,7 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 | OkHttp | 5.5.1 |
 | Coil 3 | 3.6.2 |
 | Telephoto | 0.19.0 |
+| Media3 (`media3-exoplayer`, `media3-ui`; `:app` only) | **1.11.1** (stable, 2026-10-26; rev. 4.0). Added to `gradle/libs.versions.toml` by slice 13, not before; re-check the latest stable at that slice |
 | Timber | 5.0.1 |
 | LiteRT-LM | **0.18.1** (2026-10-20; fixes an EmbeddingGemma 2 ABI issue) |
 | Spotless plugin / ktlint | 8.10.4 / 1.8.0 |
@@ -97,6 +98,7 @@ serialization = "1.11.0"
 okhttp = "5.5.1"
 coil = "3.6.2"
 telephoto = "0.19.0"
+media3 = "1.11.1"             # rev. 4.0, slice 13 adds it to the real catalog; :app only (video player)
 timber = "5.0.1"
 litertlm = "0.18.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
 
@@ -149,6 +151,8 @@ kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 telephoto-zoomable-image-coil3 = { module = "me.saket.telephoto:zoomable-image-coil3", version.ref = "telephoto" }
+androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }   # slice 13
+androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }                 # slice 13
 timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
 litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 

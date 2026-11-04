@@ -38,8 +38,12 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 > **Rev. 3.3 (2026-10-27, slice 9.5):** U-NOTIF notification actions per run state; U-WORK background-wait merge/running-defer cases; U-ACCESS activity-resume and idempotence; D-15 Home-return step; D-18 notification pause/resume and completion; D-19 Excluded folders screen and alignment; floor boundary 0.5999/0.60.
 >
 > **Rev. 3.2 (2026-10-27, slice 8 closed):** Device QA for patches 8.2–8.4 is recorded in `manual-qa.md` (run log at its end); the slice-8 items verified on device and the ones covered by JVM tests only are listed in `slices/08-onboarding-model.md` (closing notes). New for slice 9: U-DBG 1–2 and D-16 (debug similarity score overlay).
+>
+> **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** new families U-SAMPLE, U-HASH (slice 10), U-VSET (slice 13); additions U-NAME 9–10, U-DIFF 9–11, U-GUARD 11–13, U-RUN 15–24, U-COORD 20, U-DAO 9–13, U-WORK 6–7, U-REC 7–10, U-SEARCH 11–15, U-CACHE 5–8, U-FLOOR 4, U-ETA 8, U-ONB 7–9, U-VIEW 10–12; device checks D-20–D-25; eval E-3. Re-runs with videos on: D-7, D-8b, D-8c, D-10, D-11, D-14, D-15, D-18. Existing IDs are unchanged.
 
 Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `RulePauseConditions` (a hot fake that applies the real pause rule, for hysteresis), `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
+
+Rev. 4.0 fakes: `FakeVideoFrameSource` (scripted frames per ID, with configurable luma, decode/IO failures and delays); `FakeVectorIndex` and `FakeVectorSearch` gain the video methods; `FakeMediaCatalog` replaces `FakePhotoCatalog` (rename) and takes videos and a `videoAccess` flag.
 
 Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, no real `delay` or polling, and waits on the event under test rather than an earlier state flag.
 
@@ -76,6 +80,8 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 6. Case-insensitive; empty query matches nothing.
 7. `tokenizeQuery("IMG_1234.jpg")` = [img, 1234] and matches the name `IMG_1234.JPG`; `tokenizeQuery("Holiday.Beach.HEIC")` = [holiday, beach].
 8. `tokenizeQuery("beach jpg")` keeps `jpg` (no leading `.`): [beach, jpg].
+9. `tokenizeQuery("VID_20240101_120000.mp4")` = [vid, 20240101, 120000]. (Slice 12.)
+10. `tokenizeQuery("beach mp4")` keeps `mp4`. (Slice 12.)
 
 **U-YEAR: `YearDetector`**
 1. "beach 2023" → 2023, query without year "beach".
@@ -96,6 +102,9 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 6. Skipped photos with a changed generation are back in `toIndex`.
 7. A photo is never in two lists.
 8. With the photo's volume in `rebuiltVolumes`, a *lower* catalog generation → `toReindex`; on a volume not in `rebuiltVolumes`, a lower generation → nothing.
+9. Videos and photos in one catalog: `toIndex` lists all photos newest first, then all videos newest first, whatever the dates. (Slice 11.)
+10. A video with a higher generation → `toReindex`, after the photo reindexes. (Slice 11.)
+11. Excluded folders exclude their videos too. (Slice 11.)
 
 **U-ETA: `EtaEstimator`**
 1. Fewer than 20 photos measured → `Unknown`, both before and after 10 min of active time.
@@ -105,6 +114,20 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 5. After 10 min with no sample in the last 5 min → `Single` from the two most recent samples, never `Unknown`.
 6. After 10 min, zero progress across the chosen samples (Δphotos == 0) → `Single` from the overall rate.
 7. ≥ 20 photos but latest `atMs` == 0 → `Unknown` (no rate). (Pause handling is not observable here; it is U-RUN 9.)
+8. Onboarding/Settings estimate helper: 100 one-minute videos → 1,200 units → "about 18–36 min" (0.9 s/unit, range up to 2x). (Slice 13.)
+
+**U-SAMPLE: `FrameSampler`** (slice 10)
+1. Duration 0 or negative → 0 frames, no times.
+2. 3 s → 1 frame at 1,500 ms. 7 s → 2 frames at 1,750 and 5,250 ms.
+3. 60 s → 12 frames, 5,000 ms apart, first at 2,500 ms.
+4. 150 s → 30 frames; 151 s → 30 frames; 2 h → 30 frames spread evenly, last one before the end.
+5. Times are ascending and all `< durationMs`.
+
+**U-HASH: `FrameHash`** (slice 10)
+1. A flat image hashes to 0; a left-to-right brightness ramp (darker on the right) hashes to all ones.
+2. `distance` of a hash with itself is 0; with its bitwise inverse 64. Luma values above 127 compare as unsigned (200 > 100).
+3. Two frames that differ by small noise (±3 grey levels) are near duplicates; two different scenes are not.
+4. A wrong input size throws.
 
 ### `:embedding-litert` and `:data` engine parts (slice 2)
 
@@ -143,6 +166,11 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 6. Failure log: three `recordFailure` calls → appears in `skipped()`; two do not; `clear` removes; a successful upsert clears the failure row.
 7. History: max 20 kept, newest first, re-adding moves to top, no duplicates, `add` is a no-op when history is off.
 8. `VectorIndex.changes` emits after `upsert`, `delete` and `resetFor` (Turbine on the Room invalidation flow).
+9. `upsertVideo` then `getVideo`: all fields and frames equal. (Slices 11 for 9–13.)
+10. `upsertVideo` for an existing video replaces its frames (no leftovers when the new set is smaller).
+11. `delete` removes photos and videos with their frames; `indexedGenerations` and `indexedVolumes` include both kinds.
+12. `resetFor` and `deleteAllVideos` empty the video tables; `deleteAllVideos` leaves photos and their failure rows.
+13. `frame(id, t)`: exact match, nearest, tie → earlier, unknown video → null.
 
 **U-SET: settings and run store**
 1. Defaults equal `AppSettings()` from the contracts.
@@ -156,6 +184,10 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 2. Date and folder filters exclude rows before ranking (a filtered-out row never appears, even if it scores highest).
 3. A rebuild requested twice within 20 s during bulk mode runs once.
 4. `exclude` ids never appear in `topK`; `nameMatches` applies filters and returns newest first, at most `cap`.
+5. A video's score is its best frame's score, and `frameMs` is that frame's time. (Slice 12 for 5–8.)
+6. `k` counts items: 100 results even when one video has 30 high-scoring frames; a video appears once.
+7. `kinds = {PHOTO}` never returns a video, even its best frame; `{VIDEO}` never a photo; empty = both.
+8. `exclude` of a video removes all its frames.
 
 ### `:domain` indexing (slices 4 and 5)
 
@@ -170,6 +202,9 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 8. Null index metadata → initialised from `descriptorFor(settings.visionTokens)` before indexing.
 9. Stored index key ≠ expected key → `ABORTED(INDEX_MISMATCH)`, no writes.
 10. MediaStore versions are stored only at DONE (a run cancelled mid-way leaves them unchanged).
+11. Catalog with no images and no videos under FULL access → `ABORTED(EMPTY_GALLERY)`; with videos only → no abort. (Slice 11.)
+12. The large-drop check counts photos and videos together. (Slice 11.)
+13. `videoAccess()` false with `indexVideos` on → no video removals, no video embeds, photos indexed normally. (Slice 11.)
 
 **U-RUN: `RunIndexing`** (fakes)
 1. Upserts happen in batches of 16; killing the run mid-batch loses at most that batch.
@@ -186,6 +221,16 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 12. The first progress emission already carries the current `FailureLog.skipped().size` (not 0), before any batch finishes.
 13. With `RulePauseConditions`, a run paused for THERMAL at CRITICAL does not resume when the status drops to SEVERE, and resumes at MODERATE. (Patch 6.5.)
 14. A plan with only removals applies them, reaches DONE and never calls `engine.use`. (Patch 6.6.)
+15. A video's frames and its row are written in one `upsertVideo`, after its last frame. (Slices 11+ for 15–24.)
+16. A frame within `DEDUPE_MAX_DISTANCE` of the last kept frame is not embedded and counts as done.
+17. The first frame is always kept, even when every frame is identical.
+18. A partial photo batch is upserted before the first video starts.
+19. Cancellation in the middle of a video: no `upsertVideo` for it; earlier videos stay.
+20. A pause in the middle of a video: no embeds while paused; after resuming the video completes with all its frames in one `upsertVideo`.
+21. Failure classification per `code-contracts.md` §1.9 (video path), including: a later frame failing to decode leaves the video indexed without that frame; the first frame failing records DECODE.
+22. `durationMs <= 0` → DECODE recorded, `open` never called.
+23. Progress: `done`/`total` in work units; `kind` switches from PHOTO to VIDEO at the boundary; per-kind counts add up.
+24. The reader is closed on success, failure and cancellation.
 
 **U-COORD: `IndexingCoordinator`** (`:data`; 1–11 slice 5, 12–13 slice 6, 14–19 patches 6.4–6.6)
 
@@ -218,6 +263,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 17. A null-intent service restart with `bulk_index_in_progress` false → `RequestAppOpen`: no service run, and both bulk keys are untouched. (Patch 6.6.)
 18. A null-intent restart with the flag true and a stored trigger of `FIRST_INDEX` → the service run resumes as `FIRST_INDEX`; at DONE both bulk keys are cleared. Whether the completion notification is posted is tested in U-NOTIF 1. (Patch 6.6.)
 19. Cancellation leaves both `bulk_index_in_progress` and `bulk_index_trigger` set. (Patch 6.6.)
+20. `pendingCount()` in work units: 400 photos + 20 one-minute videos (240 units) → escalates to the service; 400 photos alone does not. (Slice 11.)
 
 **U-PAUSE: pause rules** (slice 5; 5–6 patches 6.4–6.5)
 1. Thermal ≥ CRITICAL pauses; resumes only at ≤ MODERATE (SEVERE keeps it paused).
@@ -255,6 +301,10 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 8. Null index metadata → empty result, `indexedFraction` 0.
 9. No search-history write in any case.
 10. `lastEligibleCount` 0 → `indexedFraction` 1.
+11. `Similar(video, frameMs)` uses that frame's stored vector, makes no embedder call, and excludes the whole video. (Slice 12 for 11–14.)
+12. `Similar(video, null)` uses the first stored frame.
+13. Name matches include videos and honour `kinds`.
+14. `indexedFraction` counts items.
 
 ### Viewer (`:app`, slice 7, pure helpers)
 
@@ -268,6 +318,9 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 7. Path: `relativePath` "DCIM/Camera/" + name "IMG_1.jpg" → "DCIM/Camera/IMG_1.jpg"; null `relativePath` → the name only; a non-primary volume puts the volume name first.
 8. `viewerErrorLine` with a `FileNotFoundException("/storage/emulated/0/DCIM/Camera/IMG_1.jpg: open failed")` contains the class name and the media ID, and contains neither `/storage/`, the file name, nor the message; the same holds for a nested cause.
 9. `visible` with a duplicate ID in the snapshot contains it once, at its first position (so pager keys stay unique). (Slice 7 fix.)
+10. The snapshot carries kind and frame time per item; a duplicate ID still appears once. (Slice 13 for 10–12.)
+11. Time formatting: 0 → "0:00", 83,000 → "1:23", 3,723,000 → "1:02:03". (Built in slice 12 for the grid badge.)
+12. `viewerErrorLine` for a player error with a path in its message contains neither the path nor the message.
 
 ### Download (slice 8)
 
@@ -310,13 +363,21 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 2. The banner and the completion notification both read the same `SearchableCount`; `completionSummary` is fed from it.
 3. The queued-run banner label is visible only while a run holds the slot and a trigger waits.
 4. The limited-access banner count is the shared count: 15 selected with 2 excluded → 13; a selection change and an exclusion change recompute (patch 8.4).
+15. Photos + videos indexed ∩ eligible; a video in an excluded folder is not counted. (Slice 11; the number continues the `SearchPhotos` list above.)
 
 **U-ONB additions (patch 8.3)**
 5. The furthest-reached step is persisted: a cold start with a READY model resumes at the persisted step, never at MODEL; a revoked permission or a missing model clamps back; Back never lowers it; completion and reset write 0.
 6. The "asked before" flag is written when the permission dialog returns, so a process death while it is open stays `DENIED_CAN_ASK`.
+7. Step order `PHOTOS, MODEL, VIDEOS, FOLDERS, NOTIFICATIONS, START`; a persisted step at or below MODEL with a READY model restores to VIDEOS. (Slice 13 for 7–9.)
+8. Zero videos in the catalog → VIDEOS is skipped forwards and backwards; `indexVideos` stays false.
+9. The choice is persisted on tap; a process death before the tap restores to VIDEOS.
 
 **U-REC additions (patch 8.3)**
 6. A rescan-like exposure (empty or below half the index) defers the prune on the first pass; a later pass after the confirmation window prunes; a normal pass clears the arm; an empty full-access catalog never prunes.
+7. With `indexVideos` on and video access, a video removed from MediaStore is pruned and a new one sets `indexingNeeded`. (Slice 11 for 7–10.)
+8. With `indexVideos` on and `videoAccess()` false, no video row is pruned and none requests a run.
+9. With `indexVideos` off, leftover video rows are pruned.
+10. `NONE` access purges photos and videos.
 
 **U-BE additions (patch 8.3)**
 4. A `FIRST_INDEX`/`REINDEX` dropped while a run holds the slot is replayed after that run, and the bulk flag is re-armed before the replay so a process death still resumes it.
@@ -335,6 +396,8 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 3. Every trigger, including `FIRST_INDEX`/`REINDEX`, runs at 5 and exactly 100 pending and waits at 101.
 4. `FIRST_INDEX`/`REINDEX` pending is all eligible; update pending is new/changed.
 5. `indexNow = true` overrides a wait for every trigger type.
+6. 90 photos + one 60 s video (12 units) = 102 units → waits; 90 photos alone → runs. (Slice 11.)
+7. Background-wait merge compares work units; the waiting label carries items (`waitingItems`, `waitingHasVideos`). (Slice 11.)
 
 **U-WORK: charging wait hand-off** (slice 9.3, coordinator + `chargingWaitMode`)
 1. Foreground → `IN_APP`: the coordinator holds the slot, does not schedule background work.
@@ -392,6 +455,12 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 1. Mixed text results: only scores ≥ 0.60 remain; 0.5999 is hidden and 0.60 is kept.
 2. All below the floor → semantic list empty and no divider; the UI no-match state.
 3. Find similar ignores the floor.
+4. A video whose best frame scores 0.61 and other frames 0.55 is kept; one whose best frame is 0.59 is hidden. (Slice 12.)
+
+**U-VSET: `SetVideoIndexing`** (`:domain`, slice 13)
+1. Off: `deleteAllVideos` and the settings write happen inside `withIndexingStopped`; no trigger requested.
+2. On: settings written, then `APP_OPEN` requested.
+3. Off while a run is active: the run stops first; no video upsert happens after `deleteAllVideos`.
 
 **U-PA: limited-access presentation** (slice 9, `:domain`, pure function)
 1. `PARTIAL`, N ≥ 1, not dismissed → intro card only (the top scope hint was removed in 9.4).
@@ -429,6 +498,8 @@ Spike baselines on the S22 (38 queries): GPU 0.947 / 0.873, CPU 0.954 / 0.892 (r
 | S22 CPU | 40 | 0.952 | 0.903 | 1096 | 1196 |
 
 Note: the query sets differ (40 vs 38), so the comparison is close but not exact. CPU is ~4.7x faster than in the spike (see `spec.md` §3.3).
+
+**E-3: video quality** (before the first release, with E-2). 20 videos with labelled moments, mixed with the 200-photo set. Report recall@10 and MRR for video queries, and how often a video outranks a labelled-relevant photo for photo queries. Decides whether `ScoringConfig` needs a per-kind adjustment (`spec.md` §5.4).
 
 **E-2: calibration** (before the first release, not a slice). Public eval set with labelled relevant results; sweep FLOOR and GAP; check generic, text-in-scene, file-name and query+year queries; CPU-query vs GPU-index ranking; 70 vs 140 tokens.
 
@@ -470,5 +541,13 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-17 | 9.1 | **Results scroll-to-top**: scroll to the bottom of a result list; run a text search; run find similar; run find similar again from a different photo; change a filter; rotate the phone or otherwise recompose without a new result set. | Each new result set shows its first result at the top, whatever the previous scroll position; a configuration change/recomposition of the same result set keeps the position and does not scroll |
 | D-18 | 9.2–9.5 | **Charging policy and Home flash** (benchmark build, unplugged unless stated): turn on **Index large batches only while charging**. (1) Add 100 pending photos and trigger an update → it runs immediately. (2) Add 101 → the banner shows "Waiting for charger · 101 photos"; tap **Index now** → it starts (setting stays on). (3) Repeat 101, then plug in → it starts by itself; unplug mid-run → it continues. (4) With 5 selected photos, start a FIRST_INDEX unplugged → runs immediately; with 101+ eligible, a FIRST_INDEX/REINDEX unplugged → waits, plug in → starts. (5) With indexing idle and no results, go Home → Settings → back, then with results, in light and dark mode. (6) 9.3/9.4: add 101+ new photos, trigger an update while unplugged, then close the app; wait for the periodic worker/one-shot to be scheduled; plug in without opening the app. (7) 9.4: with 101+ eligible, trigger a REINDEX unplugged, close the app, then plug in without opening it. (8) 9.5: from the progress notification tap Pause, open Advanced → Index status, tap Resume; let a first index finish and inspect the completion notification. | (1) runs at 100; (2) waits at 101 and **Index now** overrides only that run; (3) plug-in starts the waiting run and unplugging does not stop a started run; (4) a 5-photo first index runs immediately unplugged; a 101+ first index/reindex waits and starts on plug-in; (5) the banner/intro/history area below the search bar does not visibly change on the Home ↔ Settings round trip in either theme; (6) nothing indexes and no foreground/preparing notification stays up while unplugged; plugging in starts indexing without opening the app; (7) the reindex completes in the worker with no FGS start error in logcat, and a worker continuation does not wipe again; (8) Pause freezes progress and shows the paused state; Resume continues; completion has no Pause/Resume action and auto-dismisses |
 | D-19 | 9.2–9.6 | **Settings/Advanced layout and folder list**: open Settings, then Advanced (acknowledge the warning). Check the index-status section; download/import/delete the model from Advanced; check the Home model-missing banner; return to Settings. With 45+ folders on the device, open Settings → Excluded folders (a screen) in portrait, landscape and with a large system font; scroll to the last folder, toggle it, and press back. Then with the app open, use App info → Clear cache, return and run a query. | Main Settings has photo access, excluded folders, history, storage, retry skipped, Advanced and About, with no model actions; Advanced shows the read-only index status (access, library/indexed/database counts, skipped, pending, state) and the model actions; the Home model-missing banner still offers Download/Import; delete keeps the index and confirms first. The Excluded folders screen scrolls smoothly with no bounce, every one of the 45+ folders can be scrolled to and toggled (including the last), each row shows name and count, back returns to Settings and the subtitle still counts all excluded folders. Every Settings and Advanced row title starts at the same x in portrait, landscape and large font (toggle rows included). Clear cache in App info with the app open → search still works, first query slower, cache rebuilt |
+| D-20 | 10 | **Frame extraction** (dev tools "Video frames" panel): 20 videos covering portrait and landscape phone recordings, a 4K HDR (10-bit) clip, a slow-motion clip, a screen recording, a downloaded `webm`/`mkv`, a 1-hour video. Dump the extracted frames and timings, on screen and screen off | Frames upright and not washed out; per-frame extract time recorded (median, p95, screen on and off); keyframe spacing noted; `DEDUPE_MAX_DISTANCE` chosen from the static and moving clips (record the drop rate). No pass/fail for times, only numbers |
+| D-21 | 10 | **Files query and permission**: full access, then Android 14+ partial access with 3 photos and 2 videos selected (via **Add or change selected photos**) | The system dialog says "photos and videos"; catalog counts match the gallery app; under partial access exactly the 5 selected items and `videoAccess()` true. If not, switch to the two-query fallback (`runtime-behaviour.md` §4.2) and re-run |
+| D-22 | 11 | **First index with videos** (benchmark build, GPU, screen off): a gallery with videos; then kill the app mid-video (`am kill`) and reopen. Then, unplugged with the charging setting on, add 90 photos and two 1-minute videos; resume the app several times | Photos finish first, then videos; banner shows both parts; the ETA range holds; after the kill the run resumes with at most the current video redone; the completion notification comes at the end of the video part. The charging banner waits ("N photos and videos"); no video vector is pruned on resume. Export the log and search it for paths and names: none |
+| D-23 | 12 | **Video search**: specific, typical and generic queries that should hit a moment inside a video; type chip; find similar from a video; name match on `VID_…`; **Show match scores** on | Results and badges look right; the moment shown is within ~1–2 s of the visible content; video tiles show their best-frame score; videos do not crowd out equally relevant photos (else record for E-3). D-3 re-run with 10k photos + 12k frames: rebuild < 4 s, search < 150 ms |
+| D-24 | 13 | **Player**: open video results (portrait, landscape, HDR, long), play, swipe away and back, background and return, rotate, delete the video in the gallery app while open, Share/Open with/Find similar/Info | Opens paused on the matching frame; plays with sound; one player at a time; no crash; missing video shows the placeholder; log has no paths |
+| D-25 | 13 | **Onboarding and toggle**: fresh install with videos; choose Include; swipe the app away on the video step and reopen; later turn off (confirm), then on again; repeat with limited access | The estimate shows real counts; the app reopens on the video step; off deletes the video index (storage drops) and hides the type chip; on reindexes videos (charging gate and > 500 escalation as for photos); limited-access copy says "photos and videos" |
+
+Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11; D-15 after slice 10 and again after slice 13; D-10, D-11 and D-14 after slice 13.
 
 **Release resource check (aapt2, slice 9.1–9.4):** `aapt2 dump resources app-release.apk` must contain `string/search_match_score`, `string/index_status_title`, `string/settings_model`, `string/banner_more_queued`, `string/allow_all_sheet_title`, `string/banner_loading_model` and `string/banner_preparing_gpu`; it must not contain any `string/devtools_*`, `string/developer_options_*`, `string/storage_*`, `string/partial_scope_results`, `string/partial_scope_separator`, `string/partial_manage` or `string/partial_sheet_allow_all_hint`.

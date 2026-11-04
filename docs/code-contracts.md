@@ -1,6 +1,6 @@
 # Code contracts
 
-Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding LLM implements **against these**; changing a signature is a spec change, not an implementation detail. Runtime behaviour (state machines, MediaStore, download, manifest) is in `runtime-behaviour.md`. Written 2026-10-22 from `spec.md`, `toolchain-versions.md` and the benchmark app's `LiteRtRuntime.kt` / `EmbeddingRuntime.kt`.
+Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (photos and videos). A coding LLM implements **against these**; changing a signature is a spec change, not an implementation detail. Runtime behaviour (state machines, MediaStore, download, manifest) is in `runtime-behaviour.md`. Written 2026-10-22 from `spec.md`, `toolchain-versions.md` and the benchmark app's `LiteRtRuntime.kt` / `EmbeddingRuntime.kt`.
 
 > **Rev. 2 (2026-10-22, after slice 1):** added `Clock` and the port interfaces of §1.5a; use cases are implemented in `:domain`; revised use-case constructors; `IndexProgress.abort`; `EmbedderFactory.descriptorFor`; `ModelEngine.unload`; `VectorIndex.get`/`indexedVolumes`; `IndexDiff` `rebuiltVolumes`; ETA in active time; query extension stripping; year boundaries; three new DataStore keys.
 >
@@ -31,6 +31,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phase 1. A coding 
 > **Rev. 2.13 (2026-10-27, slice 9.4):** `ScoringConfig` gains `minScore` (0.58); text search hides semantic results below it, find similar does not. `IndexPhase` gains `LOADING_MODEL`/`PREPARING_GPU`. New `IndexReconciler` seam and `RecheckAccess` use case. `BackgroundIndexWait` gains `continueAfterCurrent`; the one-shot worker runs every trigger locally (`runInWorker`) and appends a continuation before WorkManager's limit. The queued-line rule is a complete table in `runtime-behaviour.md`; the run scope is written at run start. `PhotoAccessSurfaces` no longer carries the top scope hint; the allow-all explainer sheet is a UI flow over `ACTION_APPLICATION_DETAILS_SETTINGS`.
 >
 > **Rev. 2.12 (2026-10-27, slice 9.3):** new pure `chargingWaitMode` (§1.8) and the `:data` wait ports `ForegroundState`, `BackgroundIndexWait`/`BackgroundWait` (§1.5b). A wait is in-process only with a visible foreground app; otherwise it is the unique charging-constrained `index_when_charging` one-shot and takes no run slot. `ServiceStarter.start` gains `forceNow` for **Index now** on a service trigger. `withIndexingStopped` cancels both wait kinds. Additive except the `ServiceStarter` defaulted parameter.
+>
+> **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** renames `Photo` → `MediaItem`, `PhotoCatalog` → `MediaCatalog`, `allPhotos` → `allMedia`, `ScoredPhoto` → `ScoredItem` (§1.2, §1.5, §1.7); `MediaKind`, `Folder.videoCount`, `MediaCatalog.videoAccess()` and `includeVideos`; `VideoFrameSource`/`VideoFrameReader`/`VideoFrame` (§1.5); `IndexedFrame`, `IndexedVideo` and the `VectorIndex` video methods (§1.5); `SearchFilters.kinds`, `SearchInput.Similar.frameMs`, `NameMatch` (§1.7); `FrameSampler`, `FrameHash`, `WorkUnits`, `FileNameMatcher.MEDIA_EXTENSIONS` (§1.8); `IndexProgress` per-kind fields, `IndexStage.EXTRACT`, the video path of `RunIndexing`, video rules for `SearchableCount` and `ReconcileIndex`, new `SetVideoIndexing` (§1.9); `AppSettings.indexVideos` and key `index_videos` (§1.6, §4); tables `video_item`, `video_frame` (§3, Room still version 1); work units for the gates (§1.5b, §1.8). Rev. notes above keep the phase-1 names.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 
@@ -71,7 +73,7 @@ Package root: `io.github.aymanmh.semanticphotosearch.domain`. Dependencies: `kot
 ### 1.1 Basic types
 
 ```kotlin
-@JvmInline value class MediaId(val value: Long)          // MediaStore _ID
+@JvmInline value class MediaId(val value: Long)          // MediaStore Files _ID; unique across images and videos
 
 /**
  * Unit-length embedding. Construct only through [of], which normalises.
@@ -89,17 +91,20 @@ class EncodedImage(val bytes: ByteArray, val mimeType: String = "image/jpeg")
 
 enum class BackendKind { GPU, CPU }
 
+enum class MediaKind { PHOTO, VIDEO }
+
 enum class Engine { UI, INDEXER }   // who is asking for the model engine
 
 /** Wall-clock time in ms. `:data` binds the system clock; tests use FakeClock. */
 fun interface Clock { fun nowMs(): Long }
 ```
 
-### 1.2 Photo metadata
+### 1.2 Media metadata
 
 ```kotlin
-data class Photo(
+data class MediaItem(                // was Photo (rev. 4.0)
     val id: MediaId,
+    val kind: MediaKind,
     val volume: String,              // MediaStore volume name; generation counters are per volume
     val displayName: String,
     val bucketId: Long,              // folder
@@ -110,9 +115,10 @@ data class Photo(
     val sizeBytes: Long,
     val width: Int,
     val height: Int,
+    val durationMs: Long,            // 0 for photos
 )
 
-data class Folder(val bucketId: Long, val name: String, val photoCount: Int)
+data class Folder(val bucketId: Long, val name: String, val photoCount: Int, val videoCount: Int)
 ```
 
 ### 1.3 Embedder
@@ -203,23 +209,47 @@ Every load creates the embedder with `factory.create(backend, settings.visionTok
 ### 1.5 Repositories
 
 ```kotlin
-interface PhotoCatalog {                                  // MediaStore
-    /** Throws CatalogUnavailableException on missing permission or a failed query. Never returns an empty list for a failure. */
-    suspend fun allPhotos(): List<Photo>
-    suspend fun folders(): List<Folder>
+interface MediaCatalog {                                  // MediaStore; was MediaCatalog (rev. 4.0)
+    /**
+     * Images and, when [includeVideos], videos, from one Files query. Throws CatalogUnavailableException
+     * on missing permission or a failed query. Never returns an empty list for a failure.
+     */
+    suspend fun allMedia(includeVideos: Boolean): List<MediaItem>
+    suspend fun folders(includeVideos: Boolean): List<Folder>
     /**
      * Preprocessed (§0.1). Throws ImageDecodeException when the bytes were read but cannot be
      * decoded or re-encoded (including ImageDecoder's own DecodeException, which is an IOException
      * and must be wrapped); throws IOException when the file cannot be opened or read.
      */
-    suspend fun readImage(id: MediaId): EncodedImage
+    suspend fun readImage(id: MediaId): EncodedImage      // photos only
     fun accessLevel(): PhotoAccess
+    /**
+     * True when READ_MEDIA_VIDEO or READ_MEDIA_VISUAL_USER_SELECTED is granted (under partial access the
+     * selected videos are visible without READ_MEDIA_VIDEO). False otherwise; rare, since the system groups
+     * videos with images.
+     */
+    fun videoAccess(): Boolean
     fun mountedVolumes(): Set<String>                     // MediaStore.getExternalVolumeNames()
     fun volumeVersions(): Map<String, String>             // MediaStore.getVersion per volume
 }
-enum class PhotoAccess { FULL, PARTIAL, NONE }            // PARTIAL = Android 14 selected photos
+enum class PhotoAccess { FULL, PARTIAL, NONE }            // from the image permission; PARTIAL = Android 14 selected photos (and videos)
 class CatalogUnavailableException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class ImageDecodeException(message: String, cause: Throwable? = null) : Exception(message, cause)  // not an IOException
+
+/** Implemented in :data with MediaMetadataRetriever. */
+interface VideoFrameSource {
+    /** Opens the video. Throws IOException when it cannot be opened, ImageDecodeException when it has no decodable video track. */
+    suspend fun open(id: MediaId): VideoFrameReader
+}
+interface VideoFrameReader : AutoCloseable {
+    /** Nearest keyframe to [timeMs], upright, long side ≤ 1024 px. Throws ImageDecodeException when no frame comes back. */
+    suspend fun frameAt(timeMs: Long): VideoFrame
+    override fun close()
+}
+class VideoFrame(
+    val image: EncodedImage,         // JPEG q90, as for photos
+    val luma: ByteArray,             // 9 wide × 8 high grayscale, row-major, for FrameHash
+)
 
 data class IndexedPhoto(
     val id: MediaId,
@@ -232,20 +262,42 @@ data class IndexedPhoto(
     val displayName: String,
 )
 
+data class IndexedFrame(val timeMs: Long, val embedding: Embedding, val backend: BackendKind)
+
+data class IndexedVideo(
+    val id: MediaId,
+    val volume: String,
+    val generationModified: Long,
+    val dateTakenMs: Long,
+    val bucketId: Long,
+    val displayName: String,
+    val durationMs: Long,
+    val frames: List<IndexedFrame>,  // kept frames, ascending timeMs, never empty
+)
+
 interface VectorIndex {
     suspend fun metadata(): IndexMetadata?
-    /** One transaction: delete all vectors and failures, write [new] metadata. */
+    /** One transaction: delete all vectors (photos, videos, frames) and failures, write [new] metadata. */
     suspend fun resetFor(new: IndexMetadata)
     suspend fun upsert(photos: List<IndexedPhoto>)
-    suspend fun delete(ids: Collection<MediaId>)
-    suspend fun indexedGenerations(): Map<MediaId, Long>  // for the diff
-    /** Volume of every indexed row; used by the unmounted-volume guard. */
+    suspend fun delete(ids: Collection<MediaId>)          // photos and videos (frames included)
+    suspend fun indexedGenerations(): Map<MediaId, Long>  // for the diff; photos and videos
+    /** Volume of every indexed row (photos and videos); used by the unmounted-volume guard. */
     suspend fun indexedVolumes(): Map<MediaId, String>
-    /** One row, or null if not indexed. Source vector for Similar, Viewer info, "find similar" enablement. */
+    /** One photo row, or null if not indexed. Source vector for Similar, Viewer info, "find similar" enablement. */
     suspend fun get(id: MediaId): IndexedPhoto?
-    suspend fun count(): Int
-    /** Emits whenever the table changes; the search cache uses it to mark itself stale. */
+    suspend fun count(): Int                              // items: photos + videos, not frames
+    /** Emits whenever a table changes (photo or video writes); the search cache uses it to mark itself stale. */
     val changes: Flow<Unit>
+
+    /** One transaction: replace all frames of the video, then write its video_item row and clear its failure row. */
+    suspend fun upsertVideo(video: IndexedVideo)
+    suspend fun getVideo(id: MediaId): IndexedVideo?
+    /** The stored frame closest to [timeMs] (ties: the earlier one), or null if the video is not indexed. */
+    suspend fun frame(id: MediaId, timeMs: Long): IndexedFrame?
+    suspend fun videoCount(): Int
+    /** One transaction: empty video_item and video_frame, and remove the index_failure rows of videos. */
+    suspend fun deleteAllVideos()
 }
 
 data class IndexMetadata(
@@ -274,7 +326,7 @@ interface FailureLog {
     companion object { const val MAX_ATTEMPTS = 3 }
 }
 enum class FailureReason { DECODE, EMBED, IO, UNKNOWN }
-data class SkippedPhoto(val id: MediaId, val attempts: Int, val reason: FailureReason, val generationModified: Long)
+data class SkippedPhoto(val id: MediaId, val attempts: Int, val reason: FailureReason, val generationModified: Long)  // photos and videos (name kept)
 
 interface SearchHistory {
     val recent: Flow<List<String>>                        // newest first, max 20
@@ -302,10 +354,10 @@ interface VectorSearch {
         filters: SearchFilters,
         k: Int,
         exclude: Set<MediaId> = emptySet(),
-    ): List<ScoredPhoto>
+    ): List<ScoredItem>   // k items after collapsing a video's frames to its best one; [exclude] removes a whole video
 
-    /** Rows whose tokenized name matches every word (FileNameMatcher.matches); filtered; newest first; at most [cap]. */
-    suspend fun nameMatches(queryWords: List<String>, filters: SearchFilters, cap: Int): List<MediaId>
+    /** Items whose tokenized name matches every word (FileNameMatcher.matches); filtered (kinds included); newest first; at most [cap]. */
+    suspend fun nameMatches(queryWords: List<String>, filters: SearchFilters, cap: Int): List<NameMatch>
 }
 
 /** Model file on the device. Implemented by ModelFilesImpl in :data. */
@@ -376,7 +428,7 @@ interface ModelDownloadPrefs {
 /** App visibility for the foreground/background wait hand-off. Implemented by the app lifecycle state. */
 interface ForegroundState { val foreground: StateFlow<Boolean> }
 
-data class BackgroundWait(val trigger: IndexTrigger, val pendingCount: Int)
+data class BackgroundWait(val trigger: IndexTrigger, val pendingCount: Int)   // pendingCount in work units (§1.8 WorkUnits)
 
 /**
  * Charging-constrained one-shot carry. `pending` is non-null only while WorkManager reports the
@@ -421,6 +473,8 @@ data class AppSettings(
     val partialAccessIntroDismissed: Boolean = false,
     /** Slice 9.1: draw the match score on result thumbnails; available in every build, off by default. */
     val showMatchScores: Boolean = false,
+    /** Rev. 4.0: index and search videos. Written by onboarding and SetVideoIndexing only. */
+    val indexVideos: Boolean = false,
 )
 enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU otherwise
 ```
@@ -431,22 +485,30 @@ enum class BackendMode { AUTO, GPU, CPU }   // AUTO = GPU for bulk index, CPU ot
 data class SearchFilters(
     val dateRange: DateRange? = null,
     val bucketIds: Set<Long> = emptySet(),   // empty = all folders
+    val kinds: Set<MediaKind> = emptySet(),  // empty = all
 )
 data class DateRange(val fromMs: Long, val toMsExclusive: Long)
 
 sealed interface SearchInput {
     data class Text(val query: String) : SearchInput
-    data class Similar(val source: MediaId) : SearchInput
+    /** [frameMs] null for a photo, or for a video opened from a name match (then its first stored frame is used). */
+    data class Similar(val source: MediaId, val frameMs: Long? = null) : SearchInput
 }
 
 data class SearchResult(
-    val nameMatches: List<MediaId>,           // max 20, newest first, filtered
-    val semantic: List<ScoredPhoto>,          // max 100, best first, name matches removed
+    val nameMatches: List<NameMatch>,         // max 20, newest first, filtered
+    val semantic: List<ScoredItem>,           // max 100 items, best first, name matches removed
     val dividerIndex: Int?,                   // first index in [semantic] below the divider; null = none
     val yearSuggestion: YearSuggestion?,
-    val indexedFraction: Float,               // drives the "X% indexed" notice
+    val indexedFraction: Float,               // drives the "X% indexed" notice; items
 )
-data class ScoredPhoto(val id: MediaId, val score: Float)
+data class ScoredItem(               // was ScoredPhoto (rev. 4.0)
+    val id: MediaId,
+    val kind: MediaKind,
+    val score: Float,                // a video's best frame
+    val frameMs: Long?,              // that frame's time; null for photos
+)
+data class NameMatch(val id: MediaId, val kind: MediaKind)
 data class YearSuggestion(val year: Int, val queryWithoutYear: String)
 
 data class ScoringConfig(
@@ -475,13 +537,16 @@ object Divider {
 }
 
 object FileNameMatcher {
-    /** Image extensions stripped from a query that ends with ".<ext>" (case-insensitive). */
-    val IMAGE_EXTENSIONS: Set<String> = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif")
+    /** Image and video extensions stripped from a query that ends with ".<ext>" (case-insensitive). Was IMAGE_EXTENSIONS. */
+    val MEDIA_EXTENSIONS: Set<String> = setOf(
+        "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif",
+        "mp4", "mov", "3gp", "mkv", "webm", "m4v",
+    )
     /** Split on `_`, `-`, `.`, whitespace; lowercase; drop the extension (the part after the last `.`). */
     fun tokenize(fileName: String): Set<String>
     /**
      * Same splitting and lowercasing. The last token is dropped only if the trimmed query ends
-     * with "." + one of IMAGE_EXTENSIONS ("IMG_1234.jpg" -> [img, 1234]; "beach jpg" keeps "jpg").
+     * with "." + one of MEDIA_EXTENSIONS ("IMG_1234.jpg" -> [img, 1234]; "beach jpg" keeps "jpg").
      */
     fun tokenizeQuery(query: String): List<String>
     /** True if every query word equals a file-name word. An empty query matches nothing. */
@@ -503,9 +568,9 @@ object YearDetector {
 
 object IndexDiff {
     data class Plan(
-        val toIndex: List<MediaId>,          // newest first
+        val toIndex: List<MediaId>,          // photos newest first, then videos newest first
         val toRemove: Set<MediaId>,
-        val toReindex: List<MediaId>,        // generation changed, newest first
+        val toReindex: List<MediaId>,        // generation changed; photos newest first, then videos newest first
     )
     /**
      * eligible = catalog - excluded folders; toIndex = eligible - indexed - skipped;
@@ -513,10 +578,11 @@ object IndexDiff {
      * A skipped photo whose generation changed is moved back into toIndex.
      * For photos on a volume in [rebuiltVolumes] (MediaStore version changed), an indexed photo is
      * reindexed when its catalog generation != the stored one (not only when higher).
-     * Must only be called with a successful catalog read (PhotoCatalog throws otherwise).
+     * Rules apply per item, photo or video. [indexed] covers both kinds (VectorIndex.indexedGenerations).
+     * Must only be called with a successful catalog read (MediaCatalog throws otherwise).
      */
     fun plan(
-        catalog: List<Photo>,
+        catalog: List<MediaItem>,
         excludedBucketIds: Set<Long>,
         indexed: Map<MediaId, Long>,
         skipped: Map<MediaId, SkippedPhoto>,
@@ -559,14 +625,45 @@ const val CHARGING_THRESHOLD = 100
 enum class ChargingDecision { RUN_NOW, WAIT_FOR_CHARGER }
 fun chargingDecision(
     trigger: IndexTrigger,
-    pendingCount: Int,
+    pendingCount: Int,                // work units (rev. 4.0)
     updatesOnlyWhileCharging: Boolean,
     charging: Boolean,
     indexNow: Boolean = false,
 ): ChargingDecision
+
+/** Rev. 4.0: which frames of a video are sampled. */
+object FrameSampler {
+    const val INTERVAL_MS = 5_000L
+    const val MAX_FRAMES = 30
+    /** n = clamp(ceil(durationMs / INTERVAL_MS), 1, MAX_FRAMES). 0 for durationMs <= 0. */
+    fun frameCount(durationMs: Long): Int
+    /** t_i = (i + 0.5) * durationMs / n, rounded down to whole ms; ascending; empty for durationMs <= 0. */
+    fun times(durationMs: Long): List<Long>
+}
+
+/** Rev. 4.0: near-duplicate frames, compared before embedding. */
+object FrameHash {
+    const val DEDUPE_MAX_DISTANCE = 6   // start value; set by D-20
+    /**
+     * dHash: bit (r, c) = luma[r][c] > luma[r][c + 1], for 8 rows x 8 columns of a 9-wide x 8-high input.
+     * Bytes are read as unsigned (0..255). Throws on a size other than 72.
+     */
+    fun dHash(luma: ByteArray): Long
+    fun distance(a: Long, b: Long): Int                  // popcount(a xor b)
+    fun isNearDuplicate(a: Long, b: Long): Boolean = distance(a, b) <= DEDUPE_MAX_DISTANCE
+}
+
+/**
+ * Rev. 4.0: the cost unit for pendingCount, escalation (> 50, > 500), the charging gate (> 100), the
+ * background-wait merge, progress and the ETA. Labels the user reads count items, never units.
+ */
+object WorkUnits {
+    /** 1 for a photo, FrameSampler.frameCount(durationMs) for a video (at least 1). */
+    fun of(item: MediaItem): Int
+}
 ```
 
-The access level (`PhotoAccess`) comes only from `PhotoCatalog.accessLevel()` (the system
+The access level (`PhotoAccess`) comes only from `MediaCatalog.accessLevel()` (the system
 permission state). Excluded folders, indexed counts and eligible counts never change it.
 
 ### 1.9 Use cases
@@ -593,16 +690,17 @@ class IndexMismatchException(val engineKey: String, val indexKey: String) : Exce
 Behaviour:
 1. `vectorIndex.metadata()` is null → return an empty result with `indexedFraction = 0f`.
 2. **Text:** `engine.use(UI, preferred)`, where `preferred` is GPU if `backendMode == GPU`, else CPU. Inside the block, if `embedder.descriptor.indexKey != metadata.indexKey`, throw `IndexMismatchException`; otherwise call `embedText`. Name matches come from `vectorSearch.nameMatches(FileNameMatcher.tokenizeQuery(q), filters, config.nameMatchCap)`. Semantic results come from `topK(…, config.topK, exclude = nameMatches)`. The year suggestion comes from `YearDetector` and is never applied.
-3. **Similar:** `vectorIndex.get(source)`; null means an empty result. No embedder call and no key check. No name matches. `exclude = {source}`. `yearSuggestion = null`.
-4. `dividerIndex = Divider.index(semantic scores, scoring.forIndex(metadata.indexKey))`.
-5. `indexedFraction`: `eligible = runStore.lastEligibleCount()`. If eligible is 0, the value is `1f`; otherwise `min(1f, vectorIndex.count().toFloat() / eligible)`.
+3. **Similar:** for a photo `vectorIndex.get(source)`; for a video `vectorIndex.frame(source, frameMs ?: 0)` (the first stored frame when `frameMs` is null). Null means an empty result. No embedder call and no key check. No name matches. `exclude = {source}` (the whole video). `yearSuggestion = null`.
+4. `dividerIndex = Divider.index(semantic scores, scoring.forIndex(metadata.indexKey))`, on item scores (a video's best frame); `minScore` likewise (text only).
+5. `indexedFraction` (items): `eligible = runStore.lastEligibleCount()`. If eligible is 0, the value is `1f`; otherwise `min(1f, vectorIndex.count().toFloat() / eligible)`.
 6. It does not write search history. The UI does that on submit or when a result is opened.
 
 #### `RunIndexing`
 
 ```kotlin
 class RunIndexing @Inject constructor(
-    private val catalog: PhotoCatalog,
+    private val catalog: MediaCatalog,
+    private val frames: VideoFrameSource,                         // rev. 4.0
     private val vectorIndex: VectorIndex,
     private val failureLog: FailureLog,
     private val engine: ModelEngine,
@@ -615,27 +713,31 @@ class RunIndexing @Inject constructor(
     private val stageTimings: StageTimings = StageTimings.NONE,   // patch 5.2
 ) {
     /**
-     * Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException.
+     * Catalog read + diff, no writes: work units (§1.8 WorkUnits) of toIndex + toReindex. Throws CatalogUnavailableException.
      * Used only for the > 500 escalation and the > 50 foreground decision; a count of 0 does not
      * skip the run, because the plan may still contain removals (patch 6.6).
      */
     suspend fun pendingCount(): Int
 
-    /** One run: diff, then embed in batches of [batchSize] on [backend], checkpointing after each batch. */
+    /** One run: diff, then embed photos in batches of [batchSize] and videos one at a time on [backend], checkpointing after each batch and each video. */
     fun run(trigger: IndexTrigger, backend: BackendKind, batchSize: Int = 16): Flow<IndexProgress>
 }
 enum class IndexTrigger { FIRST_INDEX, APP_OPEN, PERIODIC, RETRY_SKIPPED, REINDEX }
 
 data class IndexProgress(
     val phase: IndexPhase,
-    val done: Int,
-    val total: Int,
+    val done: Int,                   // work units
+    val total: Int,                  // work units
     val skipped: Int,
     val backend: BackendKind?,       // the backend that actually embeds (see below), not the requested one
-    val msPerPhoto: Float?,          // rolling median
-    val eta: Eta,
+    val msPerPhoto: Float?,          // rolling median per embed (photo or frame); name kept
+    val eta: Eta,                    // from work units
     val pause: PauseReason?,
     val abort: AbortReason?,         // non-null only when phase == ABORTED
+    // rev. 4.0:
+    val kind: MediaKind?,            // part of the plan being worked on; null in DIFFING, loading phases and when done
+    val photosDone: Int, val photosTotal: Int,
+    val videosDone: Int, val videosTotal: Int,
 )
 enum class IndexPhase { DIFFING, LOADING_MODEL, PREPARING_GPU, INDEXING, PAUSED, SWITCHING_BACKEND, DONE, ABORTED }
 enum class PauseReason { THERMAL, LOW_BATTERY, BATTERY_SAVER, USER }
@@ -644,7 +746,7 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
 `pauses` is the pause input: `run` reads `pauses.active` between photos and, while paused, waits with `active.first { it.isEmpty() }`. It is a constructor dependency (`PauseConditions`), not a `run` parameter and not a raw `Flow<Set<PauseReason>>`. Whether a worker-path run waits or is stopped at that point is decided by `IndexingCoordinator` (`runtime-behaviour.md` §1), not by `RunIndexing`.
 
-`stageTimings` records the per-photo duration of each stage (read + preprocess, embed, and upsert divided by the photos in the batch), measured with the injected `Clock`; it feeds the per-minute diagnostics line (patch 5.2). `StageTimings.NONE` records nothing. `StageTimings` and its stage enum (`IndexStage`) live in `:domain`; their exact member signatures are as built in patch 5.2 and are to be copied here on the next contracts pass.
+`stageTimings` records the per-photo duration of each stage (read + preprocess, embed, and upsert divided by the photos in the batch), measured with the injected `Clock`; it feeds the per-minute diagnostics line (patch 5.2). `StageTimings.NONE` records nothing. `IndexStage` gains `EXTRACT` (rev. 4.0: open + frame extraction + hash, per frame). `StageTimings` and its stage enum (`IndexStage`) live in `:domain`; their exact member signatures are as built in patch 5.2 and are to be copied here on the next contracts pass.
 
 `run` ends at DONE. For a GPU run, `IndexingCoordinator` switches the engine to GPU before the flow starts (§1.4), emits `SWITCHING_BACKEND` after the flow completes, applies the end rule of §1.4, and emits the final DONE. On ABORTED or cancellation it applies the same end rule without emitting `SWITCHING_BACKEND`. `RunIndexing` never emits `SWITCHING_BACKEND`.
 
@@ -652,10 +754,10 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
 `run` behaviour, in order:
 1. `modelFiles.status() == MISSING` → ABORTED(MODEL_MISSING).
-2. `catalog.accessLevel() == NONE` → ABORTED(NO_PERMISSION). `allPhotos()` throws → ABORTED(CATALOG_FAILED). Empty catalog with FULL access → ABORTED(EMPTY_GALLERY) (not a failure for the UI: "No photos found on this device"). Nothing is deleted in either case.
+2. `catalog.accessLevel() == NONE` → ABORTED(NO_PERMISSION). `allMedia(includeVideos = settings.indexVideos && catalog.videoAccess())` throws → ABORTED(CATALOG_FAILED). Empty catalog (no photos and no videos) with FULL access → ABORTED(EMPTY_GALLERY) (not a failure for the UI: "No photos found on this device"). Nothing is deleted in either case.
 3. `expected = IndexMetadata.from(embedderFactory.descriptorFor(settings.visionTokens), clock.nowMs())`. If `metadata()` is null, call `resetFor(expected)`. If the stored key differs from `expected.indexKey` → ABORTED(INDEX_MISMATCH).
-4. `rebuiltVolumes` = volumes whose `catalog.volumeVersions()` value differs from `runStore.mediaStoreVersions()`. A volume with no stored version is not rebuilt. Then `IndexDiff.plan(…, rebuiltVolumes)`.
-5. **Removals:** keep only ids whose `indexedVolumes()` volume is in `mountedVolumes()`. If access is PARTIAL, apply them immediately (no mass guard). Otherwise, if the removal set is more than 30% of `count()` and more than 500 photos, use `pendingMassRemoval()`:
+4. When `indexVideos` is on but `videoAccess()` is false, indexed videos are treated like vectors on an unmounted volume: never removed, nothing embedded. `rebuiltVolumes` = volumes whose `catalog.volumeVersions()` value differs from `runStore.mediaStoreVersions()`. A volume with no stored version is not rebuilt. Then `IndexDiff.plan(…, rebuiltVolumes)`.
+5. **Removals:** keep only ids whose `indexedVolumes()` volume is in `mountedVolumes()`. If access is PARTIAL, apply them immediately (no mass guard). Otherwise, if the removal set is more than 30% of `count()` and more than 500 items, use `pendingMassRemoval()`:
    - nothing pending → store `(n, now)`, skip the removals;
    - pending, `now − firstSeenMs ≥ 10 min`, n within ±10% → apply and clear;
    - pending, within ±10%, less than 10 min old → skip, keep the pending value;
@@ -663,7 +765,7 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
 
    Below the threshold: clear any pending value and apply.
 6. `setLastEligibleCount(eligible)`, `setLastExcludedCount(catalog photos in excluded folders)`, `setLastAccessLevel(access)`.
-7. **INDEXING:** `toReindex` first, then `toIndex`, via `engine.use(INDEXER, backend)`. An empty plan goes straight to step 8 without calling `engine.use`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
+7. **INDEXING:** `toReindex` first, then `toIndex` (each photos first, then videos), via `engine.use(INDEXER, backend)`. A partial photo batch is upserted before the first video. Videos follow the video path below. An empty plan goes straight to step 8 without calling `engine.use`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
 
    | Step | Exception | Result |
    |---|---|---|
@@ -673,6 +775,25 @@ enum class AbortReason { NO_PERMISSION, CATALOG_FAILED, EMPTY_GALLERY, MODEL_MIS
    | `readImage` | anything else | `recordFailure(UNKNOWN)` |
    | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED); nothing recorded for the photo (the coordinator handles the AUTO GPU→CPU fallback) |
    | `embedImage` | anything else | `recordFailure(EMBED)` |
+   **Video path**, per video:
+   1. `durationMs <= 0` → `recordFailure(DECODE)` without opening it.
+   2. `frames.open(id)`, then for each `t` in `FrameSampler.times(durationMs)`: `frameAt(t)` → `FrameHash.dHash` → dropped if `isNearDuplicate` with the last kept frame (counts as one done work unit) → otherwise `embedImage` and keep. The first frame is always kept.
+   3. After the last time: `upsertVideo` with the kept frames. This is the video's checkpoint.
+   4. Cancellation and `pauses.active` are checked **between frames**. A paused run keeps the current video's frames in memory and continues; a cancelled run, or a worker-path stop, discards them (at most 30 units redone).
+   5. The reader is closed when the video ends, fails or is cancelled.
+   6. Failures, first match wins:
+
+   | Step | Exception | Result |
+   |---|---|---|
+   | any | `CancellationException` | rethrown; never recorded |
+   | `open` | `ImageDecodeException` | `recordFailure(DECODE)` |
+   | `open` | `IOException` | `recordFailure(IO)` |
+   | `frameAt`, first frame | `ImageDecodeException` | `recordFailure(DECODE)`; the video is not indexed |
+   | `frameAt`, later frame | `ImageDecodeException` | that frame is left out; the video is indexed with the frames it has (logged as a count) |
+   | `frameAt` | `IOException` | `recordFailure(IO)`; its frames are discarded |
+   | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED), as for photos |
+   | `embedImage` | anything else | `recordFailure(EMBED)`; its frames are discarded |
+   | any | anything else | `recordFailure(UNKNOWN)` |
 8. **DONE:** `setMediaStoreVersions(catalog.volumeVersions())` (only here, so an interrupted run retries the `!=` comparison). For APP_OPEN, PERIODIC and RETRY_SKIPPED also `setLastUpdateCompletedMs(now)`.
 
 `bulkIndexInProgress`, `bulkIndexTrigger` and `userPaused` are written by the coordinator and the service, not by `RunIndexing`.
@@ -683,16 +804,16 @@ The one searchable-count definition (patch 8.3, item C), used by the banner and 
 
 ```kotlin
 class SearchableCount @Inject constructor(
-    private val catalog: PhotoCatalog,
+    private val catalog: MediaCatalog,
     private val vectorIndex: VectorIndex,
     private val settings: SettingsRepository,
 ) {
     /** indexed ∩ currently eligible (access level, excluded folders). Null when the catalog cannot be read. */
-    suspend operator fun invoke(exposed: Collection<Photo>? = null): Int?
+    suspend operator fun invoke(exposed: Collection<MediaItem>? = null): Int?
 }
 ```
 
-`exposed` lets a caller pass a catalog it already holds; null reads MediaStore. Excluded folders are
+Counts items (photos + videos). Null `exposed` reads `allMedia(includeVideos = settings.indexVideos && catalog.videoAccess())`. `exposed` lets a caller pass a catalog it already holds; null reads MediaStore. Excluded folders are
 applied here, so a folder whose vectors have not been removed yet does not inflate the count.
 
 #### `ReconcileIndex`
@@ -706,7 +827,7 @@ fun interface IndexReconciler {
 }
 
 class ReconcileIndex @Inject constructor(
-    private val catalog: PhotoCatalog,
+    private val catalog: MediaCatalog,
     private val vectorIndex: VectorIndex,
     private val embedderFactory: EmbedderFactory,
     private val settings: SettingsRepository,
@@ -731,6 +852,7 @@ sealed interface ReconcileResult {
 - Otherwise it compares both directions: indexed − exposed is pruned except vectors on an unmounted volume; exposed − indexed (or a changed generation) means `indexingNeeded`.
 - A failed catalog read returns `Unavailable` and deletes nothing.
 - `mountedVolumes()`/`indexedVolumes()` supply the unmounted-volume guard.
+- **Videos (rev. 4.0):** it reads the catalog as the run does (`allMedia(includeVideos = settings.indexVideos && catalog.videoAccess())`). With `indexVideos` on but no video access, video rows are left out of the comparison (never pruned, never `indexingNeeded`). With `indexVideos` off, any leftover video rows are pruned. A new or edited video sets `indexingNeeded`. The rescan-like-exposure deferral counts items.
 
 #### `RecheckAccess`
 
@@ -772,7 +894,23 @@ Order:
 
 Crash recovery: a crash between `resetFor` and the settings write leaves the index key and the engine key different. Search then throws `IndexMismatchException`, whose "Rebuild index" action calls `ChangeModel(currentTokens)`. "Clear index" in Settings is `ChangeModel(current visionTokens)`.
 
-`FindSimilar` is not a separate class: `SearchInput.Similar` reuses the stored vector of the source photo (no embedder call). It is unavailable for photos not yet indexed (`VectorIndex.get(id) == null`).
+`FindSimilar` is not a separate class: `SearchInput.Similar` reuses the stored vector of the source photo or video frame (no embedder call). It is unavailable for items not yet indexed (`VectorIndex.get(id) == null` for a photo, `getVideo(id) == null` for a video).
+
+#### `SetVideoIndexing` (rev. 4.0)
+
+```kotlin
+class SetVideoIndexing @Inject constructor(
+    private val vectorIndex: VectorIndex,
+    private val settings: SettingsRepository,
+    private val indexing: IndexingControl,
+) {
+    suspend operator fun invoke(enabled: Boolean)
+}
+```
+
+- `true`: `settings.update { it.copy(indexVideos = true) }`, then `indexing.request(APP_OPEN)`. The normal start path applies (charging gate, > 500 escalation).
+- `false`: inside `indexing.withIndexingStopped { vectorIndex.deleteAllVideos(); settings.update { it.copy(indexVideos = false) } }`. This bypasses the diff and the large-drop guard (an explicit user action), and `withIndexingStopped` also cancels any charging wait.
+- `indexVideos` changes only through this use case and onboarding.
 
 ---
 
@@ -810,7 +948,7 @@ Port of the benchmark's `LiteRtRuntime`:
 
 ## 3. `:data`: Room schema
 
-Database `photo_index.db`, version 1, `exportSchema = true` (schemas in `data/schemas/`). Platform SQLite.
+Database `photo_index.db`, version 1 (the video tables were added in place in rev. 4.0, before any public release), `exportSchema = true` (schemas in `data/schemas/`). Platform SQLite.
 
 ### 3.1 `photo_vector`
 
@@ -852,6 +990,31 @@ float16 conversion lives in `data` (`android.util.Half` or a manual bit conversi
 
 A successful embed deletes the row. The table is not shown anywhere except the "N photos skipped" list.
 
+### 3.3a `video_item` (rev. 4.0)
+
+| Column | Type | Notes |
+|---|---|---|
+| `media_id` | INTEGER PK | Files `_ID` |
+| `volume` | TEXT NOT NULL | |
+| `generation_modified` | INTEGER NOT NULL | |
+| `date_taken_ms` | INTEGER NOT NULL | |
+| `bucket_id` | INTEGER NOT NULL | |
+| `display_name` | TEXT NOT NULL | |
+| `duration_ms` | INTEGER NOT NULL | |
+| `frame_count` | INTEGER NOT NULL | kept frames |
+| `indexed_at_ms` | INTEGER NOT NULL | |
+
+### 3.3b `video_frame` (rev. 4.0)
+
+| Column | Type | Notes |
+|---|---|---|
+| `media_id` | INTEGER NOT NULL | part of the PK |
+| `frame_ms` | INTEGER NOT NULL | requested time; part of the PK |
+| `embedding` | BLOB NOT NULL | 768 × float16, as `photo_vector` |
+| `backend` | TEXT NOT NULL | `GPU` / `CPU` |
+
+Primary key `(media_id, frame_ms)`; its leading column serves deletes by video. No foreign key: deletes go through `VectorIndex`, in transactions. `index_failure` (§3.3) holds video failures too; IDs are unique across kinds.
+
 ### 3.4 `search_history`
 
 | Column | Type | Notes |
@@ -864,8 +1027,8 @@ Trimmed to the newest 20 on each insert.
 ### 3.5 In-memory search cache
 
 - `SearchCache` implements `VectorSearch` (§1.5a).
-- `FloatArray` of `n × 768` (row-major) plus parallel arrays: `MediaId`, `dateTakenMs`, `bucketId`, tokenized file name.
-- About 31 MB per 10k photos. Brute-force dot product over the filtered rows.
+- `FloatArray` of `n × 768` (row-major) plus parallel arrays: `MediaId`, `dateTakenMs`, `bucketId`, tokenized file name. Rev. 4.0: rows are photos and video frames, with parent `MediaId`, `MediaKind` and `frameMs` per row; filters (date, folder, kind) use the parent's values; name tokens are kept once per item.
+- About 31 MB per 10k photos; ~3 KB per frame row (1,000 one-minute videos ≈ 12k frames ≈ +37 MB). Brute-force dot product over the filtered rows.
 - Rebuilt from the table when marked stale by `VectorIndex.changes`, at most once every ~20 s during the bulk index; the previous snapshot serves searches while rebuilding.
 
 ---
@@ -886,6 +1049,7 @@ File: `settings.preferences_pb`.
 | `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog returned at least once (permanent-denial inference) |
 | `onboarding_step` | Int | 0 | `AppSettings.onboardingStep`: furthest-reached onboarding step ordinal; cleared on completion and by reset-onboarding |
 | `partial_access_intro_dismissed` | Boolean | false | `AppSettings.partialAccessIntroDismissed`: the limited-access intro card was dismissed or acted on; reset to false when access is FULL, NONE or PARTIAL with 0 selected |
+| `index_videos` | Boolean | false | `AppSettings.indexVideos` (rev. 4.0): written only by onboarding and `SetVideoIndexing` |
 | `show_match_scores` | Boolean | false | `AppSettings.showMatchScores`: draw the two-decimal match score on result thumbnails; the only source for the overlay (the old debug store is gone) |
 | `bulk_index_in_progress` | Boolean | false | `IndexRunStore.bulkIndexInProgress`: interrupted-run detection on app open |
 | `bulk_index_trigger` | String | "" | `IndexRunStore.bulkIndexTrigger`: an `IndexTrigger` name, written and cleared together with `bulk_index_in_progress` (patch 6.6) |
@@ -920,6 +1084,8 @@ File: `settings.preferences_pb`.
 | Queued-run line | `queuedRunVisible(active, queued, activeAccess, currentAccess, activeEligible, currentEligible)`: a deferred service trigger always shows; a deferred update shows only when the active run's stored diff used a different access level or eligible count. |
 | Excluded-folders subtitle | `None` when the set is empty; `N folders` otherwise; add `· M photos` only from the already-loaded folder counts (no extra scan). |
 | Match-score overlay | `AppSettings.showMatchScores` (default false) is the only state; the toggle is in Advanced in every build, and the overlay label is `search_match_score`. The old debug SharedPreferences store is removed. |
-| Photo access | Only `PhotoCatalog.accessLevel()` (the system permission) decides FULL/PARTIAL/NONE. Exclusions and indexed/eligible counts never feed it. |
+| Photo access | Only `MediaCatalog.accessLevel()` (the system permission) decides FULL/PARTIAL/NONE. Exclusions and indexed/eligible counts never feed it. |
 | Charging gate | `chargingDecision` runs in `IndexingCoordinator` before every local run. With the setting on and unplugged, every trigger waits only above `CHARGING_THRESHOLD` (100); FIRST_INDEX/REINDEX pending is all eligible, update pending is new/changed. A foreground wait holds the run slot; a background wait is the charging one-shot. Both observe "Index now". |
-| Waiting UI | `IndexingCoordinatorState.waitingForCharger/waitingTrigger/waitingPending`; the banner shows "Waiting for charger · N photos" with **Index now**. The final unplug rule: only the start is gated, a started run continues. |
+| Waiting UI | `IndexingCoordinatorState.waitingForCharger/waitingTrigger/waitingPending`; the banner shows "Waiting for charger · N photos" with **Index now**. Rev. 4.0: `waitingPending` is work units; the state gains `waitingItems: Int` and `waitingHasVideos: Boolean`, and the label becomes "N photos and videos" when videos are pending. The final unplug rule: only the start is gated, a started run continues. |
+| Video frames (rev. 4.0) | Every 5 s, at most 30 per video, nearest keyframe, long side 1024 px, JPEG q90; dHash dedupe before embedding; a video is checkpointed whole |
+| Work units (rev. 4.0) | 1 per photo, `FrameSampler.frameCount` per video. Gates, merge, progress and ETA use units; labels use items |
