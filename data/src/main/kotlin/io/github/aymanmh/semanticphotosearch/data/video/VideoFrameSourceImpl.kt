@@ -26,8 +26,8 @@ import javax.inject.Singleton
 import kotlin.math.roundToInt
 
 /**
- * Opens one MediaMetadataRetriever per video. Orientation is the raw retriever result for now:
- * whether it is already upright is D-20 (`docs/slices/10-video-catalog-frames.md`).
+ * Opens one MediaMetadataRetriever per video. D-20 (S22, 2026-11-04) confirmed that the retriever
+ * returns upright frames (portrait 576x1024, screen recording upright), so no rotation is applied.
  */
 @Singleton
 class VideoFrameSourceImpl
@@ -115,6 +115,7 @@ class VideoFrameSourceImpl
             const val LUMA_WIDTH = 9
             const val LUMA_HEIGHT = 8
 
+            /** Fixed by the FrameHash calibration (`code-contracts.md` §3.3b); do not change alone. */
             fun lumaOf(bitmap: Bitmap): ByteArray {
                 val scaled = Bitmap.createScaledBitmap(bitmap, LUMA_WIDTH, LUMA_HEIGHT, true)
                 try {

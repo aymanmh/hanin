@@ -209,7 +209,7 @@ Every load creates the embedder with `factory.create(backend, settings.visionTok
 ### 1.5 Repositories
 
 ```kotlin
-interface MediaCatalog {                                  // MediaStore; was MediaCatalog (rev. 4.0)
+interface MediaCatalog {                                  // MediaStore; was PhotoCatalog (rev. 4.0)
     /**
      * Images and, when [includeVideos], videos, from one Files query. Throws CatalogUnavailableException
      * on missing permission or a failed query. Never returns an empty list for a failure.
@@ -643,7 +643,12 @@ object FrameSampler {
 
 /** Rev. 4.0: near-duplicate frames, compared before embedding. */
 object FrameHash {
-    const val DEDUPE_MAX_DISTANCE = 6   // start value; set by D-20
+    /**
+     * Calibrated by D-20 on the S22 (2026-11-04): 6 keeps keyframe repeats and does not drop
+     * distinct frames. Valid only for the luma definition of §3.3b (9x8, luminance
+     * 0.299 R + 0.587 G + 0.114 B, rounded); any other colour path needs its own calibration.
+     */
+    const val DEDUPE_MAX_DISTANCE = 6
     /**
      * dHash: bit (r, c) = luma[r][c] > luma[r][c + 1], for 8 rows x 8 columns of a 9-wide x 8-high input.
      * Bytes are read as unsigned (0..255). Throws on a size other than 72.
@@ -1012,6 +1017,13 @@ A successful embed deletes the row. The table is not shown anywhere except the "
 | `frame_ms` | INTEGER NOT NULL | requested time; part of the PK |
 | `embedding` | BLOB NOT NULL | 768 × float16, as `photo_vector` |
 | `backend` | TEXT NOT NULL | `GPU` / `CPU` |
+
+The 9×8 luma that `FrameHash` consumes is made from the scaled frame with luminance
+`0.299 R + 0.587 G + 0.114 B`, rounded to a byte, before the frame is embedded. D-20
+(S22, 2026-11-04) calibrated `FrameHash.DEDUPE_MAX_DISTANCE = 6` on that definition: the drop
+rate was 18.3% (26/142), 24 of them distance-0 keyframe repeats, while distinct frames measured
+5–12 (static clip), 9–26 (screen recording) and ≥13 (all other clips). Changing the luma weights
+or the downscale path invalidates the threshold and needs a new D-20 pass.
 
 Primary key `(media_id, frame_ms)`; its leading column serves deletes by video. No foreign key: deletes go through `VectorIndex`, in transactions. `index_failure` (§3.3) holds video failures too; IDs are unique across kinds.
 

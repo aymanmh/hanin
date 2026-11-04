@@ -248,7 +248,7 @@ Request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` (rev. 4.0) and, on API 34+, `REA
 - Selection: `(MEDIA_TYPE = IMAGE AND MIME_TYPE IN (<image list below>)) OR (MEDIA_TYPE = VIDEO AND MIME_TYPE LIKE 'video/%')`, the video half only when `includeVideos`. No `.nomedia` handling of our own: whatever MediaStore returns is what the user sees in their gallery.
 - `dateTakenMs` = `DATE_TAKEN` if > 0, else `DATE_ADDED * 1000`.
 - One query, cursor read into a list on `Dispatchers.IO`. About 10k rows is a few hundred ms.
-- **To verify (D-21):** the Files query returns exactly the selected items under partial access on Android 14+ and 16. If it does not: two queries (Images, Video) merged behind the same `allMedia` contract, with the shared volume versions. The contract does not change either way.
+- **D-21 (passed 2026-11-04):** the Files query returns exactly the selected items under partial access on the S22, with `videoAccess()` true. The fallback (two queries — Images, Video — merged behind the same `allMedia` contract, with the shared volume versions) is not needed. The contract does not change either way.
 
 **Included MIME types:** `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, `image/avif`, `image/gif` (first frame).
 **Included video MIME types (rev. 4.0, when `indexVideos`):** every `video/*` MediaStore returns. A file the retriever cannot decode is a DECODE failure, not an exclusion.

@@ -9,7 +9,11 @@ import java.lang.Long.bitCount
 
 /** Near-duplicate frames, compared before embedding (rev. 4.0). */
 object FrameHash {
-    const val DEDUPE_MAX_DISTANCE = 6 // start value; set by D-20
+    /**
+     * Calibrated by D-20 on the S22 (2026-11-04): 6 keeps keyframe repeats and does not drop
+     * distinct frames. Valid only for luma 0.299 R + 0.587 G + 0.114 B over the 9x8 copy.
+     */
+    const val DEDUPE_MAX_DISTANCE = 6
 
     private const val WIDTH = 9
     private const val HEIGHT = 8

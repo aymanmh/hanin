@@ -118,7 +118,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 Every photo goes through one preprocessor before any embedder: `ImageDecoder` (HEIC/HEIF, EXIF rotation), downsampled to a **1024 px long side**, re-encoded as **JPEG q90**. Every embedder, local or a future remote one, receives these bytes. The spike used 512 px PNGs; the 0.18.1 quick check (§12) confirmed 1024 px JPEG keeps recall and MRR (Appendix A.5). Decoding real photos costs ~60 ms (app visible) to ~180 ms (screen off) per photo, 15–20% of the per-photo time on the GPU plateau; the embed call is the rest (D-6b, Appendix A.7). The 1024 px size stays.
 
 ### 3.6 Video frames
-Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_SYNC, 1024, 1024)`: the nearest keyframe to the sampled time, long side ≤ 1024 px, upright, then the same JPEG q90 encoder as photos. The **requested** time is stored. Sampling: `n = clamp(ceil(duration / 5 s), 1, 30)` frames at `(i + 0.5) × duration / n`, so videos up to 2.5 min get a frame about every 5 s and longer ones 30 frames spread evenly. No length or size limit. Frames are never stored as images; only their vectors are.
+Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_SYNC, 1024, 1024)`: the nearest keyframe to the sampled time, long side ≤ 1024 px, upright, then the same JPEG q90 encoder as photos. The **requested** time is stored. Sampling: `n = clamp(ceil(duration / 5 s), 1, 30)` frames at `(i + 0.5) × duration / n`, so videos up to 2.5 min get a frame about every 5 s and longer ones 30 frames spread evenly. No length or size limit. Frames are never stored as images; only their vectors are. D-20 (S22, 2026-11-04) confirmed that the retriever returns upright frames (portrait 576×1024; the screen recording upright) and that the 60 fps UHD HDR clip is not washed out, so there is no rotation or HDR handling. Frame extraction costs ~87.5 ms median (p95 303 ms) on screen and ~177 ms median (p95 615 ms) screen off; the p95 outliers are the 60 fps UHD HDR and 8K clips. Keyframe spacing varies from ≤5 s to ~5–10 s, so a 5 s sample can snap to the same keyframe; the dHash is deterministic. The dHash threshold is valid only for the luma definition of `code-contracts.md` §3.3b.
 
 ---
 
@@ -427,11 +427,11 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 7. ~~Sustained CPU speed~~ Resolved by D-6c (2026-10-25): ~1.1 s/photo with the screen on, ~5–6 s/photo with the screen off, at thermal 0. The 500-photo escalation stays (§6.8); §3.3 corrected (Appendix A.7).
 8. ~~GPU sawtooth~~ Closed by D-6b (2026-10-25): the slowdowns are in the embed call (GPU and runtime); read, preprocess and upsert stay flat. Not ours to fix (Appendix A.7).
 9. **Device checks after patches 6.4–6.6:** passed 2026-10-25: D-7 re-run (a resumed first index posts its completion notification), D-8b (all steps), D-8c and D-9. **Still open: the D-7b re-run** (force-stop or service stop mid-index; service teardown now cancels only its own run). Does not block slice 7.
-10. **Video near-duplicate threshold** `DEDUPE_MAX_DISTANCE` (D-20).
-11. **Frame orientation and HDR** from `MediaMetadataRetriever` on the S22 (D-20): rotate by `METADATA_KEY_VIDEO_ROTATION` if frames come out sideways; record washed-out HDR as a known limitation.
-12. **Files query under partial access** (D-21); fallback: two queries behind the same `allMedia` contract.
+10. ~~Video near-duplicate threshold~~ Resolved by D-20 (S22, 2026-11-04): `DEDUPE_MAX_DISTANCE` stays 6. Drop rate 18.3% (26/142), 24 of them distance-0 keyframe repeats; distinct-frame distances were 5–12 (static clip), 9–26 (screen recording) and ≥13 (all other clips), so 9 would start dropping distinct screens. Valid only for luma 0.299/0.587/0.114 (`code-contracts.md` §3.3b).
+11. ~~Frame orientation and HDR~~ Resolved by D-20 (2026-11-04): retriever frames are upright (portrait 576×1024; screen recording upright); no rotation patch. No washed-out frames on the 60 fps UHD HDR clip (1000054688).
+12. ~~Files query under partial access~~ Resolved by D-21 (2026-11-04): the Files query returned exactly the 3 selected photos and 2 selected videos under partial access, with `videoAccess()` true; the two-query fallback is not needed.
 13. **Video score inflation** from max-over-frames (E-3).
-14. **Per-frame extract cost** with the screen off (D-20); if large, the onboarding estimate gets a per-video term.
+14. ~~Per-frame extract cost with the screen off~~ Resolved by D-20 (2026-11-04): screen on median 87.5 / p95 303 ms; screen off median ~177 / p95 ~615 ms (two runs). p95 is set by the 60 fps UHD HDR clip (~630–670 ms/frame) and the 8K clip (~610–620 ms/frame; first frame ~1.25 s). Hashes are deterministic across runs. Against the 0.9 s/unit embedding estimate this is roughly 10% on screen and 20% off; slice 13 decides whether the onboarding estimate needs a per-video term.
 
 ---
 
@@ -443,7 +443,8 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 - **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**).
 - **Viewer (D-10):** swiping, zoom with subsampling (HEIC and a very large photo), missing files on resume, info panel, actions, rotation, process death, revoked access and the log check. **Passed 2026-10-25.**
 - **Release build check:** the R8 build loads the model, embeds one photo and one query, every screen opens, and (from slice 13) a video plays.
-- **Videos (D-20–D-25):** frame extraction and the dedupe threshold, the Files query and permission, a first index with videos including a kill mid-video, video search, the player, onboarding and the toggle (`test-plan.md`).
+- **Videos (D-20–D-25):** frame extraction and the dedupe threshold, the Files query and permission, a first index with videos including a kill mid-video, video search, the player, onboarding and the toggle (`test-plan.md`). **D-20 and D-21 passed 2026-11-04** (numbers in §3.6 and §11); D-22–D-25 remain.
+- **Limited access (D-15):** re-run after slice 10 with the photos-and-videos permission set; **passed 2026-11-04** (unchanged behaviour).
 
 ---
 
