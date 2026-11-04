@@ -16,7 +16,7 @@ interface VectorSearch {
         filters: SearchFilters,
         k: Int,
         exclude: Set<MediaId> = emptySet(),
-    ): List<ScoredPhoto>
+    ): List<ScoredItem>
 
     /** Rows whose tokenized name matches every word (FileNameMatcher.matches); filtered; newest first; at most [cap]. */
     suspend fun nameMatches(

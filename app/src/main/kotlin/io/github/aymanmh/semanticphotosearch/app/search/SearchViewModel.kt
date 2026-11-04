@@ -31,12 +31,12 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
-import io.github.aymanmh.semanticphotosearch.domain.Photo
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
@@ -77,7 +77,7 @@ class SearchViewModel
     @Inject
     constructor(
         private val searchPhotos: SearchPhotos,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
         private val runStore: IndexRunStore,
         private val failureLog: FailureLog,
@@ -115,7 +115,7 @@ class SearchViewModel
         private var lastDownloadState: WorkInfo.State? = null
 
         @Volatile
-        private var photosCache: Map<MediaId, Photo>? = null
+        private var photosCache: Map<MediaId, MediaItem>? = null
 
         init {
             observeHistory()
@@ -703,10 +703,10 @@ class SearchViewModel
                 }
         }
 
-        private suspend fun ensurePhotos(force: Boolean = false): Map<MediaId, Photo> {
+        private suspend fun ensurePhotos(force: Boolean = false): Map<MediaId, MediaItem> {
             val cached = photosCache
             if (cached != null && !force) return cached
-            val loaded = quietly { catalog.allPhotos() } ?: return cached ?: emptyMap()
+            val loaded = quietly { catalog.allMedia() } ?: return cached ?: emptyMap()
             val byId = loaded.associateBy { it.id }
             photosCache = byId
             mutableState.update {
@@ -722,7 +722,7 @@ class SearchViewModel
         /** Loads the catalog and reports whether its ID set differs from the previous snapshot. */
         private suspend fun reloadPhotosAndCheckChange(): Boolean {
             val previous = photosCache?.keys
-            val loaded = quietly { catalog.allPhotos() } ?: return false
+            val loaded = quietly { catalog.allMedia() } ?: return false
             val ids = loaded.mapTo(LinkedHashSet()) { it.id }
             val byId = loaded.associateBy { it.id }
             photosCache = byId

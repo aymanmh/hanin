@@ -18,7 +18,7 @@ import javax.inject.Inject
  */
 internal fun searchableCount(
     indexed: Set<MediaId>,
-    exposed: Collection<Photo>,
+    exposed: Collection<MediaItem>,
     excludedBucketIds: Set<Long>,
     access: PhotoAccess,
 ): Int {
@@ -30,19 +30,19 @@ internal fun searchableCount(
 class SearchableCount
     @Inject
     constructor(
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
         private val settings: SettingsRepository,
     ) {
         /** Returns null when the catalog cannot be read (callers keep their previous value). */
-        suspend operator fun invoke(exposed: Collection<Photo>? = null): Int? {
+        suspend operator fun invoke(exposed: Collection<MediaItem>? = null): Int? {
             val access = catalog.accessLevel()
             if (access == PhotoAccess.NONE) return 0
             val indexed = vectorIndex.indexedGenerations().keys
             if (indexed.isEmpty()) return 0
             val photos =
                 exposed ?: try {
-                    catalog.allPhotos()
+                    catalog.allMedia()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

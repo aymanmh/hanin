@@ -8,8 +8,8 @@ package io.github.aymanmh.semanticphotosearch.data.index
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.RunIndexing
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -39,7 +39,7 @@ class RunIndexingRunner
     @Inject
     constructor(
         private val runIndexing: RunIndexing,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
     ) : IndexingRunner {
         override suspend fun pendingCount(): Int = runIndexing.pendingCount()
 

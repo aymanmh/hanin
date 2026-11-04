@@ -115,7 +115,7 @@ internal fun deferPrune(
 class ReconcileIndex
     @Inject
     constructor(
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
         private val embedderFactory: EmbedderFactory,
         private val settings: SettingsRepository,
@@ -143,7 +143,7 @@ class ReconcileIndex
             val excludedBucketIds = settings.settings.first().excludedBucketIds
             val photos =
                 try {
-                    catalog.allPhotos()
+                    catalog.allMedia()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

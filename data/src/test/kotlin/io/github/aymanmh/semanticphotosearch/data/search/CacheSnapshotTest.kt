@@ -8,7 +8,7 @@ package io.github.aymanmh.semanticphotosearch.data.search
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
+import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,7 +38,7 @@ class CacheSnapshotTest {
         val expected =
             rows
                 .map { row ->
-                    ScoredPhoto(MediaId(row.id), query dot Embedding.of(row.embedding))
+                    ScoredItem(MediaId(row.id), query dot Embedding.of(row.embedding))
                 }.sortedByDescending { it.score }
                 .take(20)
 

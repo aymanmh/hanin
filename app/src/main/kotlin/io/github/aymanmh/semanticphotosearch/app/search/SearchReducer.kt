@@ -7,7 +7,7 @@ package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
 import java.time.Instant
@@ -35,7 +35,7 @@ sealed interface SearchEvent {
 
     data class SearchSucceeded(
         val result: SearchResult,
-        val photos: Map<MediaId, Photo>,
+        val photos: Map<MediaId, MediaItem>,
         val indexedIds: Set<MediaId>,
         /** Excluded folders: their vectors can survive until the next run, so filter here too. */
         val excludedBucketIds: Set<Long> = emptySet(),
@@ -43,7 +43,7 @@ sealed interface SearchEvent {
 
     /** The catalog reloaded on resume: refresh the photos and drop rows the user can no longer open. */
     data class PhotosReloaded(
-        val photos: Map<MediaId, Photo>,
+        val photos: Map<MediaId, MediaItem>,
     ) : SearchEvent
 
     data class SearchFailed(
@@ -295,7 +295,7 @@ object SearchReducer {
     /** Keeps the loaded grid in step with a catalog reload and lazily prunes rows it can't open. */
     private fun photosReloaded(
         state: SearchUiState,
-        photos: Map<MediaId, Photo>,
+        photos: Map<MediaId, MediaItem>,
     ): SearchUiState {
         val nameItems =
             state.nameMatches.mapNotNull { item ->

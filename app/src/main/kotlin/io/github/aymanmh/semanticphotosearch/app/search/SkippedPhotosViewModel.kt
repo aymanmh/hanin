@@ -8,7 +8,7 @@ package io.github.aymanmh.semanticphotosearch.app.search
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +32,7 @@ class SkippedPhotosViewModel
     @Inject
     constructor(
         private val failureLog: FailureLog,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val mutableState = MutableStateFlow(SkippedPhotosUiState())
@@ -45,7 +45,7 @@ class SkippedPhotosViewModel
         fun load() {
             scope.launch {
                 val skipped = quietly { failureLog.skipped().keys }.orEmpty()
-                val photos = quietly { catalog.allPhotos() }
+                val photos = quietly { catalog.allMedia() }
                 val byId = photos?.associateBy { it.id }
                 val names =
                     skipped

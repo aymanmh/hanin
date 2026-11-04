@@ -17,10 +17,10 @@ import io.github.aymanmh.semanticphotosearch.data.image.ImagePreprocessor
 import io.github.aymanmh.semanticphotosearch.domain.CatalogUnavailableException
 import io.github.aymanmh.semanticphotosearch.domain.EncodedImage
 import io.github.aymanmh.semanticphotosearch.domain.Folder
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,11 +34,11 @@ class MediaStorePhotoCatalog
     constructor(
         @ApplicationContext private val context: Context,
         private val preprocessor: ImagePreprocessor,
-    ) : PhotoCatalog {
-        override suspend fun allPhotos(): List<Photo> =
+    ) : MediaCatalog {
+        override suspend fun allMedia(): List<MediaItem> =
             withContext(Dispatchers.IO) {
                 if (accessLevel() == PhotoAccess.NONE) {
-                    throw CatalogUnavailableException("Photo access is not granted")
+                    throw CatalogUnavailableException("MediaItem access is not granted")
                 }
 
                 val uri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -50,19 +50,19 @@ class MediaStorePhotoCatalog
                             SELECTION,
                             MIME_TYPES.toTypedArray(),
                             null,
-                        ) ?: throw CatalogUnavailableException("Photo query returned no cursor")
+                        ) ?: throw CatalogUnavailableException("MediaItem query returned no cursor")
                     cursor.use { readAllPhotos(it) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (unavailable: CatalogUnavailableException) {
                     throw unavailable
                 } catch (error: Exception) {
-                    throw CatalogUnavailableException("Photo query failed", error)
+                    throw CatalogUnavailableException("MediaItem query failed", error)
                 }
             }
 
         override suspend fun folders(): List<Folder> =
-            allPhotos()
+            allMedia()
                 .groupBy { it.bucketId }
                 .map { (bucketId, photos) ->
                     Folder(
@@ -109,7 +109,7 @@ class MediaStorePhotoCatalog
         override fun volumeVersions(): Map<String, String> =
             mountedVolumes().associateWith { volume -> MediaStore.getVersion(context, volume) }
 
-        private fun readAllPhotos(cursor: Cursor): List<Photo> {
+        private fun readAllPhotos(cursor: Cursor): List<MediaItem> {
             val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val volumeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME)
             val displayNameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
@@ -123,12 +123,12 @@ class MediaStorePhotoCatalog
             val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
             val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
 
-            val photos = ArrayList<Photo>(cursor.count.coerceAtLeast(0))
+            val photos = ArrayList<MediaItem>(cursor.count.coerceAtLeast(0))
             while (cursor.moveToNext()) {
                 val dateTaken = cursor.getLong(dateTakenColumn)
                 val dateAdded = cursor.getLong(dateAddedColumn)
                 photos +=
-                    Photo(
+                    MediaItem(
                         id = MediaId(cursor.getLong(idColumn)),
                         volume = cursor.getString(volumeColumn) ?: MediaStore.VOLUME_EXTERNAL,
                         displayName = cursor.getString(displayNameColumn) ?: "",

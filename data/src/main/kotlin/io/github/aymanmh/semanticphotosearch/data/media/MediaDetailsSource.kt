@@ -23,7 +23,7 @@ data class MediaDetails(
 
 /**
  * Per-photo MediaStore lookups for the Viewer. This is a `:data`-only API: it is not a domain
- * port and [io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog] is unchanged.
+ * port and [io.github.aymanmh.semanticphotosearch.domain.MediaCatalog] is unchanged.
  */
 interface MediaDetailsSource {
     /** One photo's details, or null if MediaStore no longer returns it (deleted, trashed, unmounted, no longer shared). */

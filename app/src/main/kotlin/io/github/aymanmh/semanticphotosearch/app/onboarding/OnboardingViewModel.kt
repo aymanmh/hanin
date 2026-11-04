@@ -33,10 +33,10 @@ import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -92,7 +92,7 @@ class OnboardingViewModel
     constructor(
         @ApplicationContext private val context: Context,
         private val settings: SettingsRepository,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val modelFiles: ModelFilesImpl,
         private val downloadPrefs: ModelDownloadPrefs,
         private val downloadScheduler: ModelDownloadScheduler,
@@ -544,7 +544,7 @@ class OnboardingViewModel
 
         private fun persistedStep(ordinal: Int): OnboardingStep? = OnboardingStep.entries.getOrNull(ordinal)
 
-        private suspend fun selectedPhotoCount(): Int = quietly { catalog.allPhotos().size } ?: 0
+        private suspend fun selectedPhotoCount(): Int = quietly { catalog.allMedia().size } ?: 0
 
         private fun hasNotificationsPermission(): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==

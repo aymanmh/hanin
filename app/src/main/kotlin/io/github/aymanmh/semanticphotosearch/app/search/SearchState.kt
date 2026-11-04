@@ -14,16 +14,16 @@ import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
-import io.github.aymanmh.semanticphotosearch.domain.Photo
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.YearSuggestion
 
 data class ResultItem(
     val id: MediaId,
-    val photo: Photo?,
+    val photo: MediaItem?,
     val nameMatch: Boolean,
     val score: Float?,
     val dimmed: Boolean,
@@ -113,7 +113,7 @@ val IndexingBannerState.queuedText: QueuedBannerText?
 
 data class SimilarSource(
     val id: MediaId,
-    val photo: Photo?,
+    val photo: MediaItem?,
 )
 
 data class SearchUiState(
@@ -167,7 +167,7 @@ data class SearchUiState(
     val allItems: List<ResultItem> get() = nameMatches + semantic
 }
 
-internal fun foldersOf(photos: List<Photo>): List<Folder> =
+internal fun foldersOf(photos: List<MediaItem>): List<Folder> =
     photos
         .groupBy { it.bucketId }
         .map { (bucketId, bucketPhotos) ->

@@ -18,10 +18,10 @@ object IndexDiff {
      * A skipped photo whose generation changed is moved back into toIndex.
      * For photos on a volume in [rebuiltVolumes] (MediaStore version changed), an indexed photo is
      * reindexed when its catalog generation != the stored one (not only when higher).
-     * Must only be called with a successful catalog read (PhotoCatalog throws otherwise).
+     * Must only be called with a successful catalog read (MediaCatalog throws otherwise).
      */
     fun plan(
-        catalog: List<Photo>,
+        catalog: List<MediaItem>,
         excludedBucketIds: Set<Long>,
         indexed: Map<MediaId, Long>,
         skipped: Map<MediaId, SkippedPhoto>,
@@ -30,8 +30,8 @@ object IndexDiff {
         val eligible = catalog.filter { it.bucketId !in excludedBucketIds }
         val eligibleIds = eligible.mapTo(mutableSetOf()) { it.id }
 
-        val toIndex = mutableListOf<Photo>()
-        val toReindex = mutableListOf<Photo>()
+        val toIndex = mutableListOf<MediaItem>()
+        val toReindex = mutableListOf<MediaItem>()
         for (photo in eligible) {
             val indexedGeneration = indexed[photo.id]
             if (indexedGeneration != null) {
@@ -62,6 +62,6 @@ object IndexDiff {
         )
     }
 
-    private val NEWEST_FIRST: Comparator<Photo> =
-        compareByDescending<Photo> { it.dateTakenMs }.thenByDescending { it.id.value }
+    private val NEWEST_FIRST: Comparator<MediaItem> =
+        compareByDescending<MediaItem> { it.dateTakenMs }.thenByDescending { it.id.value }
 }

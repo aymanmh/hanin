@@ -265,8 +265,8 @@ private fun photo(
     bucketId: Long = 1,
     dateTakenMs: Long = id * 1_000,
     name: String = "photo_$id.jpg",
-): Photo =
-    Photo(
+): MediaItem =
+    MediaItem(
         id = MediaId(id),
         volume = "external_primary",
         displayName = name,

@@ -25,7 +25,7 @@ internal fun photo(
     dateTakenMs: Long = id * 1000,
     bucketId: Long = 1,
     volume: String = "external_primary",
-) = Photo(
+) = MediaItem(
     id = MediaId(id),
     volume = volume,
     displayName = "photo_$id.jpg",
@@ -59,7 +59,7 @@ internal fun indexedPhoto(
 internal class Environment(
     val visionTokens: Int = 70,
     val clock: FakeClock = FakeClock(1_000),
-    photos: List<Photo> = emptyList(),
+    photos: List<MediaItem> = emptyList(),
     access: PhotoAccess = PhotoAccess.FULL,
     advanceMsPerEmbed: Long = 0,
 ) {
@@ -107,7 +107,7 @@ internal class Environment(
 internal fun environment(
     visionTokens: Int = 70,
     clock: FakeClock = FakeClock(1_000),
-    photos: List<Photo> = emptyList(),
+    photos: List<MediaItem> = emptyList(),
     access: PhotoAccess = PhotoAccess.FULL,
     advanceMsPerEmbed: Long = 0,
 ): Environment =

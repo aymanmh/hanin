@@ -77,13 +77,13 @@ class MediaDetailsSourceImpl
         ): Cursor =
             try {
                 resolver.query(PHOTO_URI, projection, selection, args, null)
-                    ?: throw CatalogUnavailableException("Photo details query returned no cursor")
+                    ?: throw CatalogUnavailableException("MediaItem details query returned no cursor")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unavailable: CatalogUnavailableException) {
                 throw unavailable
             } catch (error: SecurityException) {
-                throw CatalogUnavailableException("Photo details query failed", error)
+                throw CatalogUnavailableException("MediaItem details query failed", error)
             }
 
         private fun Cursor.toDetails(): MediaDetails {

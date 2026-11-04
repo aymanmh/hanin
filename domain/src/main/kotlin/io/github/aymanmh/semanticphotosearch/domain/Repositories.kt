@@ -7,12 +7,12 @@ package io.github.aymanmh.semanticphotosearch.domain
 
 import kotlinx.coroutines.flow.Flow
 
-interface PhotoCatalog {
+interface MediaCatalog {
     /**
      * Throws [CatalogUnavailableException] on missing permission or a failed query.
      * Never returns an empty list for a failure.
      */
-    suspend fun allPhotos(): List<Photo>
+    suspend fun allMedia(): List<MediaItem>
 
     suspend fun folders(): List<Folder>
 

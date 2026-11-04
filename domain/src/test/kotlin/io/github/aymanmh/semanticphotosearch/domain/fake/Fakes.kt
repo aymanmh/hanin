@@ -23,17 +23,17 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexedPhoto
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PendingMassRemoval
-import io.github.aymanmh.semanticphotosearch.domain.Photo
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
-import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
+import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.SkippedPhoto
@@ -59,20 +59,20 @@ object FakeDescriptors {
 }
 
 class FakePhotoCatalog(
-    val photos: MutableList<Photo> = mutableListOf(),
+    val photos: MutableList<MediaItem> = mutableListOf(),
     var access: PhotoAccess = PhotoAccess.FULL,
-) : PhotoCatalog {
-    var allPhotosFailure: Throwable? = null
-    var allPhotosCalls: Int = 0
+) : MediaCatalog {
+    var allMediaFailure: Throwable? = null
+    var allMediaCalls: Int = 0
     val readImageCalls: MutableList<MediaId> = mutableListOf()
     var imageFailure: (MediaId) -> Throwable? = { null }
 
     val mounted: MutableSet<String> = mutableSetOf("external_primary")
     val versions: MutableMap<String, String> = mutableMapOf("external_primary" to "1")
 
-    override suspend fun allPhotos(): List<Photo> {
-        allPhotosCalls++
-        allPhotosFailure?.let { throw it }
+    override suspend fun allMedia(): List<MediaItem> {
+        allMediaCalls++
+        allMediaFailure?.let { throw it }
         return photos.toList()
     }
 
@@ -166,13 +166,13 @@ class FakeVectorSearch : VectorSearch {
         val cap: Int,
     )
 
-    val photos: MutableList<Photo> = mutableListOf()
+    val photos: MutableList<MediaItem> = mutableListOf()
     private val scores: MutableMap<MediaId, Float> = mutableMapOf()
     val topKCalls: MutableList<TopKCall> = mutableListOf()
     val nameMatchCalls: MutableList<NameMatchCall> = mutableListOf()
 
     fun seed(
-        photo: Photo,
+        photo: MediaItem,
         score: Float,
     ) {
         photos += photo
@@ -184,11 +184,11 @@ class FakeVectorSearch : VectorSearch {
         filters: SearchFilters,
         k: Int,
         exclude: Set<MediaId>,
-    ): List<ScoredPhoto> {
+    ): List<ScoredItem> {
         topKCalls += TopKCall(k = k, exclude = exclude, filters = filters)
         return photos
             .filter { matchesFilters(it, filters) && it.id !in exclude }
-            .map { ScoredPhoto(it.id, scores[it.id] ?: 0f) }
+            .map { ScoredItem(it.id, scores[it.id] ?: 0f) }
             .sortedByDescending { it.score }
             .take(k)
     }
@@ -209,7 +209,7 @@ class FakeVectorSearch : VectorSearch {
     }
 
     private fun matchesFilters(
-        photo: Photo,
+        photo: MediaItem,
         filters: SearchFilters,
     ): Boolean {
         if (filters.bucketIds.isNotEmpty() && photo.bucketId !in filters.bucketIds) return false

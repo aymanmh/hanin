@@ -7,7 +7,7 @@ package io.github.aymanmh.semanticphotosearch.domain
 
 /** The three timed steps of one indexed photo (`spec.md` §7, patch 5.2). */
 enum class IndexStage {
-    /** `PhotoCatalog.readImage`: read, decode, resize and JPEG encode. */
+    /** `MediaCatalog.readImage`: read, decode, resize and JPEG encode. */
     READ,
 
     /** `Embedder.embedImage`. */

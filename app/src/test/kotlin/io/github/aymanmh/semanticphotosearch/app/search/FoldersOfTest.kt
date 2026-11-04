@@ -6,7 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -23,8 +23,8 @@ class FoldersOfTest {
         assertEquals(45, folders.count { it.photoCount == 1 })
     }
 
-    private fun photo(id: Long): Photo =
-        Photo(
+    private fun photo(id: Long): MediaItem =
+        MediaItem(
             id = MediaId(id),
             volume = "external_primary",
             displayName = "photo-$id.jpg",

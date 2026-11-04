@@ -192,7 +192,7 @@ class IndexDiffTest {
         generationModified: Long = 1L,
         bucketId: Long = 1L,
         volume: String = "external_primary",
-    ) = Photo(
+    ) = MediaItem(
         id = mediaId(id),
         volume = volume,
         displayName = "photo-$id.jpg",

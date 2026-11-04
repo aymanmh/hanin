@@ -50,11 +50,11 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexReconciler
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
 import io.github.aymanmh.semanticphotosearch.domain.ScoringConfigProvider
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
@@ -114,7 +114,7 @@ abstract class StorageModule {
 
     @Binds
     @Singleton
-    abstract fun bindPhotoCatalog(impl: MediaStorePhotoCatalog): PhotoCatalog
+    abstract fun bindPhotoCatalog(impl: MediaStorePhotoCatalog): MediaCatalog
 
     @Binds
     @Singleton

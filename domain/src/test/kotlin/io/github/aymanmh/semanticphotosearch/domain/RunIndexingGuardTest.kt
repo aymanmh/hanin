@@ -23,7 +23,7 @@ class RunIndexingGuardTest {
             val env = environment(photos = listOf(photo(1)))
             env.seedIndexed(indexedPhoto(1))
             env.seedMatchingMetadata()
-            env.catalog.allPhotosFailure = CatalogUnavailableException("catalog failed")
+            env.catalog.allMediaFailure = CatalogUnavailableException("catalog failed")
 
             val last = env.runForTest().last()
 

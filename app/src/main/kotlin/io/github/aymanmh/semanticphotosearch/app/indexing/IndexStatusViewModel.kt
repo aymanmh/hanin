@@ -13,9 +13,9 @@ import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.mostImportantPause
@@ -62,7 +62,7 @@ class IndexStatusViewModel
     constructor(
         private val coordinator: IndexingCoordinator,
         private val runner: IndexingRunner,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
         private val failureLog: FailureLog,
         private val searchableCount: SearchableCount,
@@ -83,7 +83,7 @@ class IndexStatusViewModel
                     if (access == PhotoAccess.NONE) {
                         null
                     } else {
-                        quietly { catalog.allPhotos() }
+                        quietly { catalog.allMedia() }
                     }
                 val indexed = if (photos == null) 0 else quietly { searchableCount(photos) } ?: 0
                 val rows = quietly { vectorIndex.count() } ?: 0

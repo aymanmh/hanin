@@ -7,8 +7,8 @@ package io.github.aymanmh.semanticphotosearch.app.search
 
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.Photo
-import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
+import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
 import io.github.aymanmh.semanticphotosearch.domain.YearSuggestion
@@ -214,7 +214,7 @@ class SearchReducerTest {
         val result =
             SearchResult(
                 nameMatches = listOf(MediaId(1), MediaId(2)),
-                semantic = listOf(ScoredPhoto(MediaId(2), 0.9f), ScoredPhoto(MediaId(1), 0.5f)),
+                semantic = listOf(ScoredItem(MediaId(2), 0.9f), ScoredItem(MediaId(1), 0.5f)),
                 dividerIndex = null,
                 yearSuggestion = null,
                 indexedFraction = 1f,
@@ -236,7 +236,7 @@ class SearchReducerTest {
         val result =
             SearchResult(
                 nameMatches = listOf(MediaId(1)),
-                semantic = listOf(ScoredPhoto(MediaId(2), 0.9f)),
+                semantic = listOf(ScoredItem(MediaId(2), 0.9f)),
                 dividerIndex = null,
                 yearSuggestion = null,
                 indexedFraction = 1f,
@@ -286,7 +286,7 @@ class SearchReducerTest {
         id: Long,
         volume: String = "external_primary",
         bucketId: Long = 1,
-    ) = Photo(
+    ) = MediaItem(
         id = MediaId(id),
         volume = volume,
         displayName = "photo_$id.jpg",

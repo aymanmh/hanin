@@ -126,7 +126,7 @@ class IndexMismatchException(
 class RunIndexing
     @Inject
     constructor(
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val vectorIndex: VectorIndex,
         private val failureLog: FailureLog,
         private val engine: ModelEngine,
@@ -140,14 +140,14 @@ class RunIndexing
     ) {
         /** All eligible photos (catalog minus exclusions), for the size-based charging gate. */
         suspend fun eligibleCount(): Int {
-            val photos = catalog.allPhotos()
+            val photos = catalog.allMedia()
             val excluded = settings.settings.first().excludedBucketIds
             return photos.count { it.bucketId !in excluded }
         }
 
         /** Catalog read + diff, no writes: size of toIndex + toReindex. Throws CatalogUnavailableException. Used for the > 500 escalation. */
         suspend fun pendingCount(): Int {
-            val photos = catalog.allPhotos()
+            val photos = catalog.allMedia()
             val appSettings = settings.settings.first()
             val plan =
                 IndexDiff.plan(
@@ -196,7 +196,7 @@ class RunIndexing
 
                 val photos =
                     try {
-                        catalog.allPhotos()
+                        catalog.allMedia()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -548,7 +548,7 @@ class RunIndexing
         }
 
         private suspend fun recordFailure(
-            photo: Photo,
+            photo: MediaItem,
             reason: FailureReason,
         ): Int {
             failureLog.recordFailure(photo.id, photo.generationModified, reason)

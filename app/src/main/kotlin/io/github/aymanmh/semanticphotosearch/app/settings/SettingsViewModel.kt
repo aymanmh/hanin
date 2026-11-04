@@ -23,11 +23,11 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
@@ -85,7 +85,7 @@ class SettingsViewModel
     constructor(
         @ApplicationContext private val context: Context,
         private val settings: SettingsRepository,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val modelFiles: ModelFilesImpl,
         private val modelEngine: ModelEngine,
         private val downloads: ModelDownloadScheduler,
@@ -113,7 +113,7 @@ class SettingsViewModel
         fun refresh() {
             scope.launch {
                 val access = catalog.accessLevel()
-                val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allPhotos() }.orEmpty()
+                val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allMedia() }.orEmpty()
                 val selected = if (access == PhotoAccess.PARTIAL) photos.size else 0
                 val folders = if (access == PhotoAccess.NONE) emptyList() else foldersOf(photos)
                 val sizes = withContext(Dispatchers.IO) { storageSizes() }

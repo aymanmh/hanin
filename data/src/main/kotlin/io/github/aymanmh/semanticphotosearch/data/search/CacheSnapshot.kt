@@ -9,7 +9,7 @@ import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.FileNameMatcher
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
+import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 
 const val EMBEDDING_DIMS = 768
@@ -39,13 +39,13 @@ class CacheSnapshot private constructor(
         filters: SearchFilters,
         k: Int,
         exclude: Set<MediaId> = emptySet(),
-    ): List<ScoredPhoto> {
+    ): List<ScoredItem> {
         if (k <= 0 || size == 0) return emptyList()
         require(query.dims == dims) {
             "Query dimensions differ: ${query.dims} and $dims"
         }
         val excluded = exclude.mapTo(HashSet()) { it.value }
-        val scored = ArrayList<ScoredPhoto>(size)
+        val scored = ArrayList<ScoredItem>(size)
         val queryValues = query.values
         for (index in 0 until size) {
             if (!matchesFilters(index, filters)) continue
@@ -55,7 +55,7 @@ class CacheSnapshot private constructor(
             for (dimension in 0 until dims) {
                 score += queryValues[dimension] * vectors[offset + dimension]
             }
-            scored += ScoredPhoto(MediaId(ids[index]), score)
+            scored += ScoredItem(MediaId(ids[index]), score)
         }
         scored.sortByDescending { it.score }
         return if (k >= scored.size) scored else scored.subList(0, k).toList()

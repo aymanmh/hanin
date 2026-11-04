@@ -28,7 +28,7 @@ enum class Engine {
     INDEXER,
 }
 
-data class Photo(
+data class MediaItem(
     val id: MediaId,
     val volume: String, // MediaStore volume name; generation counters are per volume
     val displayName: String,

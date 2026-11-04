@@ -322,7 +322,7 @@ class RunIndexingTest {
 
             assertEquals(IndexPhase.ABORTED, last.phase)
             assertEquals(AbortReason.MODEL_MISSING, last.abort)
-            assertEquals(0, env.catalog.allPhotosCalls)
+            assertEquals(0, env.catalog.allMediaCalls)
         }
 
     @Test
@@ -334,7 +334,7 @@ class RunIndexingTest {
 
             assertEquals(IndexPhase.ABORTED, last.phase)
             assertEquals(AbortReason.NO_PERMISSION, last.abort)
-            assertEquals(0, env.catalog.allPhotosCalls)
+            assertEquals(0, env.catalog.allMediaCalls)
         }
 
     @Test
@@ -508,7 +508,7 @@ class RunIndexingTest {
     fun pendingCountPropagatesACatalogFailure() =
         runTest {
             val env = environment(photos = listOf(photo(1)))
-            env.catalog.allPhotosFailure = CatalogUnavailableException("catalog failed")
+            env.catalog.allMediaFailure = CatalogUnavailableException("catalog failed")
 
             val failure = runCatching { env.runIndexing.pendingCount() }.exceptionOrNull()
 

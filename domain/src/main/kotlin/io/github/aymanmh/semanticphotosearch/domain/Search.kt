@@ -27,13 +27,13 @@ sealed interface SearchInput {
 
 data class SearchResult(
     val nameMatches: List<MediaId>, // max 20, newest first, filtered
-    val semantic: List<ScoredPhoto>, // max 100, best first, name matches removed
+    val semantic: List<ScoredItem>, // max 100, best first, name matches removed
     val dividerIndex: Int?, // first index in [semantic] below the divider; null = none
     val yearSuggestion: YearSuggestion?,
     val indexedFraction: Float, // drives the "X% indexed" notice
 )
 
-data class ScoredPhoto(
+data class ScoredItem(
     val id: MediaId,
     val score: Float,
 )

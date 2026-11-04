@@ -23,9 +23,9 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CancellationException
@@ -74,7 +74,7 @@ class IndexViewModel
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val coordinator: IndexingCoordinator,
         private val vectorIndex: VectorIndex,
         private val failureLog: FailureLog,
@@ -130,7 +130,7 @@ class IndexViewModel
         fun refresh() {
             viewModelScope.launch {
                 val access = catalog.accessLevel()
-                val catalogCount = if (access == PhotoAccess.NONE) null else quietly { catalog.allPhotos().size }
+                val catalogCount = if (access == PhotoAccess.NONE) null else quietly { catalog.allMedia().size }
                 val indexed = quietly { vectorIndex.count() } ?: 0
                 val skipped = quietly { failureLog.skipped().size } ?: 0
                 val pending = quietly { runner.pendingCount() }

@@ -13,7 +13,7 @@ import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.ScoredPhoto
+import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import io.github.aymanmh.semanticphotosearch.domain.VectorSearch
@@ -71,7 +71,7 @@ class SearchCache
             filters: SearchFilters,
             k: Int,
             exclude: Set<MediaId>,
-        ): List<ScoredPhoto> = currentSnapshot().topK(query, filters, k, exclude)
+        ): List<ScoredItem> = currentSnapshot().topK(query, filters, k, exclude)
 
         override suspend fun nameMatches(
             queryWords: List<String>,

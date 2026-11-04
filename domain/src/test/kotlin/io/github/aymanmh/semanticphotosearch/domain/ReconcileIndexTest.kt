@@ -19,7 +19,7 @@ import org.junit.Test
 /** D: index ↔ MediaStore reconcile (patch 8.2). */
 class ReconcileIndexTest {
     private fun reconcile(
-        photos: List<Photo>,
+        photos: List<MediaItem>,
         indexed: List<IndexedPhoto>,
         access: PhotoAccess = PhotoAccess.FULL,
         mounted: Set<String> = setOf("external_primary"),
@@ -109,7 +109,7 @@ class ReconcileIndexTest {
 
     @Test
     fun vectorsOnAnUnmountedVolumeAreKept() {
-        // Photo 1 is exposed and mounted; photo 2 lives on an SD card that is out.
+        // MediaItem 1 is exposed and mounted; photo 2 lives on an SD card that is out.
         val (result, index) =
             reconcile(
                 photos = listOf(photo(1)),
@@ -234,7 +234,7 @@ class ReconcileIndexTest {
     @Test
     fun aFailedCatalogReadDeletesNothing() {
         val catalog = FakePhotoCatalog(mutableListOf(photo(1)))
-        catalog.allPhotosFailure = CatalogUnavailableException("boom")
+        catalog.allMediaFailure = CatalogUnavailableException("boom")
         val index = FakeVectorIndex()
         index.seed(indexedPhoto(1))
         index.seed(indexedPhoto(2))

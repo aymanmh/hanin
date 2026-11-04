@@ -10,10 +10,10 @@ import io.github.aymanmh.semanticphotosearch.data.index.AppOpenDecision
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
 import io.github.aymanmh.semanticphotosearch.domain.ModelFiles
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
-import io.github.aymanmh.semanticphotosearch.domain.PhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileResult
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
@@ -39,7 +39,7 @@ class IndexingAppStartup
         private val settings: SettingsRepository,
         private val modelFiles: ModelFiles,
         private val downloads: ModelDownloadScheduler,
-        private val catalog: PhotoCatalog,
+        private val catalog: MediaCatalog,
         private val reconcileIndex: ReconcileIndex,
         private val updateScheduler: UpdateScheduler,
     ) {

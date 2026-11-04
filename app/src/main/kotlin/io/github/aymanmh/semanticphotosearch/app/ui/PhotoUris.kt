@@ -9,7 +9,7 @@ import android.content.ContentUris
 import android.net.Uri
 import android.provider.MediaStore
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
-import io.github.aymanmh.semanticphotosearch.domain.Photo
+import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 
 /** Read-only content URI for a photo, on the given volume when it is known. */
 internal fun photoUri(
@@ -24,6 +24,6 @@ internal fun photoUri(
 
 /** Read-only content URI for a photo, on its own volume when the catalog knows it. */
 internal fun photoUri(
-    photo: Photo?,
+    photo: MediaItem?,
     id: MediaId,
 ): Uri = photoUri(photo?.volume, id)

@@ -16,14 +16,14 @@ import org.junit.Test
 /** C: the one searchable-count definition (patch 8.3). */
 class SearchableCountTest {
     private fun count(
-        photos: List<Photo>,
+        photos: List<MediaItem>,
         indexed: List<IndexedPhoto>,
         excludedBucketIds: Set<Long> = emptySet(),
         access: PhotoAccess = PhotoAccess.FULL,
         catalogFailure: Throwable? = null,
     ): Int? {
         val catalog = FakePhotoCatalog(photos.toMutableList(), access)
-        catalog.allPhotosFailure = catalogFailure
+        catalog.allMediaFailure = catalogFailure
         val index = FakeVectorIndex()
         indexed.forEach { index.seed(it) }
         val useCase =
@@ -45,7 +45,7 @@ class SearchableCountTest {
 
     @Test
     fun aVectorPendingRemovalIsNotCounted() {
-        // Photo 2 is still in the index but MediaStore no longer exposes it.
+        // MediaItem 2 is still in the index but MediaStore no longer exposes it.
         assertEquals(1, count(listOf(photo(1)), listOf(indexedPhoto(1), indexedPhoto(2))))
     }
 
@@ -97,9 +97,9 @@ class SearchableCountTest {
     @Test
     fun theLimitedAccessBannerCountFollowsTheSharedDefinition() {
         // 8.4: 15 selected, 2 of them in an excluded folder → the banner shows 13, not 15.
-        fun selected(count: Long): List<Photo> = (1L..count).map { id -> photo(id, bucketId = if (id <= 2) 20 else 10) }
+        fun selected(count: Long): List<MediaItem> = (1L..count).map { id -> photo(id, bucketId = if (id <= 2) 20 else 10) }
 
-        fun indexed(photos: List<Photo>): List<IndexedPhoto> = photos.map { indexedPhoto(it.id.value, bucketId = it.bucketId) }
+        fun indexed(photos: List<MediaItem>): List<IndexedPhoto> = photos.map { indexedPhoto(it.id.value, bucketId = it.bucketId) }
 
         val fifteen = selected(15)
         assertEquals(13, count(fifteen, indexed(fifteen), excludedBucketIds = setOf(20L)))
