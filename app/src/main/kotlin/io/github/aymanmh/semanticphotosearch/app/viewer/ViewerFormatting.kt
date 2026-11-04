@@ -58,6 +58,7 @@ enum class ViewerErrorKind {
     INDEX_QUERY,
     SHARE,
     OPEN_WITH,
+    PLAYER,
 }
 
 /**

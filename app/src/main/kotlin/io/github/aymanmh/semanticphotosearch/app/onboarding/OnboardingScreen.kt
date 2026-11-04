@@ -46,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -56,12 +57,13 @@ import io.github.aymanmh.semanticphotosearch.app.model.DownloadWaiting
 import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
+import io.github.aymanmh.semanticphotosearch.app.ui.durationText
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 
-private const val STEP_COUNT = 5
+private const val STEP_COUNT = 6
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +120,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
                 onBack = viewModel::back,
                 onNext = viewModel::next,
                 onSkip = viewModel::skipFolders,
+                onPhotosOnly = { viewModel.chooseVideos(include = false) },
                 onRequestPhotoAccess = requestPermission,
                 onOpenAppSettings = openAppSettings,
             )
@@ -155,6 +158,10 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
                         onImport = { importModel.launch(arrayOf("*/*")) },
                         onClearImportResult = viewModel::clearImportResult,
                     )
+                }
+
+                OnboardingStep.VIDEOS -> {
+                    VideosStep(state = state)
                 }
 
                 OnboardingStep.FOLDERS -> {
@@ -360,6 +367,43 @@ private fun ModelStep(
 }
 
 @Composable
+private fun VideosStep(state: OnboardingUiState) {
+    Text(stringResource(R.string.onboarding_videos_title), style = MaterialTheme.typography.headlineSmall)
+    val videosText =
+        pluralStringResource(
+            R.plurals.onboarding_videos_count,
+            state.videoCount,
+            state.videoCount,
+        )
+    val totalDuration = durationText(state.videoDurationMs)
+    val estimate = state.videoEstimate
+    if (estimate != null) {
+        Text(
+            stringResource(
+                R.string.onboarding_videos_body,
+                videosText,
+                totalDuration,
+                durationText(estimate.minMs),
+                durationText(estimate.maxMs),
+            ),
+        )
+    } else {
+        Text(
+            stringResource(
+                R.string.onboarding_videos_body_no_estimate,
+                videosText,
+                totalDuration,
+            ),
+        )
+    }
+    Text(
+        stringResource(R.string.onboarding_videos_later),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
 private fun FoldersStep(
     state: OnboardingUiState,
     onToggle: (Long) -> Unit,
@@ -379,7 +423,13 @@ private fun FoldersStep(
                         Text(folder.name.ifBlank { stringResource(R.string.onboarding_folders_unnamed) })
                     },
                     supportingContent = {
-                        Text(stringResource(R.string.search_folders_count, folder.photoCount))
+                        Text(
+                            if (state.indexVideos) {
+                                stringResource(R.string.search_folders_counts, folder.photoCount, folder.videoCount)
+                            } else {
+                                stringResource(R.string.search_folders_count, folder.photoCount)
+                            },
+                        )
                     },
                     trailingContent = {
                         Checkbox(
@@ -460,6 +510,7 @@ private fun OnboardingActions(
     onBack: () -> Unit,
     onNext: () -> Unit,
     onSkip: () -> Unit,
+    onPhotosOnly: () -> Unit,
     onRequestPhotoAccess: () -> Unit,
     onOpenAppSettings: () -> Unit,
 ) {
@@ -488,6 +539,11 @@ private fun OnboardingActions(
                 Text(stringResource(R.string.onboarding_skip))
             }
         }
+        if (state.step == OnboardingStep.VIDEOS) {
+            TextButton(onClick = onPhotosOnly) {
+                Text(stringResource(R.string.onboarding_videos_photos_only))
+            }
+        }
         Button(
             onClick =
                 when {
@@ -500,7 +556,7 @@ private fun OnboardingActions(
                 when (state.step) {
                     OnboardingStep.PHOTOS -> true
                     OnboardingStep.MODEL -> state.modelStatus == ModelStatus.READY
-                    OnboardingStep.NOTIFICATIONS, OnboardingStep.FOLDERS -> true
+                    OnboardingStep.VIDEOS, OnboardingStep.NOTIFICATIONS, OnboardingStep.FOLDERS -> true
                     OnboardingStep.START -> !state.starting && state.modelStatus == ModelStatus.READY && state.access != PhotoAccess.NONE
                 },
         ) {
@@ -521,6 +577,10 @@ private fun OnboardingActions(
 
                         state.step == OnboardingStep.START -> {
                             R.string.onboarding_start
+                        }
+
+                        state.step == OnboardingStep.VIDEOS -> {
+                            R.string.onboarding_videos_include
                         }
 
                         else -> {

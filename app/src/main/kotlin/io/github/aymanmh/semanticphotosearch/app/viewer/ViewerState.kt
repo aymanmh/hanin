@@ -13,25 +13,31 @@ import io.github.aymanmh.semanticphotosearch.domain.MediaId
 data class ViewerUiState(
     /** The snapshot token this state belongs to; -1 until [ViewerViewModel.start] ran. */
     val routeToken: Long = -1,
-    val snapshot: List<MediaId> = emptyList(),
-    val visible: List<MediaId> = emptyList(),
+    val snapshot: List<ViewerItem> = emptyList(),
+    val visible: List<ViewerItem> = emptyList(),
     val missing: Set<MediaId> = emptySet(),
     /** IDs whose image failed to load; kept across existence checks so they keep their placeholder. */
     val loadFailed: Set<MediaId> = emptySet(),
-    val currentId: MediaId? = null,
+    val currentItem: ViewerItem? = null,
     val currentIndex: Int = 0,
     val initialized: Boolean = false,
-    /** True/false once `VectorIndex.get` was checked for [currentId]; null while checking. */
+    /** True/false once the index was checked for [currentItem]; null while checking. */
     val currentIndexed: Boolean? = null,
     val infoOpen: Boolean = false,
     val infoLoading: Boolean = false,
     val info: ViewerInfo? = null,
-)
+) {
+    val currentId: MediaId? get() = currentItem?.id
+}
 
 data class ViewerInfo(
     val details: MediaDetails,
     val index: ViewerIndexInfo?,
     val runtimeVersion: String,
+    /** A video's opened moment (the matching frame, or 0 for a name match); null for photos. */
+    val openedAtMs: Long? = null,
+    /** A video's kept frame count; null for photos or when the video is not indexed. */
+    val framesIndexed: Int? = null,
 )
 
 data class ViewerIndexInfo(

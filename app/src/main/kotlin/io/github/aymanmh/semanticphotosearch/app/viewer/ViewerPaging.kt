@@ -8,8 +8,8 @@ package io.github.aymanmh.semanticphotosearch.app.viewer
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 
 /**
- * The Viewer's pure paging rules (U-VIEW 1–5). The pager works on a snapshot of the result list
- * taken when the Viewer opened; the IDs known to be missing are removed from what it shows.
+ * The Viewer's pure paging rules (U-VIEW 1–5, 9, 10). The pager works on a snapshot of the result
+ * list taken when the Viewer opened; the items known to be missing are removed from what it shows.
  */
 object ViewerPaging {
     /**
@@ -18,39 +18,39 @@ object ViewerPaging {
      * must be unique.
      */
     fun visible(
-        snapshot: List<MediaId>,
+        snapshot: List<ViewerItem>,
         missing: Set<MediaId>,
         keep: MediaId?,
-    ): List<MediaId> = snapshot.filter { it !in missing || it == keep }.distinct()
+    ): List<ViewerItem> = snapshot.filter { it.id !in missing || it.id == keep }.distinctBy { it.id }
 
     /**
      * Index in [visible] to show: [target] if present, else the next id after it in snapshot order,
      * else the previous one; null if [visible] is empty.
      */
     fun indexFor(
-        snapshot: List<MediaId>,
-        visible: List<MediaId>,
+        snapshot: List<ViewerItem>,
+        visible: List<ViewerItem>,
         target: MediaId,
     ): Int? {
         if (visible.isEmpty()) return null
 
-        val direct = visible.indexOf(target)
+        val direct = visible.indexOfFirst { it.id == target }
         if (direct >= 0) return direct
 
-        val targetPosition = snapshot.indexOf(target)
+        val targetPosition = snapshot.indexOfFirst { it.id == target }
         if (targetPosition < 0) return null
 
-        val visibleIds = visible.toSet()
+        val visibleIds = visible.mapTo(HashSet()) { it.id }
         val next =
             snapshot
                 .subList(targetPosition + 1, snapshot.size)
-                .firstOrNull { it in visibleIds }
-        if (next != null) return visible.indexOf(next)
+                .firstOrNull { it.id in visibleIds }
+        if (next != null) return visible.indexOfFirst { it.id == next.id }
 
         val previous =
             snapshot
                 .subList(0, targetPosition)
-                .lastOrNull { it in visibleIds }
-        return previous?.let { visible.indexOf(it) }
+                .lastOrNull { it.id in visibleIds }
+        return previous?.let { item -> visible.indexOfFirst { it.id == item.id } }
     }
 }

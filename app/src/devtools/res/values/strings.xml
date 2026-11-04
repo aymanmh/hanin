@@ -155,5 +155,4 @@
     <string name="storage_query_time">Query: %1$d ms (%2$d results)</string>
     <string name="storage_top_score">Top score: %1$.4f</string>
     <string name="storage_error">Storage error: %1$s</string>
-    <string name="devtools_index_videos">Index videos</string>
 </resources>

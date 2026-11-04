@@ -189,7 +189,6 @@ fun DevToolsScreen(onBack: () -> Unit) {
                 onRequestPermissions = requestPhotoAccess,
                 onSetTrigger = indexViewModel::setTrigger,
                 onSetBackendMode = indexViewModel::setBackendMode,
-                onSetIndexVideos = indexViewModel::setIndexVideos,
                 onStartService = indexViewModel::startService,
                 onPause = indexViewModel::pause,
                 onResume = indexViewModel::resume,
@@ -530,7 +529,6 @@ private fun IndexPanel(
     onRequestPermissions: () -> Unit,
     onSetTrigger: (IndexTrigger) -> Unit,
     onSetBackendMode: (BackendMode) -> Unit,
-    onSetIndexVideos: (Boolean) -> Unit,
     onStartService: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -591,12 +589,6 @@ private fun IndexPanel(
             label = { Text(stringResource(R.string.devtools_cpu)) },
         )
     }
-
-    FilterChip(
-        selected = state.indexVideos,
-        onClick = { onSetIndexVideos(!state.indexVideos) },
-        label = { Text(stringResource(R.string.devtools_index_videos)) },
-    )
 
     Text(stringResource(R.string.devtools_index_trigger), style = MaterialTheme.typography.titleSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

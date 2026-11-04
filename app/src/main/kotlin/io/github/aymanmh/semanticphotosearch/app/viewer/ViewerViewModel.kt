@@ -8,10 +8,12 @@ package io.github.aymanmh.semanticphotosearch.app.viewer
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.aymanmh.semanticphotosearch.app.search.SearchActions
+import io.github.aymanmh.semanticphotosearch.app.search.findSimilarInput
 import io.github.aymanmh.semanticphotosearch.data.media.MediaDetails
 import io.github.aymanmh.semanticphotosearch.data.media.MediaDetailsSource
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CancellationException
@@ -46,6 +48,7 @@ class ViewerViewModel
 
         private var startedToken: Long? = null
         private var startId = MediaId(0)
+        private var fallbackJob: Job? = null
         private var refreshJob: Job? = null
         private var infoJob: Job? = null
         private val indexedCache = mutableMapOf<MediaId, Boolean>()
@@ -59,15 +62,30 @@ class ViewerViewModel
             if (startedToken == snapshotToken && this.startId == startId) return
             startedToken = snapshotToken
             this.startId = startId
+            fallbackJob?.cancel()
             refreshJob?.cancel()
             infoJob?.cancel()
             indexJobs.values.forEach { it.cancel() }
             indexedCache.clear()
             indexJobs.clear()
             val stored = snapshots.get(snapshotToken)
-            val snapshot = if (stored.isNullOrEmpty()) listOf(startId) else stored
-            mutableState.value = ViewerUiState(routeToken = snapshotToken, snapshot = snapshot)
-            refreshOnResume()
+            if (!stored.isNullOrEmpty()) {
+                mutableState.value = ViewerUiState(routeToken = snapshotToken, snapshot = stored)
+                refreshOnResume()
+            } else {
+                // Process death: the snapshot is gone. The one item in the nav key is rebuilt from
+                // MediaStore, which also tells the Viewer whether it is a photo or a video.
+                mutableState.value = ViewerUiState(routeToken = snapshotToken)
+                fallbackJob =
+                    scope.launch {
+                        val kind = quietly { detailsSource.details(startId)?.kind } ?: MediaKind.PHOTO
+                        if (startedToken != snapshotToken) return@launch
+                        mutableState.update {
+                            it.copy(snapshot = listOf(ViewerItem(id = startId, kind = kind)))
+                        }
+                        refreshOnResume()
+                    }
+            }
         }
 
         /** Checks the snapshot again on open and on every return to the foreground (D-10). */
@@ -76,33 +94,31 @@ class ViewerViewModel
             val snapshot = mutableState.value.snapshot
             if (snapshot.isEmpty()) return
             refreshJob?.cancel()
-            refreshJob =
-                scope.launch {
-                    refresh(snapshot)
-                }
+            refreshJob = scope.launch { refresh(snapshot) }
         }
 
         /** The pager settled on [id]; drop any other placeholder page and keep this one on screen. */
         fun onPageSettled(id: MediaId) {
             val current = mutableState.value
-            if (current.currentId == id) {
-                ensureIndexed(id)
+            val item = current.visible.firstOrNull { it.id == id } ?: current.snapshot.firstOrNull { it.id == id }
+            if (current.currentItem?.id == id) {
+                item?.let(::ensureIndexed)
                 return
             }
 
             val keep = id.takeIf { it in current.missing }
             val visible = ViewerPaging.visible(current.snapshot, current.missing, keep)
             val index = ViewerPaging.indexFor(current.snapshot, visible, id) ?: visible.indices.firstOrNull()
-            val currentId = index?.let { visible[it] }
+            val currentItem = index?.let { visible[it] }
             mutableState.update {
                 it.copy(
                     visible = visible,
-                    currentId = currentId,
+                    currentItem = currentItem,
                     currentIndex = index ?: 0,
-                    currentIndexed = currentId?.let { photoId -> indexedCache[photoId] },
+                    currentIndexed = currentItem?.id?.let(indexedCache::get),
                 )
             }
-            currentId?.let { ensureIndexed(it) }
+            currentItem?.let(::ensureIndexed)
         }
 
         fun onImageError(
@@ -110,17 +126,25 @@ class ViewerViewModel
             throwable: Throwable,
         ) {
             Timber.w(viewerErrorLine(ViewerErrorKind.LOAD, id, throwable))
-            if (id in mutableState.value.loadFailed) return
+            markMissing(id)
+        }
+
+        /** A player error shows the placeholder page after exactly one safe log line (U-VIEW 12). */
+        fun onPlayerError(
+            id: MediaId,
+            throwable: Throwable,
+        ) {
+            Timber.w(viewerErrorLine(ViewerErrorKind.PLAYER, id, throwable))
+            markMissing(id)
+        }
+
+        fun markMissing(id: MediaId) {
             mutableState.update {
                 it.copy(
                     loadFailed = it.loadFailed + id,
                     missing = it.missing + id,
                 )
             }
-        }
-
-        fun markMissing(id: MediaId) {
-            mutableState.update { it.copy(missing = it.missing + id) }
         }
 
         fun openInfo(id: MediaId) {
@@ -141,17 +165,35 @@ class ViewerViewModel
                             }
                             return@launch
                         }
-                        val vector = vectorIndex.get(id)
+                        val item = mutableState.value.snapshot.firstOrNull { it.id == id }
+                        val kind = item?.kind ?: details.kind
                         val metadata = vectorIndex.metadata()
                         val tokens = settings.settings.first().visionTokens
                         val descriptor = embedderFactory.descriptorFor(tokens)
+                        val photoVector = if (kind == MediaKind.PHOTO) vectorIndex.get(id) else null
+                        val video = if (kind == MediaKind.VIDEO) vectorIndex.getVideo(id) else null
+                        val openedFrame =
+                            if (kind == MediaKind.VIDEO) {
+                                vectorIndex.frame(id, item?.frameMs ?: 0L)
+                            } else {
+                                null
+                            }
+                        val indexed =
+                            when (kind) {
+                                MediaKind.PHOTO -> photoVector != null
+                                MediaKind.VIDEO -> video != null
+                            }
+                        val backend =
+                            photoVector?.backend
+                                ?: openedFrame?.backend
+                                ?: video?.frames?.firstOrNull()?.backend
                         val indexInfo =
-                            if (vector != null && metadata != null) {
+                            if (indexed && metadata != null && backend != null) {
                                 ViewerIndexInfo(
                                     modelId = metadata.modelId,
                                     quantization = metadata.quantization,
                                     visionTokens = metadata.visionTokens,
-                                    backend = vector.backend,
+                                    backend = backend,
                                 )
                             } else {
                                 null
@@ -161,6 +203,8 @@ class ViewerViewModel
                                 details = details,
                                 index = indexInfo,
                                 runtimeVersion = descriptor.runtimeVersion,
+                                openedAtMs = if (kind == MediaKind.VIDEO) item?.frameMs ?: 0L else null,
+                                framesIndexed = if (kind == MediaKind.VIDEO) video?.frames?.size else null,
                             )
                         mutableState.update {
                             if (it.currentId != id) it else it.copy(info = info, infoLoading = false)
@@ -192,18 +236,26 @@ class ViewerViewModel
                 null
             }
 
-        fun startFindSimilar(id: MediaId) {
-            searchActions.requestFindSimilar(id)
+        /**
+         * The Viewer's "find similar": the opened frame for a video, the stored vector for a photo.
+         * A video without a matching moment (opened from a name match) has the action disabled and
+         * is never sent as `Similar(video, null)` (U-VIEW 13).
+         */
+        fun startFindSimilar(item: ViewerItem) {
+            val input =
+                findSimilarInput(item.kind, item.id, item.frameMs, mutableState.value.currentIndexed == true)
+                    ?: return
+            searchActions.requestFindSimilar(input.source, item.kind, input.frameMs)
         }
 
         override fun onCleared() {
             scope.cancel()
         }
 
-        private suspend fun refresh(snapshot: List<MediaId>) {
+        private suspend fun refresh(snapshot: List<ViewerItem>) {
             val existing =
                 try {
-                    detailsSource.existing(snapshot)
+                    detailsSource.existing(snapshot.map { it.id })
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (throwable: Exception) {
@@ -213,66 +265,69 @@ class ViewerViewModel
                 }
 
             val before = mutableState.value
-            val gone = snapshot.filterNot { it in existing }.toSet()
-            val missing = gone + before.loadFailed.filter { it in snapshot }
+            val gone = snapshot.map { it.id }.filterNot { it in existing }.toSet()
+            val missing = gone + before.loadFailed.filter { item -> snapshot.any { it.id == item } }
             val keep = if (before.initialized) before.currentId?.takeIf { it in missing } else null
             val visible = ViewerPaging.visible(snapshot, missing, keep)
             val target = if (before.initialized) before.currentId ?: startId else startId
             val index = ViewerPaging.indexFor(snapshot, visible, target) ?: visible.indices.firstOrNull()
-            val currentId = index?.let { visible[it] }
+            val currentItem = index?.let { visible[it] }
             mutableState.update {
                 it.copy(
                     visible = visible,
                     missing = missing,
-                    currentId = currentId,
+                    currentItem = currentItem,
                     currentIndex = index ?: 0,
                     initialized = true,
-                    currentIndexed = currentId?.let { photoId -> indexedCache[photoId] },
+                    currentIndexed = currentItem?.id?.let(indexedCache::get),
                 )
             }
-            currentId?.let { ensureIndexed(it) }
+            currentItem?.let(::ensureIndexed)
         }
 
         /** An existence check that failed leaves the list as it was (or the whole snapshot on open). */
-        private fun showUncheckedSnapshot(snapshot: List<MediaId>) {
+        private fun showUncheckedSnapshot(snapshot: List<ViewerItem>) {
             val current = mutableState.value
             if (current.initialized) return
 
             val index = ViewerPaging.indexFor(snapshot, snapshot, startId) ?: snapshot.indices.firstOrNull()
-            val currentId = index?.let { snapshot[it] }
+            val currentItem = index?.let { snapshot[it] }
             mutableState.update {
                 it.copy(
                     visible = snapshot,
-                    currentId = currentId,
+                    currentItem = currentItem,
                     currentIndex = index ?: 0,
                     initialized = true,
-                    currentIndexed = currentId?.let { photoId -> indexedCache[photoId] },
+                    currentIndexed = currentItem?.id?.let(indexedCache::get),
                 )
             }
-            currentId?.let { ensureIndexed(it) }
+            currentItem?.let(::ensureIndexed)
         }
 
-        private fun ensureIndexed(id: MediaId) {
-            val cached = indexedCache[id]
+        private fun ensureIndexed(item: ViewerItem) {
+            val cached = indexedCache[item.id]
             if (cached != null) {
-                showIndexed(id, cached)
+                showIndexed(item.id, cached)
                 return
             }
-            if (indexJobs[id]?.isActive == true) return
+            if (indexJobs[item.id]?.isActive == true) return
 
-            indexJobs[id] =
+            indexJobs[item.id] =
                 scope.launch {
                     val indexed =
                         try {
-                            vectorIndex.get(id) != null
+                            when (item.kind) {
+                                MediaKind.PHOTO -> vectorIndex.get(item.id) != null
+                                MediaKind.VIDEO -> vectorIndex.getVideo(item.id) != null
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (throwable: Exception) {
-                            Timber.w(viewerErrorLine(ViewerErrorKind.INDEX_QUERY, id, throwable))
+                            Timber.w(viewerErrorLine(ViewerErrorKind.INDEX_QUERY, item.id, throwable))
                             false
                         }
-                    indexedCache[id] = indexed
-                    showIndexed(id, indexed)
+                    indexedCache[item.id] = indexed
+                    showIndexed(item.id, indexed)
                 }
         }
 
@@ -286,4 +341,13 @@ class ViewerViewModel
         }
 
         private fun currentOrStart(): MediaId = mutableState.value.currentId ?: startId
+
+        private suspend fun <T> quietly(block: suspend () -> T): T? =
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
     }

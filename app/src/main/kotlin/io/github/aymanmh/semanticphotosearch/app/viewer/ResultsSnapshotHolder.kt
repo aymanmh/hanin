@@ -5,13 +5,12 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.viewer
 
-import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * In-memory snapshot of the result list a Viewer was opened from. Only the latest snapshot is
- * kept; it is gone after process death, and the Viewer falls back to the photo in its nav key.
+ * kept; it is gone after process death, and the Viewer falls back to the item in its nav key.
  */
 @Singleton
 class ResultsSnapshotHolder
@@ -19,16 +18,16 @@ class ResultsSnapshotHolder
     constructor() {
         private var nextToken = 0L
         private var token = -1L
-        private var ids: List<MediaId> = emptyList()
+        private var items: List<ViewerItem> = emptyList()
 
         @Synchronized
-        fun put(ids: List<MediaId>): Long {
+        fun put(items: List<ViewerItem>): Long {
             nextToken += 1
             token = nextToken
-            this.ids = ids.toList()
+            this.items = items.toList()
             return token
         }
 
         @Synchronized
-        fun get(token: Long): List<MediaId>? = if (token == this.token) ids else null
+        fun get(token: Long): List<ViewerItem>? = if (token == this.token) items else null
     }

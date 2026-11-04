@@ -132,6 +132,9 @@ class FakeVectorIndex : VectorIndex {
     /** Invoked at the start of [resetFor]; lets a test observe the surrounding state. */
     var onResetFor: (() -> Unit)? = null
 
+    /** Invoked at the start of [deleteAllVideos]; lets a test observe the surrounding state. */
+    var onDeleteAllVideos: (() -> Unit)? = null
+
     fun seed(photo: IndexedPhoto) {
         rows[photo.id] = photo
     }
@@ -204,6 +207,8 @@ class FakeVectorIndex : VectorIndex {
     override suspend fun frameCount(): Int = videoRows.values.sumOf { it.frames.size }
 
     override suspend fun deleteAllVideos() {
+        onDeleteAllVideos?.invoke()
+        events?.add("deleteAllVideos")
         deleteAllVideosCalls++
         videoRows.clear()
         changesFlow.tryEmit(Unit)
@@ -640,11 +645,15 @@ class FakeSettingsRepository(
     private val mutableSettings = MutableStateFlow(initial)
     override val settings: Flow<AppSettings> = mutableSettings
 
+    /** Optional shared event log used to assert use-case ordering (U-VSET). */
+    var events: MutableList<String>? = null
+
     fun set(value: AppSettings) {
         mutableSettings.value = value
     }
 
     override suspend fun update(transform: (AppSettings) -> AppSettings) {
+        events?.add("settings")
         mutableSettings.update(transform)
     }
 }

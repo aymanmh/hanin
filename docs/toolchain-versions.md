@@ -33,7 +33,7 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 | OkHttp | 5.5.1 |
 | Coil 3 | 3.6.2 |
 | Telephoto | 0.19.0 |
-| Media3 (`media3-exoplayer`, `media3-ui`; `:app` only) | **1.11.1** (stable, 2026-10-26; rev. 4.0). Added to `gradle/libs.versions.toml` by slice 13, not before; re-check the latest stable at that slice |
+| Media3 (`media3-exoplayer`, `media3-ui`; `:app` only) | **1.11.1** (stable, 2026-10-26; rev. 4.0). Added to `gradle/libs.versions.toml` by slice 13 on 2026-11-04 after re-checking the latest stable release. Requires minSdk 24 (the app is 33) and no compileSdk, AGP or Kotlin change |
 | Timber | 5.0.1 |
 | LiteRT-LM | **0.18.1** (2026-10-20; fixes an EmbeddingGemma 2 ABI issue) |
 | Spotless plugin / ktlint | 8.10.4 / 1.8.0 |
@@ -68,6 +68,7 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 ```toml
 # gradle/libs.versions.toml
 # Versions checked 2026-10-22 against Maven Central, developer.android.com and GitHub releases.
+# Media3 re-checked 2026-11-04 (slice 13): latest stable is still 1.11.1.
 # Latest stable only (no alpha/beta/RC). Update manually; see toolchain-versions.md.
 
 [versions]
@@ -102,7 +103,7 @@ serialization = "1.11.0"
 okhttp = "5.5.1"
 coil = "3.6.2"
 telephoto = "0.19.0"
-media3 = "1.11.1"             # rev. 4.0, slice 13 adds it to the real catalog; :app only (video player)
+media3 = "1.11.1"             # latest stable re-checked 2026-11-04; added by slice 13; :app only (video player)
 timber = "5.0.1"
 litertlm = "0.18.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
 

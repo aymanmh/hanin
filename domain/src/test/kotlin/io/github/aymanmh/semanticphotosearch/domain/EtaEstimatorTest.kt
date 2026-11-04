@@ -98,6 +98,36 @@ class EtaEstimatorTest {
     }
 
     @Test
+    fun uEta8TheVideoEstimateIsWorkUnitsTimesPointNineSecondsAsARange() {
+        // 100 one-minute videos = 12 frames each = 1,200 work units. 1,200 × 0.9 s = 18 min;
+        // the range goes up to 2x, i.e. 36 min.
+        val videos =
+            List(100) { index ->
+                MediaItem(
+                    id = MediaId(index + 1L),
+                    kind = MediaKind.VIDEO,
+                    volume = "external_primary",
+                    displayName = "video_$index.mp4",
+                    bucketId = 1L,
+                    bucketName = "Camera",
+                    dateTakenMs = index.toLong(),
+                    generationModified = 1L,
+                    mimeType = "video/mp4",
+                    sizeBytes = 1_000L,
+                    width = 1920,
+                    height = 1080,
+                    durationMs = 60_000L,
+                )
+            }
+
+        assertEquals(
+            Eta.Range(minMs = 1_080_000L, maxMs = 2_160_000L),
+            VideoIndexEstimate.range(videos),
+        )
+        assertEquals(Eta.Range(minMs = 0L, maxMs = 0L), VideoIndexEstimate.range(emptyList()))
+    }
+
+    @Test
     fun latestAtZeroIsUnknownWhenEnoughPhotosAreMeasured() {
         val samples =
             listOf(

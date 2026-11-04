@@ -72,6 +72,7 @@
     <string name="search_folders_title">Folders</string>
     <string name="search_folders_all">All folders</string>
     <string name="search_folders_count">%1$d photos</string>
+    <string name="search_folders_counts">%1$d photos · %2$d videos</string>
     <string name="search_year_chip">Filter to %1$d?</string>
     <string name="date_picker_apply">Apply</string>
     <string name="date_picker_cancel">Cancel</string>
@@ -185,6 +186,9 @@
     <string name="viewer_info_runtime">Runtime in use</string>
     <string name="viewer_info_runtime_value">LiteRT-LM %1$s</string>
     <string name="viewer_info_not_indexed">Not indexed yet</string>
+    <string name="viewer_info_duration">Duration</string>
+    <string name="viewer_info_opened_at">Opened at</string>
+    <string name="viewer_info_frames_indexed">Frames indexed</string>
 
     <string name="onboarding_title">Set up Semantic Photo Search</string>
     <string name="onboarding_step">Step %1$d of %2$d</string>
@@ -195,9 +199,9 @@
     <string name="onboarding_import_dismiss">Dismiss</string>
 
     <string name="onboarding_photos_title">Photo access</string>
-    <string name="onboarding_photos_body">Semantic Photo Search reads your photos to build a search index on this device. It never changes, moves or deletes them.</string>
+    <string name="onboarding_photos_body">Semantic Photo Search reads your photos and videos to build a search index on this device. It never changes, moves or deletes them.</string>
     <string name="onboarding_photos_full">Full photo access is granted.</string>
-    <string name="onboarding_photos_partial">Selected photos only. You can select more at any time.</string>
+    <string name="onboarding_photos_partial">Selected photos and videos only. You can select more at any time.</string>
     <string name="onboarding_photos_none">Photo access is needed to index and search your photos.</string>
     <string name="onboarding_photos_grant">Allow photo access</string>
     <string name="onboarding_photos_select_more">Select more photos</string>
@@ -237,6 +241,17 @@
     <string name="onboarding_folders_empty">No folders to show.</string>
     <string name="onboarding_folders_unnamed">Unnamed folder</string>
 
+    <string name="onboarding_videos_title">Search your videos too?</string>
+    <plurals name="onboarding_videos_count">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+    <string name="onboarding_videos_body">You have %1$s (%2$s in total). Indexing them adds about %3$s–%4$s to the first index.</string>
+    <string name="onboarding_videos_body_no_estimate">You have %1$s (%2$s in total).</string>
+    <string name="onboarding_videos_later">You can change this later in Settings.</string>
+    <string name="onboarding_videos_include">Include videos</string>
+    <string name="onboarding_videos_photos_only">Photos only</string>
+
     <string name="onboarding_notifications_title">Notifications</string>
     <string name="onboarding_notifications_body">Notifications show indexing progress and when the first index is done.</string>
     <string name="onboarding_notifications_allow">Allow notifications</string>
@@ -266,20 +281,29 @@
 
     <!-- Slice 9: limited photo access surfaces (selected photos only, never N of M). -->
     <string name="partial_intro_title">You\'ve shared %1$d photos</string>
+    <string name="partial_intro_title_videos">You\'ve shared %1$d photos and videos</string>
     <string name="partial_intro_body">Search looks only through photos you choose. You can add more anytime.</string>
+    <string name="partial_intro_body_videos">Search looks only through photos and videos you choose. You can add more anytime.</string>
     <string name="partial_intro_add">Add photos</string>
     <string name="partial_intro_allow_all">Allow all</string>
     <string name="partial_intro_close">Dismiss</string>
     <string name="partial_footer">Not finding it? You\'re searching %1$d selected photos.</string>
+    <string name="partial_footer_videos">Not finding it? You\'re searching %1$d selected photos and videos.</string>
     <string name="partial_empty">No matches in your %1$d selected photos.</string>
+    <string name="partial_empty_videos">No matches in your %1$d selected photos and videos.</string>
     <string name="partial_zero_title">No photos to search yet</string>
+    <string name="partial_zero_title_videos">No photos or videos to search yet</string>
     <string name="partial_zero_body">Choose which photos to search, or allow access to all of them.</string>
+    <string name="partial_zero_body_videos">Choose which photos or videos to search, or allow access to all of them.</string>
     <string name="partial_zero_choose">Choose photos</string>
     <string name="partial_zero_allow_all">Allow all</string>
     <string name="partial_sheet_title">Photo access</string>
     <string name="partial_sheet_state_full">All photos are available to search.</string>
+    <string name="partial_sheet_state_full_videos">All photos and videos are available to search.</string>
     <string name="partial_sheet_state_selected">You\'ve shared %1$d photos.</string>
+    <string name="partial_sheet_state_selected_videos">You\'ve shared %1$d photos and videos.</string>
     <string name="partial_sheet_state_none">No photos are available to search yet.</string>
+    <string name="partial_sheet_state_none_videos">No photos or videos are available to search yet.</string>
     <string name="partial_sheet_add">Add or change selected photos</string>
     <string name="allow_all_sheet_title">Allow access to all photos</string>
     <string name="allow_all_sheet_steps">In the app settings: Permissions → Photos and videos → Allow all</string>
@@ -289,8 +313,11 @@
     <string name="partial_sheet_open_settings">Photos and videos permission</string>
     <string name="partial_sheet_privacy">Photos never leave your device.</string>
     <string name="photo_access_subtitle_all">All photos</string>
+    <string name="photo_access_subtitle_all_videos">All photos and videos</string>
     <string name="photo_access_subtitle_selected">%1$d selected photos</string>
+    <string name="photo_access_subtitle_selected_videos">%1$d selected photos and videos</string>
     <string name="photo_access_subtitle_none">No photos</string>
+    <string name="photo_access_subtitle_none_videos">No photos or videos</string>
 
     <!-- Slice 9: Settings. -->
     <string name="settings_photo_access">Photo access</string>
@@ -310,9 +337,27 @@
     <string name="settings_search_history">Search history</string>
     <string name="settings_search_history_toggle">Save search history</string>
     <string name="settings_search_history_clear">Clear search history</string>
+    <string name="settings_videos">Search videos</string>
+    <string name="settings_videos_body_off">Search your videos too, using frames from each video.</string>
+    <string name="settings_videos_body_on">Videos are included in search.</string>
+    <string name="settings_videos_on_title">Index videos?</string>
+    <string name="settings_videos_on_text">You have %1$s (%2$s in total). Indexing them adds about %3$s–%4$s.</string>
+    <string name="settings_videos_on_text_no_estimate">You have %1$s (%2$s in total).</string>
+    <string name="settings_videos_on_confirm">Include videos</string>
+    <string name="settings_videos_off_title">Delete the video index?</string>
+    <string name="settings_videos_off_text">Delete the video index? %1$s. Turning videos back on indexes them again, about %2$s–%3$s.</string>
+    <string name="settings_videos_off_text_no_estimate">Delete the video index? %1$s. Turning videos back on indexes them again later.</string>
+    <string name="settings_videos_off_confirm">Delete</string>
+    <plurals name="settings_videos_count">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+    <string name="settings_videos_updated_on">Videos are now included in search.</string>
+    <string name="settings_videos_updated_off">The video index was deleted.</string>
     <string name="settings_storage">Storage used</string>
     <string name="settings_storage_model">Model: %1$.1f MB</string>
     <string name="settings_storage_database">Index database: %1$.1f MB</string>
+    <string name="settings_storage_videos">Video index: %1$d videos · %2$d frames</string>
     <string name="settings_index">Index</string>
     <string name="settings_clear_index">Clear index</string>
     <string name="settings_clear_index_confirm_title">Clear the index?</string>
@@ -353,7 +398,7 @@
     <string name="settings_advanced_quality">Quality</string>
     <string name="settings_advanced_quality_70">70 tokens</string>
     <string name="settings_advanced_quality_140">140 tokens</string>
-    <string name="settings_advanced_quality_warning">140 tokens roughly doubles indexing time (about 5 h per 10,000 photos on an S22) and helps with small text in scenes. Changing the quality wipes the index and rebuilds it. Search works on the partial index meanwhile.</string>
+    <string name="settings_advanced_quality_warning">140 tokens roughly doubles indexing time (about 5 h per 10,000 photos and videos on an S22) and helps with small text in scenes. Changing the quality wipes the whole index, including the video index, and rebuilds it. Search works on the partial index meanwhile.</string>
     <string name="settings_advanced_busy">Rebuilding the index…</string>
     <string name="settings_advanced_scores">Show match scores</string>
     <string name="settings_advanced_scores_body">Shows how closely each result matches the search</string>

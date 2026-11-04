@@ -5,6 +5,8 @@
 > **Rev. 1 (2026-11-04):** planned from the phase-2 design; the normative text is in the rev. 4.0 documents. **Spec change:** this slice adds Media3 (`media3-exoplayer`, `media3-ui`) to the catalog; re-check the latest stable version at setup.
 >
 > **Rev. 2 (2026-11-04, after slice 12 closed):** replaces slice 12.1's interim video routing (external open, photo-only snapshot); Find similar is disabled for a video without a matching moment (a name match), in the grid and the Viewer; the D-3 re-run carried from slice 12 is in Done when.
+>
+> **Rev. 3 (2026-11-04, slice implemented):** Media3 **1.11.1** re-checked as the latest stable and added to `:app` (no compileSdk, AGP or Kotlin change). Video taps open the Viewer; `ResultsSnapshotHolder` stores `List<ViewerItem>` and the pager keys are `"media-${id.value}"`. One shared `ExoPlayer` opens paused at `frameMs` with `CLOSEST_SYNC`, follows the decisions table, has no event logger and reports through `viewerErrorLine(PLAYER, …)` only. Find similar is disabled for a video without a frame time in the grid and the Viewer. Onboarding has the `VIDEOS` step (skipped when the catalog has none); Settings has the **Search videos** toggle through `SetVideoIndexing`, the video index in Storage used, video counts in excluded-folder rows, the "photos and videos" limited-access copy and the video-aware Quality warning; the slice-11 dev-tools switch is gone; About lists Media3. The estimate helper lives in `:domain` next to `EtaEstimator` (deviation from the `:data` line below; see the report). Tests: U-VSET 1–3, U-VIEW 10/12/13, U-SEARCH 16/18/19, U-ONB 7–9, U-ETA 8. `check`, `:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` pass. Device checks remain for the human.
 
 ## Read first
 - `AGENTS.md` (privacy in logs, Bundle-storable keys, strings in resources)
@@ -66,7 +68,7 @@ A video result opens in an in-app player paused at the matching moment; onboardi
 U-VSET 1–3, U-VIEW 10, 12 and 13 (11 is slice 12), U-SEARCH 16 and 18 rewritten and 19 new, U-ONB 7–9, and the estimate helper (added to U-ETA as 8: 100 one-minute videos → 1,200 units → "about 18–36 min").
 
 ## Done when
-- [ ] `./gradlew check` passes.
+- [x] `./gradlew check` passes. **2026-11-04.**
 - [ ] D-24 and D-25 passed.
 - [ ] D-3 re-run with 10k photos plus 12k frames, carried from slice 12: rebuild and search times recorded (pass: rebuild < 4 s, search < 150 ms).
 - [ ] D-10 re-run with mixed photo and video results (swiping, missing files, process death, log check).

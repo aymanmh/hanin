@@ -29,15 +29,18 @@ import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
+import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelDownloadPrefs
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import io.github.aymanmh.semanticphotosearch.domain.VideoIndexEstimate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +82,14 @@ data class OnboardingUiState(
     val downloadWaiting: DownloadWaiting? = null,
     val folders: List<Folder> = emptyList(),
     val excludedBucketIds: Set<Long> = emptySet(),
+    val indexVideos: Boolean = false,
+    /** Videos the catalog exposes; 0 hides the VIDEOS step. */
+    val videoCount: Int = 0,
+    val videoDurationMs: Long = 0,
+    /** Eligible videos' work units × 0.9 s, as a range up to 2x. */
+    val videoEstimate: Eta.Range? = null,
+    /** False until the catalog has been read once, so the step is not skipped on a guess. */
+    val videosLoaded: Boolean = false,
     val notificationsGranted: Boolean = false,
     val batteryExempt: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
@@ -156,6 +167,7 @@ class OnboardingViewModel
                                         modelStatus = current.modelStatus,
                                         savedStep = restoredSavedStep,
                                         persistedStep = persistedStep(appSettings.onboardingStep),
+                                        hasVideos = if (current.videosLoaded) current.videoCount > 0 else true,
                                     )
                                 }
 
@@ -164,12 +176,17 @@ class OnboardingViewModel
                                 }
                             }
                         if (restart || firstLoad) savedStateHandle[KEY_STEP] = step.ordinal
+                        val videosKnown = current.videosLoaded
+                        val visibleStep =
+                            if (videosKnown) skipVideos(step, current.videoCount > 0) else step
+                        if (visibleStep != step) savedStateHandle[KEY_STEP] = visibleStep.ordinal
                         current.copy(
                             onboardingDone = appSettings.onboardingDone,
                             excludedBucketIds = appSettings.excludedBucketIds,
                             batteryExemptionAsked = appSettings.batteryExemptionAsked,
                             askedPhotoPermission = appSettings.photoPermissionAsked,
-                            step = step,
+                            indexVideos = appSettings.indexVideos,
+                            step = visibleStep,
                             starting = if (restart) false else current.starting,
                         )
                     }
@@ -188,7 +205,10 @@ class OnboardingViewModel
             scope.launch {
                 downloadScheduler.workInfo.collect { info -> applyWorkInfo(info) }
             }
-            scope.launch { loadFolders() }
+            scope.launch {
+                loadVideos()
+                loadFolders()
+            }
         }
 
         /**
@@ -233,7 +253,12 @@ class OnboardingViewModel
                     downloadWaiting = waitingFor(it.mobileDataAllowed),
                 )
             }
-            savedStateHandle[KEY_STEP] = step.ordinal
+            loadVideos()
+            val videosKnown = mutableState.value.videosLoaded
+            val hasVideos = mutableState.value.videoCount > 0
+            val visibleStep = if (videosKnown) skipVideos(mutableState.value.step, hasVideos) else mutableState.value.step
+            mutableState.update { it.copy(step = visibleStep) }
+            savedStateHandle[KEY_STEP] = visibleStep.ordinal
             loadFolders()
         }
 
@@ -247,7 +272,11 @@ class OnboardingViewModel
 
                 OnboardingStep.MODEL -> {
                     if (current.modelStatus != ModelStatus.READY) return
-                    goTo(OnboardingStep.FOLDERS)
+                    goTo(nextOnboardingStep(OnboardingStep.MODEL, hasVideos()))
+                }
+
+                OnboardingStep.VIDEOS -> {
+                    chooseVideos(include = true)
                 }
 
                 OnboardingStep.FOLDERS -> {
@@ -266,15 +295,20 @@ class OnboardingViewModel
         }
 
         fun back() {
-            val previous =
-                when (mutableState.value.step) {
-                    OnboardingStep.PHOTOS -> return
-                    OnboardingStep.MODEL -> OnboardingStep.PHOTOS
-                    OnboardingStep.FOLDERS -> OnboardingStep.MODEL
-                    OnboardingStep.NOTIFICATIONS -> OnboardingStep.FOLDERS
-                    OnboardingStep.START -> OnboardingStep.NOTIFICATIONS
-                }
+            val previous = previousOnboardingStep(mutableState.value.step, hasVideos())
+            if (previous == mutableState.value.step) return
             goTo(previous)
+        }
+
+        /** The VIDEOS step writes the choice on tap, then moves to the folders step. */
+        fun chooseVideos(include: Boolean) {
+            val chosen = chosenVideoIndexing(include, hasVideos())
+            mutableState.update { it.copy(indexVideos = chosen) }
+            scope.launch {
+                quietly { settings.update { it.copy(indexVideos = chosen) } }
+                goTo(OnboardingStep.FOLDERS)
+                loadFolders()
+            }
         }
 
         /**
@@ -446,9 +480,44 @@ class OnboardingViewModel
             }
         }
 
+        /** Videos in the catalog, with the onboarding estimate (spec.md §4.2, U-ONB 8). */
+        private suspend fun loadVideos() {
+            if (catalog.accessLevel() == PhotoAccess.NONE || !catalog.videoAccess()) {
+                mutableState.update {
+                    it.copy(
+                        videoCount = 0,
+                        videoDurationMs = 0,
+                        videoEstimate = null,
+                        videosLoaded = true,
+                    )
+                }
+                if (mutableState.value.step == OnboardingStep.VIDEOS) goTo(OnboardingStep.FOLDERS)
+                return
+            }
+            val media = quietly { catalog.allMedia(includeVideos = true) } ?: return
+            val videos = media.filter { it.kind == MediaKind.VIDEO }
+            mutableState.update {
+                it.copy(
+                    videoCount = videos.size,
+                    videoDurationMs = videos.sumOf { video -> video.durationMs },
+                    videoEstimate = VideoIndexEstimate.range(videos),
+                    videosLoaded = true,
+                )
+            }
+            // A persisted or restored step at VIDEOS must skip forward when there is nothing to
+            // offer (U-ONB 8), including on the first derivation before the catalog was read.
+            val currentStep = mutableState.value.step
+            if (videos.isEmpty() && currentStep == OnboardingStep.VIDEOS) {
+                goTo(OnboardingStep.FOLDERS)
+            }
+        }
+
+        private fun hasVideos(): Boolean = !mutableState.value.videosLoaded || mutableState.value.videoCount > 0
+
         private suspend fun loadFolders() {
             if (catalog.accessLevel() == PhotoAccess.NONE) return
-            val folders = quietly { catalog.folders(includeVideos = false) } ?: return
+            val includeVideos = mutableState.value.indexVideos && catalog.videoAccess()
+            val folders = quietly { catalog.folders(includeVideos = includeVideos) } ?: return
             mutableState.update { it.copy(folders = folders) }
         }
 

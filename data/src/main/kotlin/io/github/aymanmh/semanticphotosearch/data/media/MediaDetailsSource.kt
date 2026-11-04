@@ -6,8 +6,9 @@
 package io.github.aymanmh.semanticphotosearch.data.media
 
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 
-/** The details the Viewer info panel shows for one photo. */
+/** The details the Viewer info panel shows for one photo or video. */
 data class MediaDetails(
     val id: MediaId,
     val displayName: String,
@@ -19,14 +20,18 @@ data class MediaDetails(
     val height: Int,
     val orientation: Int,
     val mimeType: String,
+    /** Rev. 4.0: photo or video; the Viewer uses it for the single-item process-death fallback. */
+    val kind: MediaKind,
+    /** Video duration in ms; 0 for photos. */
+    val durationMs: Long,
 )
 
 /**
- * Per-photo MediaStore lookups for the Viewer. This is a `:data`-only API: it is not a domain
- * port and [io.github.aymanmh.semanticphotosearch.domain.MediaCatalog] is unchanged.
+ * Per-item MediaStore lookups for the Viewer, photos and videos. This is a `:data`-only API: it is
+ * not a domain port and [io.github.aymanmh.semanticphotosearch.domain.MediaCatalog] is unchanged.
  */
 interface MediaDetailsSource {
-    /** One photo's details, or null if MediaStore no longer returns it (deleted, trashed, unmounted, no longer shared). */
+    /** One item's details, or null if MediaStore no longer returns it (deleted, trashed, unmounted, no longer shared). */
     suspend fun details(id: MediaId): MediaDetails?
 
     /** The subset of [ids] that MediaStore still returns. Order is not preserved. */

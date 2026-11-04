@@ -5,78 +5,81 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.viewer
 
+import io.github.aymanmh.semanticphotosearch.app.search.findSimilarInput
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.FileNotFoundException
 
-/** U-VIEW 1–8: the Viewer's pure paging, formatting and logging helpers. */
+/** U-VIEW 1–13: the Viewer's pure paging, formatting, logging and enablement helpers. */
 class ViewerHelpersTest {
     @Test
     fun uView1VisibleKeepsSnapshotOrderAndRemovesMissingIds() {
-        val snapshot = listOf(id(1), id(2), id(3), id(4))
+        val snapshot = items(1, 2, 3, 4)
 
         assertEquals(snapshot, ViewerPaging.visible(snapshot, missing = emptySet(), keep = null))
         assertEquals(
-            listOf(id(1), id(3), id(4)),
+            items(1, 3, 4),
             ViewerPaging.visible(snapshot, missing = setOf(id(2)), keep = null),
         )
         assertEquals(
-            listOf(id(1), id(4)),
+            items(1, 4),
             ViewerPaging.visible(snapshot, missing = setOf(id(2), id(3)), keep = null),
         )
     }
 
     @Test
     fun duplicateSnapshotIdsAreCollapsedSoPagerKeysStayUnique() {
-        val snapshot = listOf(id(1), id(2), id(1), id(3), id(2))
+        val snapshot = items(1, 2, 1, 3, 2)
 
         assertEquals(
-            listOf(id(1), id(2), id(3)),
+            items(1, 2, 3),
             ViewerPaging.visible(snapshot, missing = emptySet(), keep = null),
         )
         assertEquals(
-            listOf(id(1), id(2)),
-            ViewerPaging.visible(listOf(id(1), id(1), id(2)), missing = setOf(id(1)), keep = id(1)),
+            items(1, 2),
+            ViewerPaging.visible(items(1, 1, 2), missing = setOf(id(1)), keep = id(1)),
         )
     }
 
     @Test
     fun uView2VisibleKeepsTheCurrentPhotoAndDropsItWhenNoKeepIsGiven() {
-        val snapshot = listOf(id(1), id(2), id(3))
+        val snapshot = items(1, 2, 3)
         val missing = setOf(id(2), id(3))
 
         assertEquals(
-            listOf(id(1), id(2)),
+            items(1, 2),
             ViewerPaging.visible(snapshot, missing, keep = id(2)),
         )
         assertEquals(
-            listOf(id(1), id(3)),
+            items(1, 3),
             ViewerPaging.visible(snapshot, missing, keep = id(3)),
         )
         assertEquals(
-            listOf(id(1)),
+            items(1),
             ViewerPaging.visible(snapshot, missing, keep = null),
         )
     }
 
     @Test
     fun uView3IndexForFallsForwardThenBackward() {
-        val snapshot = listOf(id(1), id(2), id(3), id(4))
-        val visibleWithoutTwo = listOf(id(1), id(3), id(4))
+        val snapshot = items(1, 2, 3, 4)
+        val visibleWithoutTwo = items(1, 3, 4)
 
         assertEquals(1, ViewerPaging.indexFor(snapshot, visibleWithoutTwo, id(3)))
         assertEquals(1, ViewerPaging.indexFor(snapshot, visibleWithoutTwo, id(2)))
-        assertEquals(2, ViewerPaging.indexFor(snapshot, listOf(id(1), id(2), id(3)), id(4)))
-        assertEquals(0, ViewerPaging.indexFor(snapshot, listOf(id(2), id(3)), id(1)))
+        assertEquals(2, ViewerPaging.indexFor(snapshot, items(1, 2, 3), id(4)))
+        assertEquals(0, ViewerPaging.indexFor(snapshot, items(2, 3), id(1)))
     }
 
     @Test
     fun uView4IndexForEmptyListsIsNull() {
-        val snapshot = listOf(id(1), id(2))
+        val snapshot = items(1, 2)
 
         assertNull(ViewerPaging.indexFor(snapshot, visible = emptyList(), target = id(1)))
         assertNull(ViewerPaging.indexFor(emptyList(), visible = emptyList(), target = id(1)))
@@ -84,7 +87,7 @@ class ViewerHelpersTest {
 
     @Test
     fun uView5SingleIdFallback() {
-        val snapshot = listOf(id(7))
+        val snapshot = items(7)
 
         assertEquals(0, ViewerPaging.indexFor(snapshot, visible = snapshot, target = id(7)))
         assertNull(ViewerPaging.indexFor(snapshot, visible = emptyList(), target = id(7)))
@@ -136,10 +139,50 @@ class ViewerHelpersTest {
     }
 
     @Test
+    fun uView10TheSnapshotCarriesKindAndFrameTimeAndACollapsedDuplicate() {
+        val photo = ViewerItem(id(1), MediaKind.PHOTO, frameMs = null)
+        val video = ViewerItem(id(2), MediaKind.VIDEO, frameMs = 5_000)
+        val nameMatchVideo = ViewerItem(id(3), MediaKind.VIDEO, frameMs = null)
+        val duplicate = ViewerItem(id(2), MediaKind.VIDEO, frameMs = 9_000)
+
+        val visible = ViewerPaging.visible(listOf(photo, video, nameMatchVideo, duplicate), emptySet(), keep = null)
+
+        assertEquals(listOf(photo, video, nameMatchVideo), visible)
+        assertEquals(MediaKind.PHOTO, visible[0].kind)
+        assertNull(visible[0].frameMs)
+        assertEquals(MediaKind.VIDEO, visible[1].kind)
+        assertEquals(5_000L, visible[1].frameMs)
+        assertNull(visible[2].frameMs)
+    }
+
+    @Test
     fun uView11FormatMediaTimeUsesMinutesAndHours() {
         assertEquals("0:00", formatMediaTime(0))
         assertEquals("1:23", formatMediaTime(83_000))
         assertEquals("1:02:03", formatMediaTime(3_723_000))
+    }
+
+    @Test
+    fun uView12APlayerErrorLineNeverCarriesThePathOrMessage() {
+        val path = "/storage/emulated/0/DCIM/Camera/VID_1.mp4"
+        val error = IllegalStateException("Source error: $path: open failed")
+
+        val line = viewerErrorLine(ViewerErrorKind.PLAYER, id(44), error)
+
+        assertViewerErrorSafe(line, "IllegalStateException", 44)
+        assertFalse(line.contains(path))
+        assertFalse(line.contains("VID_1.mp4"))
+        assertFalse(line.contains("Source error"))
+        assertFalse(line.contains("open failed"))
+    }
+
+    @Test
+    fun uView13FindSimilarOnAVideoNeedsTheOpenedFrame() {
+        assertNotNull(findSimilarInput(MediaKind.VIDEO, id(10), frameMs = 5_000, indexed = true))
+        assertNull(findSimilarInput(MediaKind.VIDEO, id(10), frameMs = null, indexed = true))
+        assertNull(findSimilarInput(MediaKind.VIDEO, id(10), frameMs = 5_000, indexed = false))
+        assertNotNull(findSimilarInput(MediaKind.PHOTO, id(1), frameMs = null, indexed = true))
+        assertNull(findSimilarInput(MediaKind.PHOTO, id(1), frameMs = null, indexed = false))
     }
 
     private fun assertViewerErrorSafe(
@@ -154,6 +197,8 @@ class ViewerHelpersTest {
     }
 
     private fun id(value: Long) = MediaId(value)
+
+    private fun items(vararg values: Long) = values.map { ViewerItem(id(it), MediaKind.PHOTO, frameMs = null) }
 
     private companion object {
         const val PRIMARY_VOLUME = "external_primary"

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +72,8 @@ fun SettingsScreen(
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoAccessResult() }
     var photoAccessOpen by remember { mutableStateOf(false) }
     var allowAllOpen by remember { mutableStateOf(false) }
+    var confirmVideosOn by rememberSaveable { mutableStateOf(false) }
+    var confirmVideosOff by rememberSaveable { mutableStateOf(false) }
 
     val permissionState =
         rememberPhotoPermissionState(
@@ -95,12 +99,37 @@ fun SettingsScreen(
         viewModel.effects.collect { effect ->
             val message =
                 when (effect) {
-                    SettingsEffect.ModelVerificationFailed -> R.string.settings_model_verification_failed
-                    SettingsEffect.ChangeFailed -> R.string.settings_change_failed
-                    SettingsEffect.IndexCleared -> R.string.settings_index_cleared
-                    SettingsEffect.ModelDeleted -> R.string.settings_model_deleted
-                    SettingsEffect.SkippedCleared -> R.string.settings_skipped_cleared
-                    is SettingsEffect.ImportFinished -> importResultMessage(effect.result)
+                    SettingsEffect.ModelVerificationFailed -> {
+                        R.string.settings_model_verification_failed
+                    }
+
+                    SettingsEffect.ChangeFailed -> {
+                        R.string.settings_change_failed
+                    }
+
+                    SettingsEffect.IndexCleared -> {
+                        R.string.settings_index_cleared
+                    }
+
+                    SettingsEffect.ModelDeleted -> {
+                        R.string.settings_model_deleted
+                    }
+
+                    SettingsEffect.SkippedCleared -> {
+                        R.string.settings_skipped_cleared
+                    }
+
+                    is SettingsEffect.VideoIndexUpdated -> {
+                        if (effect.enabled) {
+                            R.string.settings_videos_updated_on
+                        } else {
+                            R.string.settings_videos_updated_off
+                        }
+                    }
+
+                    is SettingsEffect.ImportFinished -> {
+                        importResultMessage(effect.result)
+                    }
                 }
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
@@ -131,7 +160,13 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_photo_access)) },
                 supportingContent = {
-                    Text(photoAccessSubtitle(surfaces.settingsSubtitle, state.selectedPhotoCount))
+                    Text(
+                        photoAccessSubtitle(
+                            subtitle = surfaces.settingsSubtitle,
+                            selectedPhotoCount = state.selectedPhotoCount,
+                            videoAware = state.settings.indexVideos,
+                        ),
+                    )
                 },
                 modifier = Modifier.clickable { photoAccessOpen = true },
             )
@@ -162,6 +197,31 @@ fun SettingsScreen(
             }
             HorizontalDivider()
 
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_videos)) },
+                supportingContent = {
+                    Text(
+                        stringResource(
+                            if (state.settings.indexVideos) {
+                                R.string.settings_videos_body_on
+                            } else {
+                                R.string.settings_videos_body_off
+                            },
+                        ),
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = state.settings.indexVideos,
+                        enabled = !state.busy,
+                        onCheckedChange = { enabled ->
+                            if (enabled) confirmVideosOn = true else confirmVideosOff = true
+                        },
+                    )
+                },
+            )
+            HorizontalDivider()
+
             SettingsSection(title = stringResource(R.string.settings_storage)) {
                 Text(
                     stringResource(R.string.settings_storage_model, state.modelSizeBytes / MEGABYTE),
@@ -171,6 +231,12 @@ fun SettingsScreen(
                     stringResource(R.string.settings_storage_database, state.databaseSizeBytes / MEGABYTE),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (state.settings.indexVideos) {
+                    Text(
+                        stringResource(R.string.settings_storage_videos, state.videoCount, state.frameCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             HorizontalDivider()
 
@@ -200,6 +266,7 @@ fun SettingsScreen(
         PhotoAccessSheet(
             access = state.access,
             selectedPhotoCount = state.selectedPhotoCount,
+            videoAware = state.settings.indexVideos,
             permanentlyDenied = permanentlyDenied,
             onDismiss = { photoAccessOpen = false },
             onRequestSelection = {
@@ -214,6 +281,94 @@ fun SettingsScreen(
         AllowAllExplainerSheet(
             onDismiss = { allowAllOpen = false },
             onOpenSettings = { openAppSettings(context) },
+        )
+    }
+
+    if (confirmVideosOn) {
+        val estimate = state.videoEstimate
+        val count =
+            pluralStringResource(
+                R.plurals.settings_videos_count,
+                state.eligibleVideoCount,
+                state.eligibleVideoCount,
+            )
+        val total = durationText(state.eligibleVideoDurationMs)
+        AlertDialog(
+            onDismissRequest = { confirmVideosOn = false },
+            title = { Text(stringResource(R.string.settings_videos_on_title)) },
+            text = {
+                Text(
+                    if (estimate != null) {
+                        stringResource(
+                            R.string.settings_videos_on_text,
+                            count,
+                            total,
+                            durationText(estimate.minMs),
+                            durationText(estimate.maxMs),
+                        )
+                    } else {
+                        stringResource(R.string.settings_videos_on_text_no_estimate, count, total)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmVideosOn = false
+                        viewModel.setVideoIndexing(true)
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_videos_on_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmVideosOn = false }) {
+                    Text(stringResource(R.string.onboarding_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmVideosOff) {
+        val estimate = state.videoEstimate
+        val count =
+            pluralStringResource(
+                R.plurals.settings_videos_count,
+                state.videoCount,
+                state.videoCount,
+            )
+        AlertDialog(
+            onDismissRequest = { confirmVideosOff = false },
+            title = { Text(stringResource(R.string.settings_videos_off_title)) },
+            text = {
+                Text(
+                    if (estimate != null) {
+                        stringResource(
+                            R.string.settings_videos_off_text,
+                            count,
+                            durationText(estimate.minMs),
+                            durationText(estimate.maxMs),
+                        )
+                    } else {
+                        stringResource(R.string.settings_videos_off_text_no_estimate, count)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmVideosOff = false
+                        viewModel.setVideoIndexing(false)
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_videos_off_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmVideosOff = false }) {
+                    Text(stringResource(R.string.onboarding_cancel))
+                }
+            },
         )
     }
 }

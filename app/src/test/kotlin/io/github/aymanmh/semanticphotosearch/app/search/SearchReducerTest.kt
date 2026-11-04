@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.search
 
+import io.github.aymanmh.semanticphotosearch.app.viewer.ViewerItem
 import io.github.aymanmh.semanticphotosearch.app.viewer.ViewerPaging
 import io.github.aymanmh.semanticphotosearch.domain.DateRange
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
@@ -13,10 +14,12 @@ import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.NameMatch
 import io.github.aymanmh.semanticphotosearch.domain.ScoredItem
 import io.github.aymanmh.semanticphotosearch.domain.SearchFilters
+import io.github.aymanmh.semanticphotosearch.domain.SearchInput
 import io.github.aymanmh.semanticphotosearch.domain.SearchResult
 import io.github.aymanmh.semanticphotosearch.domain.YearSuggestion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -291,7 +294,7 @@ class SearchReducerTest {
     }
 
     @Test
-    fun uSearch16AVideoResultTapYieldsTheExternalOpenEffect() {
+    fun uSearch16AVideoResultTapNavigatesToTheViewerLikeAPhoto() {
         val tapped = video(10, volume = "sdcard")
         val state =
             SearchUiState(
@@ -313,11 +316,9 @@ class SearchReducerTest {
         val effects = reduction(state, SearchEvent.ResultTapped(MediaId(10))).effects
 
         assertEquals(
-            listOf(SearchEffect.OpenExternally(MediaId(10), MediaKind.VIDEO, "sdcard", "video/mp4")),
-            effects.filterIsInstance<SearchEffect.OpenExternally>(),
+            listOf(SearchEffect.SaveHistory("beach"), SearchEffect.NavigateToViewer(MediaId(10))),
+            effects,
         )
-        assertTrue(effects.none { it is SearchEffect.NavigateToViewer })
-        assertTrue(effects.contains(SearchEffect.SaveHistory("beach")))
     }
 
     @Test
@@ -340,30 +341,57 @@ class SearchReducerTest {
         val effects = reduction(state, SearchEvent.ResultTapped(MediaId(1))).effects
 
         assertEquals(
-            listOf(SearchEffect.NavigateToViewer(MediaId(1))),
-            effects.filterIsInstance<SearchEffect.NavigateToViewer>(),
+            listOf(SearchEffect.SaveHistory("beach"), SearchEffect.NavigateToViewer(MediaId(1))),
+            effects,
         )
-        assertTrue(effects.none { it is SearchEffect.OpenExternally })
-        assertTrue(effects.contains(SearchEffect.SaveHistory("beach")))
     }
 
     @Test
-    fun uSearch18TheViewerSnapshotKeepsOnlyPhotosAndTheTappedPhotoIndex() {
+    fun uSearch18TheSnapshotHoldsEveryResultItemWithKindAndFrameTime() {
         val items =
             listOf(
                 ResultItem(MediaId(10), video(10), false, 0.9f, false, MediaKind.VIDEO, 5_000),
                 ResultItem(MediaId(1), photo(1), true, null, false),
                 ResultItem(MediaId(11), video(11), false, 0.8f, false, MediaKind.VIDEO, 1_000),
+                // A video name match has no matching moment.
+                ResultItem(MediaId(12), video(12), true, null, false, MediaKind.VIDEO, null),
                 ResultItem(MediaId(2), photo(2), false, 0.7f, false),
+                // A duplicate never becomes a duplicate pager key.
+                ResultItem(MediaId(10), video(10), false, 0.9f, false, MediaKind.VIDEO, 5_000),
             )
 
-        val viewerList = viewerIds(items)
+        val snapshot = viewerItems(items)
 
-        assertEquals(listOf(MediaId(1), MediaId(2)), viewerList)
-        assertEquals(0, ViewerPaging.indexFor(viewerList, viewerList, MediaId(1)))
-        assertEquals(1, ViewerPaging.indexFor(viewerList, viewerList, MediaId(2)))
-        assertFalse(MediaId(10) in viewerList)
-        assertFalse(MediaId(11) in viewerList)
+        assertEquals(
+            listOf(
+                ViewerItem(MediaId(10), MediaKind.VIDEO, 5_000),
+                ViewerItem(MediaId(1), MediaKind.PHOTO, null),
+                ViewerItem(MediaId(11), MediaKind.VIDEO, 1_000),
+                ViewerItem(MediaId(12), MediaKind.VIDEO, null),
+                ViewerItem(MediaId(2), MediaKind.PHOTO, null),
+            ),
+            snapshot,
+        )
+        assertEquals(0, ViewerPaging.indexFor(snapshot, snapshot, MediaId(10)))
+        assertEquals(1, ViewerPaging.indexFor(snapshot, snapshot, MediaId(1)))
+        assertEquals(4, ViewerPaging.indexFor(snapshot, snapshot, MediaId(2)))
+    }
+
+    @Test
+    fun uSearch19FindSimilarIsDisabledForAVideoWithoutAMatchingMoment() {
+        val photo = ResultItem(MediaId(1), photo(1), false, 0.9f, false)
+        val videoWithMoment = ResultItem(MediaId(10), video(10), false, 0.9f, false, MediaKind.VIDEO, 5_000)
+        val videoNameMatch = ResultItem(MediaId(11), video(11), true, null, false, MediaKind.VIDEO, null)
+
+        assertNotNull(resultFindSimilar(photo, indexed = true))
+        assertEquals(
+            SearchInput.Similar(MediaId(10), 5_000),
+            resultFindSimilar(videoWithMoment, indexed = true),
+        )
+        assertNull(resultFindSimilar(videoNameMatch, indexed = true))
+        assertNull(resultFindSimilar(photo, indexed = false))
+        // The UI never turns a name match into Similar(video, null).
+        assertNull(findSimilarInput(MediaKind.VIDEO, MediaId(11), frameMs = null, indexed = true))
     }
 
     private fun photo(

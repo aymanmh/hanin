@@ -305,15 +305,22 @@ class SearchViewModel
             runSearch(SearchInput.Text(query))
         }
 
+        /**
+         * Starts find similar for a result or a Viewer page. The shared rule disables a video
+         * without a matching moment (a name match), so `Similar(video, null)` is never sent
+         * (U-SEARCH 19, U-VIEW 13).
+         */
         fun onFindSimilar(
             id: MediaId,
+            kind: MediaKind,
             frameMs: Long? = null,
         ) {
             val item = mutableState.value.allItems.firstOrNull { it.id == id }
             val frame = frameMs ?: item?.frameMs
+            val input = findSimilarInput(kind, id, frame, indexed = true) ?: return
             debounceJob?.cancel()
             reduce(SearchEvent.FindSimilarStarted(SimilarSource(id = id, photo = item?.photo, frameMs = frame)))
-            runSearch(SearchInput.Similar(id, frame))
+            runSearch(input)
         }
 
         fun onResultOpened() {
@@ -325,8 +332,8 @@ class SearchViewModel
             reduce(SearchEvent.ResultTapped(id))
         }
 
-        /** Stores only the photo IDs for the Viewer; swiping from a photo must never reach a video. */
-        private fun viewerSnapshotToken(): Long = snapshots.put(viewerIds(mutableState.value.allItems))
+        /** Stores every result item for the Viewer, photos and videos alike (slice 13). */
+        private fun viewerSnapshotToken(): Long = snapshots.put(viewerItems(mutableState.value.allItems))
 
         fun onDeleteRecentSearch(query: String) {
             scope.launch { searchHistory.remove(query) }
@@ -476,17 +483,6 @@ class SearchViewModel
                             ),
                         )
                     }
-
-                    is SearchEffect.OpenExternally -> {
-                        uiEffectChannel.trySend(
-                            SearchUiEffect.OpenExternally(
-                                id = effect.id,
-                                kind = effect.kind,
-                                volume = effect.volume,
-                                mimeType = effect.mimeType,
-                            ),
-                        )
-                    }
                 }
             }
             return reduced
@@ -566,7 +562,9 @@ class SearchViewModel
 
         private fun observeSearchActions() {
             scope.launch {
-                searchActions.findSimilar.collect { id -> onFindSimilar(id) }
+                searchActions.findSimilar.collect { request ->
+                    onFindSimilar(request.id, request.kind, request.frameMs)
+                }
             }
         }
 

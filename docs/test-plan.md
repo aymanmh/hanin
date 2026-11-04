@@ -48,6 +48,8 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 > **Rev. 4.3 (2026-11-04, slice 12.1):** U-SEARCH 16–18 added: a video result tile opens externally until slice 13, a photo tile still opens the Viewer, and the Viewer paging snapshot is photo-only.
 >
 > **Rev. 4.4 (2026-11-04, slice 12 closed):** D-23 passed; its D-3 re-run is carried to slice 13. Slice 13 rewrites U-SEARCH 16 and 18 (video taps open the Viewer, the snapshot carries both kinds) and adds U-SEARCH 19 and U-VIEW 13 (Find similar disabled for a video name match). D-24 gains that check.
+>
+> **Rev. 4.5 (2026-11-04, slice 13 implemented):** U-SEARCH 16 and 18 are rewritten and 19 added; U-VIEW 10, 12 and 13, U-VSET 1–3, U-ONB 7–9 and U-ETA 8 are in the code. U-VIEW 10 uses `ViewerItem`; U-VIEW 12 uses the new `PLAYER` error kind. No test ID was taken; U-SEARCH 19 was free.
 
 Fakes live in a `testFixtures`-style `fake` package per module (no mocking library). Domain-level fakes live in `:domain/src/test`: `FakeEmbedder` (deterministic vectors from a seed, configurable delay and failures), `FakeEmbedderFactory`, `FakeModelEngine`, `FakePhotoCatalog`, `FakeVectorIndex`, `FakeVectorSearch`, `FakeFailureLog`, `FakeIndexRunStore`, `FakePauseConditions`, `RulePauseConditions` (a hot fake that applies the real pause rule, for hysteresis), `FakeModelFiles`, `FakeIndexingControl`, `FakeSettingsRepository`, `FakeClock`.
 
@@ -378,13 +380,11 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 4. The limited-access banner count is the shared count: 15 selected with 2 excluded → 13; a selection change and an exclusion change recompute (patch 8.4).
 15. Photos + videos indexed ∩ eligible; a video in an excluded folder is not counted. (Slice 11; the number continues the `SearchPhotos` list above.)
 
-**U-SEARCH: result tap routing (slice 12.1, `:app`)**
-16. A `ResultItem` tap on a video yields `SearchEffect.OpenExternally` with the item's id, `VIDEO` kind, volume and MIME; no Viewer navigation.
-17. A `ResultItem` tap on a photo yields `SearchEffect.NavigateToViewer` for that id and still records history; no external-open effect.
-18. The Viewer paging snapshot keeps only photos (`viewerIds`); a tapped photo's index in the filtered list is correct in a mixed result list.
-
-Slice 13 rewrites 16 and 18: 16. A tap on a video yields `NavigateToViewer` like a photo; no `OpenExternally` effect from a tap. 18. The snapshot holds every result item as a `ViewerItem` (kind, `frameMs`; null for name matches) and the tapped item's index is correct in a mixed list.
-19. Find similar is enabled for an indexed photo and for a video result with a `frameMs`, and disabled for a video name match (no `frameMs`); the reducer never emits `Similar(video, null)`. (Slice 13.)
+**U-SEARCH: result tap routing (slice 12.1; rewritten in slice 13, `:app`)**
+16. A `ResultItem` tap on a video yields `SearchEffect.NavigateToViewer` like a photo; no external-open effect, and history is still recorded. (Slice 13.)
+17. A `ResultItem` tap on a photo yields `SearchEffect.NavigateToViewer` for that id and still records history.
+18. The Viewer paging snapshot holds every result item as a `ViewerItem` (kind, `frameMs`; null for name matches) and the tapped item's index is correct in a mixed list. A duplicate ID appears once. (Slice 13.)
+19. Find similar is enabled for an indexed photo and for a video result with a `frameMs`, and disabled for a video name match (no `frameMs`); the shared rule never builds `Similar(video, null)`. (Slice 13.)
 
 **U-ONB additions (patch 8.3)**
 5. The furthest-reached step is persisted: a cold start with a READY model resumes at the persisted step, never at MODEL; a revoked permission or a missing model clamps back; Back never lowers it; completion and reset write 0.
@@ -571,6 +571,6 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-24 | 13 | **Player**: open video results (portrait, landscape, HDR, long), play, swipe away and back, background and return, rotate, delete the video in the gallery app while open, Share/Open with/Find similar/Info; Find similar on a video opened from a name match | Find similar is disabled for the name-match video; opens paused on the matching frame; plays with sound; one player at a time; no crash; missing video shows the placeholder; log has no paths |
 | D-25 | 13 | **Onboarding and toggle**: fresh install with videos; choose Include; swipe the app away on the video step and reopen; later turn off (confirm), then on again; repeat with limited access | The estimate shows real counts; the app reopens on the video step; off deletes the video index (storage drops) and hides the type chip; on reindexes videos (charging gate and > 500 escalation as for photos); limited-access copy says "photos and videos" |
 
-Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**); D-15 after slice 10 and again after slice 13; D-10, D-11 and D-14 after slice 13.
+Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**); D-15 after slice 10 and again after slice 13; D-10, D-11 and D-14 after slice 13. D-24 and D-25 are new in slice 13; the D-3 re-run with 10k photos plus 12k frames (carried from slice 12) is also slice 13's.
 
 **Release resource check (aapt2, slice 9.1–9.4):** `aapt2 dump resources app-release.apk` must contain `string/search_match_score`, `string/index_status_title`, `string/settings_model`, `string/banner_more_queued`, `string/allow_all_sheet_title`, `string/banner_loading_model` and `string/banner_preparing_gpu`; it must not contain any `string/devtools_*`, `string/developer_options_*`, `string/storage_*`, `string/partial_scope_results`, `string/partial_scope_separator`, `string/partial_manage` or `string/partial_sheet_allow_all_hint`.

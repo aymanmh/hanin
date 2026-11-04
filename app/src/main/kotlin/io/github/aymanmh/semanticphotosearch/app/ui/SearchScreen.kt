@@ -102,6 +102,7 @@ import io.github.aymanmh.semanticphotosearch.app.search.SearchUiEffect
 import io.github.aymanmh.semanticphotosearch.app.search.SearchUiState
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
 import io.github.aymanmh.semanticphotosearch.app.search.matchScoreLabel
+import io.github.aymanmh.semanticphotosearch.app.search.resultFindSimilar
 import io.github.aymanmh.semanticphotosearch.app.viewer.formatMediaTime
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
@@ -123,23 +124,13 @@ fun SearchScreen(
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val latestOnOpenViewer by rememberUpdatedState(onOpenViewer)
-    // Slice 12.1: a photo tile opens the Viewer; a video tile opens externally until slice 13.
-    // The reducer makes the decision; this screen only starts the Viewer or the intent.
+    // Slice 13: a photo and a video tile both open the Viewer. "Open with" stays an explicit
+    // action (multi-select and the Viewer), through the shared external-open helper.
     LaunchedEffect(viewModel) {
         viewModel.uiEffects.collect { effect ->
             when (effect) {
                 is SearchUiEffect.NavigateToViewer -> {
                     latestOnOpenViewer(effect.snapshotToken, effect.id)
-                }
-
-                is SearchUiEffect.OpenExternally -> {
-                    openMediaExternally(
-                        context = context,
-                        id = effect.id,
-                        kind = effect.kind,
-                        volume = effect.volume,
-                        mimeType = effect.mimeType,
-                    )
                 }
             }
         }
@@ -217,6 +208,7 @@ fun SearchScreen(
             if (state.isHome && state.photosLoaded && state.accessStateLoaded && surfaces.introCard) {
                 PartialAccessIntroCard(
                     count = state.selectedPhotoCount,
+                    videoAware = state.indexVideos,
                     onAddPhotos = requestPhotoAccess,
                     onAllowAll = onAllowAll,
                     onDismiss = viewModel::dismissPartialAccessIntro,
@@ -236,6 +228,7 @@ fun SearchScreen(
             when {
                 zeroAccess -> {
                     ZeroAccessContent(
+                        videoAware = state.indexVideos,
                         onChoosePhotos = requestPhotoAccess,
                         onAllowAll = onAllowAll,
                     )
@@ -280,6 +273,7 @@ fun SearchScreen(
         PhotoAccessSheet(
             access = state.access,
             selectedPhotoCount = state.selectedPhotoCount,
+            videoAware = state.indexVideos,
             permanentlyDenied = permanentlyDenied,
             onDismiss = { photoAccessOpen = false },
             onRequestSelection = {
@@ -334,6 +328,7 @@ private fun HomeTopBar(onOpenSettings: () -> Unit) {
 @Composable
 private fun PartialAccessIntroCard(
     count: Int,
+    videoAware: Boolean,
     onAddPhotos: () -> Unit,
     onAllowAll: () -> Unit,
     onDismiss: () -> Unit,
@@ -346,7 +341,11 @@ private fun PartialAccessIntroCard(
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = stringResource(R.string.partial_intro_title, count),
+                    text =
+                        stringResource(
+                            if (videoAware) R.string.partial_intro_title_videos else R.string.partial_intro_title,
+                            count,
+                        ),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -358,7 +357,10 @@ private fun PartialAccessIntroCard(
                 }
             }
             Text(
-                text = stringResource(R.string.partial_intro_body),
+                text =
+                    stringResource(
+                        if (videoAware) R.string.partial_intro_body_videos else R.string.partial_intro_body,
+                    ),
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -376,6 +378,7 @@ private fun PartialAccessIntroCard(
 @Composable
 private fun PartialAccessFooter(
     count: Int,
+    videoAware: Boolean,
     onAddPhotos: () -> Unit,
 ) {
     Column(
@@ -383,7 +386,11 @@ private fun PartialAccessFooter(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = stringResource(R.string.partial_footer, count),
+            text =
+                stringResource(
+                    if (videoAware) R.string.partial_footer_videos else R.string.partial_footer,
+                    count,
+                ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -396,6 +403,7 @@ private fun PartialAccessFooter(
 @Composable
 private fun PartialAccessEmptyState(
     count: Int,
+    videoAware: Boolean,
     onAddPhotos: () -> Unit,
     onAllowAll: () -> Unit,
 ) {
@@ -405,7 +413,11 @@ private fun PartialAccessEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = stringResource(R.string.partial_empty, count),
+            text =
+                stringResource(
+                    if (videoAware) R.string.partial_empty_videos else R.string.partial_empty,
+                    count,
+                ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -422,6 +434,7 @@ private fun PartialAccessEmptyState(
 
 @Composable
 private fun ZeroAccessContent(
+    videoAware: Boolean,
     onChoosePhotos: () -> Unit,
     onAllowAll: () -> Unit,
 ) {
@@ -431,11 +444,17 @@ private fun ZeroAccessContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = stringResource(R.string.partial_zero_title),
+            text =
+                stringResource(
+                    if (videoAware) R.string.partial_zero_title_videos else R.string.partial_zero_title,
+                ),
             style = MaterialTheme.typography.titleLarge,
         )
         Text(
-            text = stringResource(R.string.partial_zero_body),
+            text =
+                stringResource(
+                    if (videoAware) R.string.partial_zero_body_videos else R.string.partial_zero_body,
+                ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
@@ -858,6 +877,7 @@ private fun ResultsContent(
             state.searched && state.allItems.isEmpty() && surfaces.resultsEmpty -> {
                 PartialAccessEmptyState(
                     count = state.selectedPhotoCount,
+                    videoAware = state.indexVideos,
                     onAddPhotos = onAddPhotos,
                     onAllowAll = onAllowAll,
                 )
@@ -893,7 +913,7 @@ private fun ResultsContent(
                                     }
                                 },
                                 onLongClick = { viewModel.toggleSelection(item.id) },
-                                onFindSimilar = { viewModel.onFindSimilar(item.id, item.frameMs) },
+                                onFindSimilar = { viewModel.onFindSimilar(item.id, item.kind, item.frameMs) },
                             )
                         }
                     }
@@ -917,7 +937,7 @@ private fun ResultsContent(
                                         }
                                     },
                                     onLongClick = { viewModel.toggleSelection(item.id) },
-                                    onFindSimilar = { viewModel.onFindSimilar(item.id, item.frameMs) },
+                                    onFindSimilar = { viewModel.onFindSimilar(item.id, item.kind, item.frameMs) },
                                 )
                             }
                         }
@@ -926,6 +946,7 @@ private fun ResultsContent(
                         item(span = { GridItemSpan(maxLineSpan) }, key = "partial-footer") {
                             PartialAccessFooter(
                                 count = state.selectedPhotoCount,
+                                videoAware = state.indexVideos,
                                 onAddPhotos = onAddPhotos,
                             )
                         }
@@ -1037,6 +1058,7 @@ private fun PhotoCell(
             )
         }
         if (!state.selectionMode) {
+            val findSimilarEnabled = resultFindSimilar(item, item.id in state.indexedIds) != null
             Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                 IconButton(
                     onClick = { menuOpen = true },
@@ -1055,7 +1077,7 @@ private fun PhotoCell(
                         text = {
                             Text(
                                 stringResource(
-                                    if (item.id in state.indexedIds) {
+                                    if (findSimilarEnabled) {
                                         R.string.search_find_similar
                                     } else {
                                         R.string.search_find_similar_unavailable
@@ -1063,7 +1085,7 @@ private fun PhotoCell(
                                 ),
                             )
                         },
-                        enabled = item.id in state.indexedIds,
+                        enabled = findSimilarEnabled,
                         onClick = {
                             menuOpen = false
                             onFindSimilar()

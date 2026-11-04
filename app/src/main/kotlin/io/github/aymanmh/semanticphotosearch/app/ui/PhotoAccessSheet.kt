@@ -69,18 +69,30 @@ fun openAppSettings(context: Context) {
 fun photoAccessSubtitle(
     subtitle: PhotoAccessSubtitle,
     selectedPhotoCount: Int,
+    videoAware: Boolean = false,
 ): String =
     when (subtitle) {
         PhotoAccessSubtitle.ALL_PHOTOS -> {
-            stringResource(R.string.photo_access_subtitle_all)
+            stringResource(
+                if (videoAware) R.string.photo_access_subtitle_all_videos else R.string.photo_access_subtitle_all,
+            )
         }
 
         PhotoAccessSubtitle.SELECTED_PHOTOS -> {
-            stringResource(R.string.photo_access_subtitle_selected, selectedPhotoCount)
+            stringResource(
+                if (videoAware) {
+                    R.string.photo_access_subtitle_selected_videos
+                } else {
+                    R.string.photo_access_subtitle_selected
+                },
+                selectedPhotoCount,
+            )
         }
 
         PhotoAccessSubtitle.NO_PHOTOS -> {
-            stringResource(R.string.photo_access_subtitle_none)
+            stringResource(
+                if (videoAware) R.string.photo_access_subtitle_none_videos else R.string.photo_access_subtitle_none,
+            )
         }
     }
 
@@ -94,6 +106,7 @@ fun photoAccessSubtitle(
 fun PhotoAccessSheet(
     access: PhotoAccess,
     selectedPhotoCount: Int,
+    videoAware: Boolean = false,
     permanentlyDenied: Boolean,
     onDismiss: () -> Unit,
     onRequestSelection: () -> Unit,
@@ -114,15 +127,34 @@ fun PhotoAccessSheet(
                 text =
                     when (access) {
                         PhotoAccess.FULL -> {
-                            stringResource(R.string.partial_sheet_state_full)
+                            stringResource(
+                                if (videoAware) {
+                                    R.string.partial_sheet_state_full_videos
+                                } else {
+                                    R.string.partial_sheet_state_full
+                                },
+                            )
                         }
 
                         PhotoAccess.PARTIAL -> {
-                            stringResource(R.string.partial_sheet_state_selected, selectedPhotoCount)
+                            stringResource(
+                                if (videoAware) {
+                                    R.string.partial_sheet_state_selected_videos
+                                } else {
+                                    R.string.partial_sheet_state_selected
+                                },
+                                selectedPhotoCount,
+                            )
                         }
 
                         PhotoAccess.NONE -> {
-                            stringResource(R.string.partial_sheet_state_none)
+                            stringResource(
+                                if (videoAware) {
+                                    R.string.partial_sheet_state_none_videos
+                                } else {
+                                    R.string.partial_sheet_state_none
+                                },
+                            )
                         }
                     },
                 style = MaterialTheme.typography.bodyMedium,

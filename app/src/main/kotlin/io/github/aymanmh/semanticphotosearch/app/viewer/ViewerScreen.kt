@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.app.viewer
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,17 +54,32 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.search.findSimilarInput
+import io.github.aymanmh.semanticphotosearch.app.ui.VideoThumbnail
 import io.github.aymanmh.semanticphotosearch.app.ui.photoUri
+import io.github.aymanmh.semanticphotosearch.app.ui.videoUri
+import io.github.aymanmh.semanticphotosearch.data.media.MediaDetails
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -89,6 +107,78 @@ fun ViewerScreen(
     val openWithUnavailable = stringResource(R.string.viewer_open_with_unavailable)
     val findSimilarLabel = stringResource(R.string.viewer_find_similar)
     val findSimilarUnavailable = stringResource(R.string.search_find_similar_unavailable)
+
+    // One player for the whole Viewer, attached to the settled video page only (decisions table,
+    // slice 13). It is never given an EventLogger: its errors go through viewerErrorLine only.
+    var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    var resumePositionMs by rememberSaveable { mutableLongStateOf(0L) }
+    var resumeId by rememberSaveable { mutableLongStateOf(-1L) }
+    val latestItem by rememberUpdatedState(state.currentItem)
+
+    fun createPlayer(): ExoPlayer =
+        ExoPlayer
+            .Builder(context)
+            .build()
+            .apply {
+                setAudioAttributes(
+                    AudioAttributes
+                        .Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    // handleAudioFocus =
+                    true,
+                )
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                playWhenReady = false
+                addListener(
+                    object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            latestItem?.id?.let { id -> viewModel.onPlayerError(id, error) }
+                        }
+                    },
+                )
+            }
+
+    DisposableEffect(Unit) {
+        if (player == null) player = createPlayer()
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        val active = player
+        val item = state.currentItem
+        if (active != null && item?.kind == MediaKind.VIDEO && active.currentMediaItem != null) {
+            resumeId = item.id.value
+            resumePositionMs = active.currentPosition
+        }
+        active?.pause()
+        active?.release()
+        player = null
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (player == null) player = createPlayer()
+    }
+    LaunchedEffect(player, state.currentItem, state.loadFailed, state.missing) {
+        val active = player ?: return@LaunchedEffect
+        active.pause()
+        active.clearMediaItems()
+        val item = state.currentItem
+        if (item != null &&
+            item.kind == MediaKind.VIDEO &&
+            item.id !in state.loadFailed &&
+            item.id !in state.missing
+        ) {
+            val startMs = if (resumeId == item.id.value) resumePositionMs else (item.frameMs ?: 0L)
+            active.setMediaItem(MediaItem.fromUri(videoUri(volume = null, id = item.id)))
+            // The seek parameters are CLOSEST_SYNC from createPlayer; opening is paused.
+            active.seekTo(startMs)
+            active.prepare()
+            active.playWhenReady = false
+        }
+    }
 
     LaunchedEffect(snapshotToken, startId) {
         viewModel.start(snapshotToken, startId)
@@ -134,8 +224,8 @@ fun ViewerScreen(
             }
             val send =
                 Intent(Intent.ACTION_SEND).apply {
-                    type = details.mimeType.ifBlank { "image/*" }
-                    putExtra(Intent.EXTRA_STREAM, photoUri(details.volume, id))
+                    type = details.shareMimeType()
+                    putExtra(Intent.EXTRA_STREAM, details.contentUri())
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             if (!context.canHandle(send)) {
@@ -159,10 +249,7 @@ fun ViewerScreen(
             }
             val view =
                 Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(
-                        photoUri(details.volume, id),
-                        details.mimeType.ifBlank { "image/*" },
-                    )
+                    setDataAndType(details.contentUri(), details.shareMimeType())
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             if (!context.canHandle(view)) {
@@ -195,15 +282,24 @@ fun ViewerScreen(
                 ViewerPager(
                     state = state,
                     viewModel = viewModel,
+                    player = player,
                     onTap = ::toggleChrome,
                 )
             }
         }
 
         if (chromeVisible) {
-            val currentId = state.currentId
-            val currentUsable = ready && currentId != null && currentId !in state.missing
-            val canFindSimilar = currentUsable && state.currentIndexed == true
+            val currentItem = state.currentItem
+            val currentUsable = ready && currentItem != null && currentItem.id !in state.missing
+            val findSimilarAllowed =
+                currentItem != null &&
+                    findSimilarInput(
+                        kind = currentItem.kind,
+                        id = currentItem.id,
+                        frameMs = currentItem.frameMs,
+                        indexed = state.currentIndexed == true,
+                    ) != null
+            val canFindSimilar = currentUsable && findSimilarAllowed
             TopAppBar(
                 modifier = Modifier.align(Alignment.TopCenter),
                 title = {},
@@ -224,7 +320,7 @@ fun ViewerScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { currentId?.let(::share) },
+                        onClick = { currentItem?.let { share(it.id) } },
                         enabled = currentUsable,
                     ) {
                         Icon(
@@ -233,7 +329,7 @@ fun ViewerScreen(
                         )
                     }
                     IconButton(
-                        onClick = { currentId?.let(::openWith) },
+                        onClick = { currentItem?.let { openWith(it.id) } },
                         enabled = currentUsable,
                     ) {
                         Icon(
@@ -243,8 +339,8 @@ fun ViewerScreen(
                     }
                     IconButton(
                         onClick = {
-                            currentId?.let { id ->
-                                viewModel.startFindSimilar(id)
+                            currentItem?.let { item ->
+                                viewModel.startFindSimilar(item)
                                 onBack()
                             }
                         },
@@ -256,7 +352,7 @@ fun ViewerScreen(
                         )
                     }
                     IconButton(
-                        onClick = { currentId?.let(viewModel::openInfo) },
+                        onClick = { currentItem?.let { viewModel.openInfo(it.id) } },
                         enabled = currentUsable,
                     ) {
                         Icon(
@@ -283,6 +379,7 @@ fun ViewerScreen(
 private fun ViewerPager(
     state: ViewerUiState,
     viewModel: ViewerViewModel,
+    player: ExoPlayer?,
     onTap: () -> Unit,
 ) {
     val pagerState =
@@ -293,7 +390,7 @@ private fun ViewerPager(
     val currentVisible by rememberUpdatedState(state.visible)
 
     LaunchedEffect(state.visible, state.currentId) {
-        val target = state.currentId?.let { state.visible.indexOf(it) } ?: -1
+        val target = state.currentId?.let { id -> state.visible.indexOfFirst { it.id == id } } ?: -1
         if (target >= 0 && target != pagerState.currentPage) {
             pagerState.scrollToPage(target)
         }
@@ -302,27 +399,40 @@ private fun ViewerPager(
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
-                currentVisible.getOrNull(page)?.let(viewModel::onPageSettled)
+                currentVisible.getOrNull(page)?.let { viewModel.onPageSettled(it.id) }
             }
     }
 
     HorizontalPager(
         state = pagerState,
         modifier = Modifier.fillMaxSize(),
-        // Lazy-layout keys are saved into the SavedStateRegistry, so use the Bundle-safe Long
-        // value of the photo id. The pager only composes indices inside the current page count.
-        key = { page -> state.visible[page].value },
+        // Lazy-layout keys are saved into the SavedStateRegistry, so use the Bundle-safe String
+        // form of the item ID (unique across photos and videos, since both are Files _IDs).
+        key = { page -> "media-${state.visible[page].id.value}" },
         beyondViewportPageCount = 1,
     ) { page ->
-        val id = state.visible[page]
-        if (id in state.missing) {
-            MissingPhotoPage(onTap = onTap)
-        } else {
-            PhotoPage(
-                id = id,
-                onTap = onTap,
-                onError = { throwable -> viewModel.onImageError(id, throwable) },
-            )
+        val item = state.visible[page]
+        when {
+            item.id in state.missing || item.id in state.loadFailed -> {
+                MissingPhotoPage(onTap = onTap)
+            }
+
+            item.kind == MediaKind.VIDEO -> {
+                // The system thumbnail until the page settles; then the one shared player.
+                if (pagerState.settledPage == page && player != null) {
+                    VideoPlayerPage(player = player)
+                } else {
+                    VideoThumbnailPage(item = item, onTap = onTap)
+                }
+            }
+
+            else -> {
+                PhotoPage(
+                    id = item.id,
+                    onTap = onTap,
+                    onError = { throwable -> viewModel.onImageError(item.id, throwable) },
+                )
+            }
         }
     }
 }
@@ -357,6 +467,55 @@ private fun PhotoPage(
         modifier = Modifier.fillMaxSize(),
         contentScale = ContentScale.Fit,
         onClick = { onTap() },
+    )
+}
+
+@Composable
+private fun VideoThumbnailPage(
+    item: ViewerItem,
+    onTap: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onTap,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = VideoThumbnail(id = item.id),
+            contentDescription = stringResource(R.string.search_video_content_description),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Icon(
+            painter = painterResource(R.drawable.ic_play),
+            contentDescription = stringResource(R.string.search_video_play_content_description),
+            tint = Color.White,
+            modifier = Modifier.size(56.dp),
+        )
+    }
+}
+
+@Composable
+private fun VideoPlayerPage(player: ExoPlayer) {
+    AndroidView(
+        factory = { context ->
+            PlayerView(context).apply {
+                useController = true
+                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+            }
+        },
+        update = { view ->
+            view.player = player
+            view.useController = true
+        },
+        onRelease = { view -> view.player = null },
+        modifier = Modifier.fillMaxSize(),
     )
 }
 
@@ -415,5 +574,20 @@ private fun AllMissing(onBack: () -> Unit) {
         }
     }
 }
+
+/** Share/Open with use the video's own MIME type; the fallback follows the kind. */
+private fun MediaDetails.shareMimeType(): String =
+    mimeType.ifBlank {
+        when (kind) {
+            MediaKind.PHOTO -> "image/*"
+            MediaKind.VIDEO -> "video/*"
+        }
+    }
+
+private fun MediaDetails.contentUri(): Uri =
+    when (kind) {
+        MediaKind.PHOTO -> photoUri(volume, id)
+        MediaKind.VIDEO -> videoUri(volume, id)
+    }
 
 private fun Context.canHandle(intent: Intent): Boolean = packageManager.queryIntentActivities(intent, 0).isNotEmpty()

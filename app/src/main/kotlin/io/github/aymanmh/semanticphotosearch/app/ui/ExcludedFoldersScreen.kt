@@ -81,7 +81,13 @@ fun ExcludedFoldersScreen(onBack: () -> Unit) {
                             Text(folder.name.ifBlank { stringResource(R.string.settings_excluded_folders) })
                         },
                         supportingContent = {
-                            Text(stringResource(R.string.search_folders_count, folder.photoCount))
+                            Text(
+                                if (state.settings.indexVideos) {
+                                    stringResource(R.string.search_folders_counts, folder.photoCount, folder.videoCount)
+                                } else {
+                                    stringResource(R.string.search_folders_count, folder.photoCount)
+                                },
+                            )
                         },
                         trailingContent = {
                             Checkbox(

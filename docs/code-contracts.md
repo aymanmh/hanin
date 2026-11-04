@@ -35,6 +35,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 > **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** renames `Photo` → `MediaItem`, `PhotoCatalog` → `MediaCatalog`, `allPhotos` → `allMedia`, `ScoredPhoto` → `ScoredItem` (§1.2, §1.5, §1.7); `MediaKind`, `Folder.videoCount`, `MediaCatalog.videoAccess()` and `includeVideos`; `VideoFrameSource`/`VideoFrameReader`/`VideoFrame` (§1.5); `IndexedFrame`, `IndexedVideo` and the `VectorIndex` video methods (§1.5); `SearchFilters.kinds`, `SearchInput.Similar.frameMs`, `NameMatch` (§1.7); `FrameSampler`, `FrameHash`, `WorkUnits`, `FileNameMatcher.MEDIA_EXTENSIONS` (§1.8); `IndexProgress` per-kind fields, `IndexStage.EXTRACT`, the video path of `RunIndexing`, video rules for `SearchableCount` and `ReconcileIndex`, new `SetVideoIndexing` (§1.9); `AppSettings.indexVideos` and key `index_videos` (§1.6, §4); tables `video_item`, `video_frame` (§3, Room still version 1); work units for the gates (§1.5b, §1.8). Rev. notes above keep the phase-1 names.
 >
 > **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
+>
+> **Rev. 4.2 (2026-11-04, slice 13):** no signature change. `SetVideoIndexing` is implemented exactly as §1.9 specifies (off deletes inside `withIndexingStopped` and requests no trigger). `MediaDetails` gains `kind` and `durationMs`, but it remains a `:data`-only detail type outside this contract, as `slices/07-viewer.md` decided; the Viewer's new `ViewerItem` snapshot is `:app`-internal too.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
 

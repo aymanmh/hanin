@@ -19,18 +19,23 @@ import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.ChangeModel
+import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.MediaCatalog
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.SearchHistory
+import io.github.aymanmh.semanticphotosearch.domain.SetVideoIndexing
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
+import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
+import io.github.aymanmh.semanticphotosearch.domain.VideoIndexEstimate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +46,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,6 +66,14 @@ data class SettingsUiState(
     val downloading: Boolean = false,
     val busy: Boolean = false,
     val importResult: ModelImportResult? = null,
+    /** Indexed video items. */
+    val videoCount: Int = 0,
+    /** Stored video frames; shown with the video index in "Storage used". */
+    val frameCount: Int = 0,
+    /** Eligible videos (catalog minus excluded folders); the toggle's estimate uses them. */
+    val eligibleVideoCount: Int = 0,
+    val eligibleVideoDurationMs: Long = 0,
+    val videoEstimate: Eta.Range? = null,
 )
 
 sealed interface SettingsEffect {
@@ -75,6 +89,10 @@ sealed interface SettingsEffect {
 
     data class ImportFinished(
         val result: ModelImportResult,
+    ) : SettingsEffect
+
+    data class VideoIndexUpdated(
+        val enabled: Boolean,
     ) : SettingsEffect
 }
 
@@ -95,6 +113,8 @@ class SettingsViewModel
         private val indexing: IndexingControl,
         private val changeModel: ChangeModel,
         private val recheckAccess: RecheckAccess,
+        private val vectorIndex: VectorIndex,
+        private val videoIndexing: SetVideoIndexing,
     ) : ViewModel() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val mutableState = MutableStateFlow(SettingsUiState())
@@ -113,10 +133,30 @@ class SettingsViewModel
         fun refresh() {
             scope.launch {
                 val access = catalog.accessLevel()
-                val photos = if (access == PhotoAccess.NONE) emptyList() else quietly { catalog.allMedia(includeVideos = false) }.orEmpty()
-                val selected = if (access == PhotoAccess.PARTIAL) photos.size else 0
-                val folders = if (access == PhotoAccess.NONE) emptyList() else foldersOf(photos)
+                val appSettings = quietly { settings.settings.first() } ?: mutableState.value.settings
+                // Videos are read even while indexing them is off: the "on" dialog needs their
+                // count and estimate before the setting flips. Rows and counts only show them when
+                // indexVideos is on.
+                val media =
+                    if (access == PhotoAccess.NONE) {
+                        emptyList()
+                    } else {
+                        quietly { catalog.allMedia(includeVideos = catalog.videoAccess()) }.orEmpty()
+                    }
+                val selected =
+                    if (access == PhotoAccess.PARTIAL) {
+                        media.count { it.kind == MediaKind.PHOTO || appSettings.indexVideos }
+                    } else {
+                        0
+                    }
+                val folders = if (access == PhotoAccess.NONE) emptyList() else foldersOf(media)
+                val eligibleVideos =
+                    media.filter {
+                        it.kind == MediaKind.VIDEO && it.bucketId !in appSettings.excludedBucketIds
+                    }
                 val sizes = withContext(Dispatchers.IO) { storageSizes() }
+                val indexedVideos = quietly { vectorIndex.videoCount() } ?: 0
+                val frames = quietly { vectorIndex.frameCount() } ?: 0
                 mutableState.update {
                     it.copy(
                         access = access,
@@ -125,7 +165,35 @@ class SettingsViewModel
                         modelStatus = modelFiles.status(),
                         modelSizeBytes = sizes.first,
                         databaseSizeBytes = sizes.second,
+                        videoCount = indexedVideos,
+                        frameCount = frames,
+                        eligibleVideoCount = eligibleVideos.size,
+                        eligibleVideoDurationMs = eligibleVideos.sumOf { video -> video.durationMs },
+                        videoEstimate =
+                            if (eligibleVideos.isEmpty()) null else VideoIndexEstimate.range(eligibleVideos),
                     )
+                }
+            }
+        }
+
+        /**
+         * The "Search videos" toggle. On goes through [SetVideoIndexing]'s normal start path; off
+         * deletes the video index with indexing stopped, after the caller's confirmation.
+         */
+        fun setVideoIndexing(enabled: Boolean) {
+            if (mutableState.value.busy) return
+            scope.launch {
+                mutableState.update { it.copy(busy = true) }
+                try {
+                    videoIndexing(enabled)
+                    effectChannel.send(SettingsEffect.VideoIndexUpdated(enabled))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    effectChannel.send(SettingsEffect.ChangeFailed)
+                } finally {
+                    mutableState.update { it.copy(busy = false) }
+                    refresh()
                 }
             }
         }
@@ -272,7 +340,9 @@ class SettingsViewModel
         private fun observeSettings() {
             scope.launch {
                 settings.settings.collect { appSettings ->
+                    val previous = mutableState.value.settings.indexVideos
                     mutableState.update { it.copy(settings = appSettings) }
+                    if (previous != appSettings.indexVideos) refresh()
                 }
             }
         }

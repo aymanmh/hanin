@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import java.text.DateFormat
 import java.util.Date
 
@@ -108,6 +109,22 @@ private fun ViewerInfoRows(info: ViewerInfo) {
         label = stringResource(R.string.viewer_info_path),
         value = viewerPath(details.relativePath, details.displayName, details.volume),
     )
+    if (details.kind == MediaKind.VIDEO) {
+        InfoRow(
+            label = stringResource(R.string.viewer_info_duration),
+            value = formatMediaTime(details.durationMs),
+        )
+        InfoRow(
+            label = stringResource(R.string.viewer_info_opened_at),
+            value = formatMediaTime(info.openedAtMs ?: 0L),
+        )
+        info.framesIndexed?.let { frames ->
+            InfoRow(
+                label = stringResource(R.string.viewer_info_frames_indexed),
+                value = frames.toString(),
+            )
+        }
+    }
 
     val index = info.index
     if (index == null) {

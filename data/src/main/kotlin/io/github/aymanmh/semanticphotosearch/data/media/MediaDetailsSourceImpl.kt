@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.domain.CatalogUnavailableException
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,9 +21,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Reads one photo's details and checks a batch of IDs against MediaStore. Read-only, uses the same
- * synthetic external volume URI as the catalog, and leaves pending/trashed items to MediaStore's
- * default matching.
+ * Reads one photo's or video's details and checks a batch of IDs against MediaStore. Read-only,
+ * uses the same Files URI and synthetic external volume as the catalog, and leaves
+ * pending/trashed items to MediaStore's default matching.
  */
 @Singleton
 class MediaDetailsSourceImpl
@@ -76,7 +77,7 @@ class MediaDetailsSourceImpl
             args: Array<String>,
         ): Cursor =
             try {
-                resolver.query(PHOTO_URI, projection, selection, args, null)
+                resolver.query(FILES_URI, projection, selection, args, null)
                     ?: throw CatalogUnavailableException("MediaItem details query returned no cursor")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -100,13 +101,22 @@ class MediaDetailsSourceImpl
                 height = getInt(getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)),
                 orientation = getInt(getColumnIndexOrThrow(MediaStore.MediaColumns.ORIENTATION)),
                 mimeType = getString(getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)) ?: "",
+                kind =
+                    if (getInt(getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)) ==
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    ) {
+                        MediaKind.VIDEO
+                    } else {
+                        MediaKind.PHOTO
+                    },
+                durationMs = getLong(getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)),
             )
         }
 
         private companion object {
             const val MAX_IDS_PER_QUERY = 500
 
-            val PHOTO_URI: Uri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            val FILES_URI: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
             val DETAILS_PROJECTION =
                 arrayOf(
@@ -121,6 +131,8 @@ class MediaDetailsSourceImpl
                     MediaStore.MediaColumns.HEIGHT,
                     MediaStore.MediaColumns.ORIENTATION,
                     MediaStore.MediaColumns.MIME_TYPE,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE,
+                    MediaStore.MediaColumns.DURATION,
                 )
             val EXISTING_PROJECTION = arrayOf(MediaStore.MediaColumns._ID)
         }
