@@ -81,7 +81,7 @@ class RunIndexingGuardTest {
             assertEquals(setOf(MediaId(1)), env.index.deleteCalls.single())
             assertNull(env.row(1))
             assertNotNull(env.row(2))
-            assertEquals(0, env.runStore.eligible)
+            assertEquals(EligibleCounts(), env.runStore.eligible)
         }
 
     @Test

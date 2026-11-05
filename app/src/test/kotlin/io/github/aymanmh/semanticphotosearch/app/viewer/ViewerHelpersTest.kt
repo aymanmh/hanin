@@ -8,6 +8,7 @@ package io.github.aymanmh.semanticphotosearch.app.viewer
 import io.github.aymanmh.semanticphotosearch.app.search.findSimilarInput
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaKind
+import io.github.aymanmh.semanticphotosearch.domain.SearchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -177,8 +178,17 @@ class ViewerHelpersTest {
     }
 
     @Test
-    fun uView13FindSimilarOnAVideoNeedsTheOpenedFrame() {
-        assertNotNull(findSimilarInput(MediaKind.VIDEO, id(10), frameMs = 5_000, indexed = true))
+    fun uView13FindSimilarOnAVideoUsesItsOpenedOrEarliestFrame() {
+        assertEquals(
+            SearchInput.Similar(id(10), 5_000),
+            findSimilarInput(MediaKind.VIDEO, id(10), frameMs = 5_000, indexed = true),
+        )
+        // A name match with at least one indexed frame uses its earliest frame (B4).
+        assertEquals(
+            SearchInput.Similar(id(11), 2_500),
+            findSimilarInput(MediaKind.VIDEO, id(11), frameMs = null, indexed = true, firstFrameMs = 2_500),
+        )
+        // No frame at all: disabled, and Similar(video, null) is never built.
         assertNull(findSimilarInput(MediaKind.VIDEO, id(10), frameMs = null, indexed = true))
         assertNull(findSimilarInput(MediaKind.VIDEO, id(10), frameMs = 5_000, indexed = false))
         assertNotNull(findSimilarInput(MediaKind.PHOTO, id(1), frameMs = null, indexed = true))
@@ -207,6 +217,14 @@ class ViewerHelpersTest {
             ViewerInfoRows(showOpenedAt = false, showBackend = true, showFramesIndexed = false),
             viewerInfoRows(MediaKind.PHOTO, openedAtMs = null, framesIndexed = null),
         )
+    }
+
+    @Test
+    fun uView15TheUnavailablePlaceholderIsKindAware() {
+        assertEquals(MediaKind.VIDEO, viewerMissingKind(listOf(MediaKind.VIDEO)))
+        assertEquals(MediaKind.PHOTO, viewerMissingKind(listOf(MediaKind.PHOTO)))
+        assertEquals(MediaKind.PHOTO, viewerMissingKind(listOf(MediaKind.PHOTO, MediaKind.VIDEO)))
+        assertEquals(MediaKind.PHOTO, viewerMissingKind(emptyList()))
     }
 
     private fun assertViewerErrorSafe(

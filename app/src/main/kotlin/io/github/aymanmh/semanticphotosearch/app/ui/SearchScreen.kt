@@ -203,7 +203,7 @@ fun SearchScreen(
             SearchField(
                 state = state,
                 viewModel = viewModel,
-                placeholder = stringResource(R.string.home_hint),
+                placeholder = stringResource(if (state.indexVideos) R.string.home_hint_videos else R.string.home_hint),
             )
             if (state.isHome && state.photosLoaded && state.accessStateLoaded && surfaces.introCard) {
                 PartialAccessIntroCard(
@@ -659,6 +659,7 @@ private fun HomeContent(
     Column(modifier = Modifier.fillMaxSize()) {
         IndexingBanner(
             banner = state.banner,
+            videoAware = state.indexVideos,
             onPause = viewModel::pauseIndexing,
             onResume = viewModel::resumeIndexing,
             onGrantPermission = onGrantPermission,
@@ -884,7 +885,11 @@ private fun ResultsContent(
             }
 
             state.searched && state.allItems.isEmpty() -> {
-                CenteredMessage(stringResource(R.string.search_results_empty))
+                CenteredMessage(
+                    stringResource(
+                        if (state.indexVideos) R.string.search_results_empty_videos else R.string.search_results_empty,
+                    ),
+                )
             }
 
             else -> {
@@ -1058,7 +1063,12 @@ private fun PhotoCell(
             )
         }
         if (!state.selectionMode) {
-            val findSimilarEnabled = resultFindSimilar(item, item.id in state.indexedIds) != null
+            val findSimilarEnabled =
+                resultFindSimilar(
+                    item = item,
+                    indexed = item.id in state.indexedIds,
+                    firstFrameMs = state.firstFrameMs[item.id],
+                ) != null
             Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                 IconButton(
                     onClick = { menuOpen = true },

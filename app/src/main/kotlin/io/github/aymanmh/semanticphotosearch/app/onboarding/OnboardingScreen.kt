@@ -57,6 +57,7 @@ import io.github.aymanmh.semanticphotosearch.app.model.DownloadWaiting
 import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
+import io.github.aymanmh.semanticphotosearch.app.ui.durationRangeText
 import io.github.aymanmh.semanticphotosearch.app.ui.durationText
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
@@ -383,8 +384,7 @@ private fun VideosStep(state: OnboardingUiState) {
                 R.string.onboarding_videos_body,
                 videosText,
                 totalDuration,
-                durationText(estimate.minMs),
-                durationText(estimate.maxMs),
+                durationRangeText(estimate.minMs, estimate.maxMs),
             ),
         )
     } else {

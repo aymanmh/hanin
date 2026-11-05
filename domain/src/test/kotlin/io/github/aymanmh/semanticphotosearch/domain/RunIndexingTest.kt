@@ -31,7 +31,7 @@ class RunIndexingTest {
                 env.runIndexing.run(IndexTrigger.FIRST_INDEX, BackendKind.CPU).collect { progress ->
                     if (progress.phase == IndexPhase.LOADING_MODEL) {
                         seenWhileLoading = true
-                        assertEquals(3, env.runStore.eligible)
+                        assertEquals(EligibleCounts(photos = 3), env.runStore.eligible)
                         assertEquals(PhotoAccess.FULL, env.runStore.access)
                         throw CancellationException("scope recorded")
                     }
@@ -62,7 +62,7 @@ class RunIndexingTest {
             assertEquals(listOf(16, 4), env.index.upsertCalls.map { it.size })
             assertEquals(20, env.index.count())
             assertEquals(IndexPhase.DONE, progresses.last().phase)
-            assertEquals(20, env.runStore.eligible)
+            assertEquals(EligibleCounts(photos = 20), env.runStore.eligible)
             assertEquals(PhotoAccess.FULL, env.runStore.access)
         }
 

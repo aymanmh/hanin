@@ -154,6 +154,11 @@ data class SearchUiState(
     val historyLoaded: Boolean = false,
     val selectedIds: Set<MediaId> = emptySet(),
     val indexedIds: Set<MediaId> = emptySet(),
+    /**
+     * A video name match's earliest indexed frame, resolved for the find-similar rule (B4). The
+     * shared guard never builds `Similar(video, null)`.
+     */
+    val firstFrameMs: Map<MediaId, Long> = emptyMap(),
     val indexedFraction: Float? = null,
     val yearSuggestion: YearSuggestion? = null,
     val banner: IndexingBannerState = IndexingBannerState(),

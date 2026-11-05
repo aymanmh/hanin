@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.EligibleCounts
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.ONBOARDING_STEP_LEGACY_ORDINAL
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
@@ -132,7 +133,7 @@ class SettingsAndRunStoreTest {
             assertNull(runStore.pendingMassRemoval())
             assertEquals(emptyMap<String, String>(), runStore.mediaStoreVersions())
             assertNull(runStore.lastAccessLevel())
-            assertEquals(0, runStore.lastEligibleCount())
+            assertEquals(EligibleCounts(), runStore.lastEligibleCounts())
             assertEquals(0, runStore.lastExcludedCount())
             assertEquals(0L, runStore.lastUpdateCompletedMs())
 
@@ -155,8 +156,10 @@ class SettingsAndRunStoreTest {
             dataStore.edit { it[PreferencesKeys.lastAccessLevel] = "" }
             assertNull(runStore.lastAccessLevel())
 
-            runStore.setLastEligibleCount(42)
-            assertEquals(42, runStore.lastEligibleCount())
+            runStore.setLastEligibleCounts(EligibleCounts(photos = 40, videos = 2))
+            assertEquals(EligibleCounts(photos = 40, videos = 2), runStore.lastEligibleCounts())
+            assertEquals(42, runStore.lastEligibleCounts().total(indexVideos = true))
+            assertEquals(40, runStore.lastEligibleCounts().total(indexVideos = false))
 
             runStore.setLastExcludedCount(7)
             assertEquals(7, runStore.lastExcludedCount())

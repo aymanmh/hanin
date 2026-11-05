@@ -79,6 +79,23 @@ class SetVideoIndexingTest {
             assertTrue(events.indexOf("stop:end") > events.indexOf("deleteAllVideos"))
         }
 
+    @Test
+    fun uVset4OffAfterCompleteIndexingLeavesNoVideoPending() =
+        runTest {
+            settings.set(AppSettings(indexVideos = true))
+            vectorIndex.seedVideo(video(1))
+            // Complete indexing with both kinds eligible and every item indexed.
+            val counts = EligibleCounts(photos = 10, videos = 2)
+            assertEquals(2, counts.pending(indexVideos = true, indexed = 10, skipped = 0))
+
+            setVideoIndexing(false)
+
+            assertTrue(vectorIndex.videoRows.isEmpty())
+            // The videos are gone and the off scope counts photos only, so nothing is pending —
+            // no indexing run is needed to correct the badge.
+            assertEquals(0, counts.pending(indexVideos = false, indexed = 10, skipped = 0))
+        }
+
     private fun video(id: Long): IndexedVideo =
         IndexedVideo(
             id = MediaId(id),

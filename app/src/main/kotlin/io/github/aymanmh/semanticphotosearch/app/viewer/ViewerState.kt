@@ -23,6 +23,8 @@ data class ViewerUiState(
     val initialized: Boolean = false,
     /** True/false once the index was checked for [currentItem]; null while checking. */
     val currentIndexed: Boolean? = null,
+    /** A name-match video's earliest indexed frame; null for photos or a video with no frame. */
+    val currentFirstFrameMs: Long? = null,
     val infoOpen: Boolean = false,
     val infoLoading: Boolean = false,
     val info: ViewerInfo? = null,

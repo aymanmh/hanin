@@ -398,27 +398,30 @@ internal fun viewerItems(items: List<ResultItem>): List<ViewerItem> =
 
 /**
  * The "find similar" input for one result, or null when the action is disabled (U-SEARCH 19,
- * U-VIEW 13). A photo needs its stored vector; a video needs the matching moment it was opened at,
- * because the first stored frame of a name match is arbitrary. The UI never sends
- * `Similar(video, null)`.
+ * U-VIEW 13; patch 13.2, B4). A photo needs its stored vector. A video uses the matching moment it
+ * was opened at; a name-match video with at least one indexed frame uses its earliest indexed
+ * frame, resolved by the caller before this rule. The UI never sends `Similar(video, null)`.
  */
 internal fun findSimilarInput(
     kind: MediaKind,
     id: MediaId,
     frameMs: Long?,
     indexed: Boolean,
-): SearchInput.Similar? =
-    if (indexed && (kind == MediaKind.PHOTO || frameMs != null)) {
-        SearchInput.Similar(id, frameMs)
-    } else {
-        null
+    firstFrameMs: Long? = null,
+): SearchInput.Similar? {
+    if (!indexed) return null
+    return when (kind) {
+        MediaKind.PHOTO -> SearchInput.Similar(id, null)
+        MediaKind.VIDEO -> (frameMs ?: firstFrameMs)?.let { resolved -> SearchInput.Similar(id, resolved) }
     }
+}
 
 /** The grid tile's "find similar" rule; null means the menu entry is disabled. */
 internal fun resultFindSimilar(
     item: ResultItem,
     indexed: Boolean,
-): SearchInput.Similar? = findSimilarInput(item.kind, item.id, item.frameMs, indexed)
+    firstFrameMs: Long? = null,
+): SearchInput.Similar? = findSimilarInput(item.kind, item.id, item.frameMs, indexed, firstFrameMs)
 
 internal fun yearRange(year: Int): DateRange =
     DateRange(

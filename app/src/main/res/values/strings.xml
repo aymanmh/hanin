@@ -15,10 +15,10 @@
     <string name="indexing_channel_progress_description">Bulk-index progress, pause reasons and large update runs.</string>
     <string name="indexing_channel_done">Indexing done</string>
     <string name="indexing_channel_done_description">First-index completion and failures that need attention.</string>
-    <string name="indexing_notification_title">Indexing photos</string>
+    <string name="indexing_notification_title">Indexing media</string>
     <string name="indexing_notification_preparing">Preparing…</string>
-    <string name="indexing_notification_diffing">Checking the photo library</string>
-    <string name="indexing_notification_progress">%1$d of %2$d photos</string>
+    <string name="indexing_notification_diffing">Checking the media library</string>
+    <string name="indexing_notification_progress">%1$d of %2$d items</string>
     <string name="indexing_notification_paused">Paused: %1$s</string>
     <string name="indexing_notification_switching">Switching to CPU</string>
     <string name="indexing_notification_done">Indexing complete</string>
@@ -37,10 +37,11 @@
         <item quantity="one">Index up to date, %1$d photo searchable.</item>
         <item quantity="other">Index up to date, %1$d photos searchable.</item>
     </plurals>
-    <string name="indexing_worker_title">Updating photo index</string>
-    <string name="indexing_worker_text">Preparing to index new photos</string>
+    <string name="indexing_worker_title">Updating the index</string>
+    <string name="indexing_worker_text">Preparing to index new media</string>
 
     <string name="home_hint">Describe a photo…</string>
+    <string name="home_hint_videos">Describe a photo or video…</string>
     <string name="search_icon_content_description">Search</string>
     <string name="search_clear_content_description">Clear search</string>
     <string name="home_recent_title">Recent searches</string>
@@ -51,6 +52,7 @@
     <string name="search_results_file_name">File name</string>
     <string name="search_results_less_relevant">Less relevant</string>
     <string name="search_results_empty">No photos match this search.</string>
+    <string name="search_results_empty_videos">No photos or videos match this search.</string>
     <string name="search_results_searching">Searching…</string>
     <string name="search_indexed_notice">%1$d%% indexed</string>
     <string name="search_filter_date">Date</string>
@@ -97,13 +99,14 @@
     <string name="banner_details_show">Details</string>
     <string name="banner_details_hide">Hide details</string>
     <string name="banner_checking">Checking the photo library…</string>
+    <string name="banner_checking_videos">Checking the media library…</string>
     <string name="banner_loading_model">Loading model…</string>
     <string name="banner_preparing_gpu">Preparing GPU…</string>
     <string name="banner_switching">Switching to CPU…</string>
     <string name="banner_indexing">Indexing %1$d of %2$d</string>
     <string name="banner_estimating">Estimating time left…</string>
     <string name="banner_eta_single">About %1$s left</string>
-    <string name="banner_eta_range">About %1$s–%2$s left</string>
+    <string name="banner_eta_range">About %1$s left</string>
     <string name="banner_paused">Paused: %1$s</string>
     <string name="banner_percent">%1$d%% indexed</string>
     <string name="banner_idle_pending">Pending %1$d · waiting for the next indexing run</string>
@@ -132,14 +135,14 @@
     <string name="banner_using_cpu">Using CPU (slower)</string>
     <string name="banner_samsung_hint">Updates look delayed. Set battery usage to Unrestricted and check the Sleeping-apps lists.</string>
     <string name="banner_escalation_postponed">A large update is waiting for the next app open.</string>
-    <string name="banner_skipped_link">%1$d photos skipped</string>
+    <string name="banner_skipped_link">%1$d skipped</string>
     <string name="banner_grant_permission">Grant permission</string>
     <string name="banner_retry">Retry</string>
     <string name="banner_install_model_hint">The model is missing.</string>
     <string name="banner_rebuild_index">Rebuild index</string>
-    <string name="banner_abort_no_permission">Photo access is off.</string>
-    <string name="banner_abort_catalog_failed">Could not read the photo library.</string>
-    <string name="banner_abort_empty_gallery">No photos found on this device.</string>
+    <string name="banner_abort_no_permission">Media access is off.</string>
+    <string name="banner_abort_catalog_failed">Could not read the media library.</string>
+    <string name="banner_abort_empty_gallery">No media found on this device.</string>
     <string name="banner_abort_model_missing">The model is missing.</string>
     <string name="banner_abort_engine_failed">The model could not run.</string>
     <string name="banner_abort_index_mismatch">The index was built with a different model.</string>
@@ -153,13 +156,28 @@
     <string name="thermal_shutdown">shutdown</string>
     <string name="thermal_unknown">unknown</string>
     <string name="duration_less_than_minute">less than a minute</string>
-    <string name="duration_minutes">%1$d min</string>
-    <string name="duration_hours">%1$d h</string>
-    <string name="duration_hours_minutes">%1$d h %2$d min</string>
+    <plurals name="duration_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="duration_hours">
+        <item quantity="one">%1$d hour</item>
+        <item quantity="other">%1$d hours</item>
+    </plurals>
+    <string name="duration_hours_minutes">%1$s %2$s</string>
+    <plurals name="duration_minutes_range">
+        <item quantity="one">%1$d–%2$d minute</item>
+        <item quantity="other">%1$d–%2$d minutes</item>
+    </plurals>
+    <plurals name="duration_hours_range">
+        <item quantity="one">%1$d–%2$d hour</item>
+        <item quantity="other">%1$d–%2$d hours</item>
+    </plurals>
+    <string name="duration_range_join">%1$s–%2$s</string>
 
-    <string name="skipped_photos_title">Skipped photos</string>
-    <string name="skipped_photos_empty">No photos were skipped.</string>
-    <string name="skipped_photos_unavailable">The photo library is unavailable.</string>
+    <string name="skipped_photos_title">Skipped items</string>
+    <string name="skipped_photos_empty">Nothing was skipped.</string>
+    <string name="skipped_photos_unavailable">The media library is unavailable.</string>
 
     <string name="viewer_share">Share</string>
     <string name="viewer_share_title">Share photo</string>
@@ -170,6 +188,7 @@
     <string name="viewer_find_similar">Find similar</string>
     <string name="viewer_info">Info</string>
     <string name="viewer_missing_photo">This photo is no longer available</string>
+    <string name="viewer_missing_video">This video is no longer available</string>
     <string name="viewer_info_title">Info</string>
     <string name="viewer_info_loading">Loading info…</string>
     <string name="viewer_info_date_taken">Date taken</string>
@@ -246,7 +265,7 @@
         <item quantity="one">%1$d video</item>
         <item quantity="other">%1$d videos</item>
     </plurals>
-    <string name="onboarding_videos_body">You have %1$s (%2$s in total). Indexing them adds about %3$s–%4$s to the first index.</string>
+    <string name="onboarding_videos_body">You have %1$s (%2$s in total). Indexing them adds about %3$s to the first index.</string>
     <string name="onboarding_videos_body_no_estimate">You have %1$s (%2$s in total).</string>
     <string name="onboarding_videos_later">You can change this later in Settings.</string>
     <string name="onboarding_videos_include">Include videos</string>
@@ -275,7 +294,7 @@
     <string name="banner_ask_battery_exemption">Allow background indexing</string>
 
     <string name="indexing_failed_permission_title">Indexing stopped</string>
-    <string name="indexing_failed_permission_text">Photo access is off. Grant it to continue indexing.</string>
+    <string name="indexing_failed_permission_text">Media access is off. Grant it to continue indexing.</string>
     <string name="indexing_failed_model_title">Indexing stopped</string>
     <string name="indexing_failed_model_text">The model is missing. Download it to continue indexing.</string>
 
@@ -320,7 +339,7 @@
     <string name="photo_access_subtitle_none_videos">No photos or videos</string>
 
     <!-- Slice 9: Settings. -->
-    <string name="settings_photo_access">Photo access</string>
+    <string name="settings_media_access">Media access</string>
     <string name="settings_excluded_folders">Excluded folders</string>
     <string name="settings_excluded_folders_body">Choose folders to leave out of the index. Changes apply on the next indexing run.</string>
     <string name="settings_excluded_folders_empty">No folders to show.</string>
@@ -341,11 +360,11 @@
     <string name="settings_videos_body_off">Search your videos too, using frames from each video.</string>
     <string name="settings_videos_body_on">Videos are included in search.</string>
     <string name="settings_videos_on_title">Index videos?</string>
-    <string name="settings_videos_on_text">You have %1$s (%2$s in total). Indexing them adds about %3$s–%4$s.</string>
+    <string name="settings_videos_on_text">You have %1$s (%2$s in total). Indexing them adds about %3$s.</string>
     <string name="settings_videos_on_text_no_estimate">You have %1$s (%2$s in total).</string>
     <string name="settings_videos_on_confirm">Include videos</string>
     <string name="settings_videos_off_title">Delete the video index?</string>
-    <string name="settings_videos_off_text">Delete the video index? %1$s. Turning videos back on indexes them again, about %2$s–%3$s.</string>
+    <string name="settings_videos_off_text">Delete the video index? %1$s. Turning videos back on indexes them again, about %2$s.</string>
     <string name="settings_videos_off_text_no_estimate">Delete the video index? %1$s. Turning videos back on indexes them again later.</string>
     <string name="settings_videos_off_confirm">Delete</string>
     <plurals name="settings_videos_count">
@@ -374,13 +393,13 @@
     <string name="settings_model_delete_confirm_text">Search and indexing stop until the model is downloaded again. The index is kept.</string>
     <string name="settings_model_delete_confirm">Delete</string>
     <string name="settings_model_downloading">Downloading…</string>
-    <string name="settings_retry_skipped">Retry skipped photos</string>
+    <string name="settings_retry_skipped">Retry skipped items</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_body">Charging, backend and quality.</string>
     <string name="settings_about">About</string>
     <string name="settings_index_cleared">Index cleared; rebuilding starts now.</string>
     <string name="settings_model_deleted">Model deleted. The index is kept.</string>
-    <string name="settings_skipped_cleared">Skipped photos will be tried again.</string>
+    <string name="settings_skipped_cleared">Skipped items will be tried again.</string>
     <string name="settings_model_verification_failed">The model file could not be verified. Nothing was changed.</string>
     <string name="settings_change_failed">That change could not be applied.</string>
 
@@ -404,7 +423,7 @@
     <string name="settings_advanced_scores_body">Shows how closely each result matches the search</string>
 
     <string name="index_status_title">Index status</string>
-    <string name="index_status_access">Photo access: %1$s</string>
+    <string name="index_status_access">Media access: %1$s</string>
     <string name="index_status_access_full">All photos</string>
     <string name="index_status_access_partial">Selected photos</string>
     <string name="index_status_access_none">No photos</string>

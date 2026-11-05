@@ -36,6 +36,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 >
 > **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
 >
+> **Rev. 4.4 (2026-11-05, slice 13 patch 13.2):** `IndexRunStore.lastEligibleCount(): Int` becomes `lastEligibleCounts(): EligibleCounts` with the per-kind `last_eligible_photos` / `last_eligible_videos` keys (§1.5a, §4), so pending and `indexedFraction` can follow `indexVideos` without an indexing run (B2). The shared find-similar guard gains `firstFrameMs` (patch 13.2, B4); no other signature changes.
+>
 > **Rev. 4.3 (2026-11-05, slice 13 patch 13.1):** `AppSettings.onboardingStep` becomes `String?`, an explicit stable step key, and the DataStore key becomes `onboarding_step_key` (§1.6, §4). The old `onboarding_step` Int is read only to detect a legacy ordinal; an unknown key or a legacy ordinal is discarded and restarts onboarding at `PHOTOS` (no public installs, so no migration). No other signature changes.
 >
 > **Rev. 4.2 (2026-11-04, slice 13):** no signature change. `SetVideoIndexing` is implemented exactly as §1.9 specifies (off deletes inside `withIndexingStopped` and requests no trigger). `MediaDetails` gains `kind` and `durationMs`, but it remains a `:data`-only detail type outside this contract, as `slices/07-viewer.md` decided; the Viewer's new `ViewerItem` snapshot is `:app`-internal too.
@@ -393,8 +395,8 @@ interface IndexRunStore {
     suspend fun setMediaStoreVersions(versions: Map<String, String>)
     suspend fun lastAccessLevel(): PhotoAccess?
     suspend fun setLastAccessLevel(access: PhotoAccess)
-    suspend fun lastEligibleCount(): Int                            // 0 before the first diff
-    suspend fun setLastEligibleCount(count: Int)
+    suspend fun lastEligibleCounts(): EligibleCounts               // both 0 before the first diff
+    suspend fun setLastEligibleCounts(counts: EligibleCounts)
     suspend fun lastExcludedCount(): Int                            // catalog photos in excluded folders at the last diff; 0 before
     suspend fun setLastExcludedCount(count: Int)
     suspend fun lastUpdateCompletedMs(): Long                       // 0 = never
@@ -409,6 +411,10 @@ interface IndexRunStore {
     suspend fun setBulkIndexInProgress(value: Boolean, trigger: IndexTrigger? = null)
     val userPaused: Flow<Boolean>
     suspend fun setUserPaused(value: Boolean)
+}
+data class EligibleCounts(val photos: Int = 0, val videos: Int = 0) {
+    fun total(indexVideos: Boolean): Int
+    fun pending(indexVideos: Boolean, indexed: Int, skipped: Int): Int
 }
 data class PendingMassRemoval(val count: Int, val firstSeenMs: Long)
 
@@ -717,7 +723,7 @@ Behaviour:
 2. **Text:** `engine.use(UI, preferred)`, where `preferred` is GPU if `backendMode == GPU`, else CPU. Inside the block, if `embedder.descriptor.indexKey != metadata.indexKey`, throw `IndexMismatchException`; otherwise call `embedText`. Name matches come from `vectorSearch.nameMatches(FileNameMatcher.tokenizeQuery(q), filters, config.nameMatchCap)`. Semantic results come from `topK(…, config.topK, exclude = nameMatches)`. The year suggestion comes from `YearDetector` and is never applied.
 3. **Similar:** for a photo `vectorIndex.get(source)`; for a video `vectorIndex.frame(source, frameMs ?: 0)` (the first stored frame when `frameMs` is null; rev. 4.1: the UI never sends a null `frameMs` for a video, because Find similar is disabled for a name match). Null means an empty result. No embedder call and no key check. No name matches. `exclude = {source}` (the whole video). `yearSuggestion = null`.
 4. `dividerIndex = Divider.index(semantic scores, scoring.forIndex(metadata.indexKey))`, on item scores (a video's best frame); `minScore` likewise (text only).
-5. `indexedFraction` (items): `eligible = runStore.lastEligibleCount()`. If eligible is 0, the value is `1f`; otherwise `min(1f, vectorIndex.count().toFloat() / eligible)`.
+5. `indexedFraction` (items): `eligible = runStore.lastEligibleCounts().total(settings.indexVideos)`. If eligible is 0, the value is `1f`; otherwise `min(1f, vectorIndex.count().toFloat() / eligible)`. The per-kind split lets the fraction follow the video scope without a run (patch 13.2, B2).
 6. It does not write search history. The UI does that on submit or when a result is opened.
 
 #### `RunIndexing`
@@ -1137,7 +1143,8 @@ File: `settings.preferences_pb`.
 | `pending_mass_removal` | Int | 0 | `IndexRunStore.pendingMassRemoval.count` (0 = none) (`runtime-behaviour.md` §4.4) |
 | `pending_mass_removal_at_ms` | Long | 0 | `IndexRunStore.pendingMassRemoval.firstSeenMs` |
 | `last_access_level` | String | "" | `IndexRunStore.lastAccessLevel` (`""` = null) |
-| `last_eligible_count` | Int | 0 | `IndexRunStore.lastEligibleCount` |
+| `last_eligible_photos` | Int | 0 | `IndexRunStore.lastEligibleCounts().photos` |
+| `last_eligible_videos` | Int | 0 | `IndexRunStore.lastEligibleCounts().videos` |
 | `last_excluded_count` | Int | 0 | `IndexRunStore.lastExcludedCount` (banner "excluded" count) |
 | `last_update_completed_ms` | Long | 0 | `IndexRunStore.lastUpdateCompletedMs` (Samsung delay hint) |
 | `mobile_data_allowed_for_download` | Boolean | false | `ModelDownloadPrefs.mobileDataAllowed`: user approved the model download on mobile data |

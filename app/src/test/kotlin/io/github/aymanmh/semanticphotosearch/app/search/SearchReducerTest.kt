@@ -378,7 +378,7 @@ class SearchReducerTest {
     }
 
     @Test
-    fun uSearch19FindSimilarIsDisabledForAVideoWithoutAMatchingMoment() {
+    fun uSearch19FindSimilarUsesTheOpenedOrEarliestFrameAndNeverANullVideoFrame() {
         val photo = ResultItem(MediaId(1), photo(1), false, 0.9f, false)
         val videoWithMoment = ResultItem(MediaId(10), video(10), false, 0.9f, false, MediaKind.VIDEO, 5_000)
         val videoNameMatch = ResultItem(MediaId(11), video(11), true, null, false, MediaKind.VIDEO, null)
@@ -387,6 +387,11 @@ class SearchReducerTest {
         assertEquals(
             SearchInput.Similar(MediaId(10), 5_000),
             resultFindSimilar(videoWithMoment, indexed = true),
+        )
+        // A name match with an indexed frame uses its earliest frame (B4).
+        assertEquals(
+            SearchInput.Similar(MediaId(11), 2_500),
+            resultFindSimilar(videoNameMatch, indexed = true, firstFrameMs = 2_500),
         )
         assertNull(resultFindSimilar(videoNameMatch, indexed = true))
         assertNull(resultFindSimilar(photo, indexed = false))

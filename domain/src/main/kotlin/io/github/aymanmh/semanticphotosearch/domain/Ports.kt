@@ -55,10 +55,10 @@ interface IndexRunStore {
 
     suspend fun setLastAccessLevel(access: PhotoAccess)
 
-    /** 0 before the first diff. */
-    suspend fun lastEligibleCount(): Int
+    /** Eligible items at the last diff, split by kind; both 0 before the first diff. */
+    suspend fun lastEligibleCounts(): EligibleCounts
 
-    suspend fun setLastEligibleCount(count: Int)
+    suspend fun setLastEligibleCounts(counts: EligibleCounts)
 
     /** Catalog photos in excluded folders; written during DIFFING after a successful catalog read. */
     suspend fun lastExcludedCount(): Int
@@ -87,6 +87,25 @@ interface IndexRunStore {
     val userPaused: Flow<Boolean>
 
     suspend fun setUserPaused(value: Boolean)
+}
+
+/**
+ * Eligible items at the last diff, split by kind (patch 13.2, B2). The video scope can change
+ * without an indexing run (turning **Search videos** off), so the pending count must be derivable
+ * for the current scope from the stored scope rather than from a mixed total.
+ */
+data class EligibleCounts(
+    val photos: Int = 0,
+    val videos: Int = 0,
+) {
+    fun total(indexVideos: Boolean): Int = photos + if (indexVideos) videos else 0
+
+    /** The banner's inactive pending rule; never below 0. */
+    fun pending(
+        indexVideos: Boolean,
+        indexed: Int,
+        skipped: Int,
+    ): Int = (total(indexVideos) - indexed - skipped).coerceAtLeast(0)
 }
 
 data class PendingMassRemoval(

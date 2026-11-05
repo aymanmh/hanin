@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.aymanmh.semanticphotosearch.R
@@ -44,6 +45,7 @@ import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 @Composable
 fun IndexingBanner(
     banner: IndexingBannerState,
+    videoAware: Boolean,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onGrantPermission: () -> Unit,
@@ -70,7 +72,7 @@ fun IndexingBanner(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = summary(banner),
+                    text = summary(banner, videoAware),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -280,7 +282,10 @@ private fun AbortAction(
 }
 
 @Composable
-private fun summary(banner: IndexingBannerState): String {
+private fun summary(
+    banner: IndexingBannerState,
+    videoAware: Boolean,
+): String {
     if (banner.waitingForCharger) {
         val items = if (banner.waitingItems > 0) banner.waitingItems else banner.waitingPending
         return stringResource(
@@ -297,7 +302,9 @@ private fun summary(banner: IndexingBannerState): String {
     if (banner.active) {
         return when (banner.phase) {
             IndexPhase.DIFFING -> {
-                stringResource(R.string.banner_checking)
+                stringResource(
+                    if (videoAware) R.string.banner_checking_videos else R.string.banner_checking,
+                )
             }
 
             IndexPhase.LOADING_MODEL -> {
@@ -370,11 +377,7 @@ private fun etaText(eta: Eta): String? =
         }
 
         is Eta.Range -> {
-            stringResource(
-                R.string.banner_eta_range,
-                durationText(eta.minMs),
-                durationText(eta.maxMs),
-            )
+            stringResource(R.string.banner_eta_range, durationRangeText(eta.minMs, eta.maxMs))
         }
 
         is Eta.Single -> {
@@ -383,20 +386,59 @@ private fun etaText(eta: Eta): String? =
     }
 
 @Composable
-fun durationText(ms: Long): String {
-    if (ms < MINUTE_MS) return stringResource(R.string.duration_less_than_minute)
-    val totalMinutes = ms / MINUTE_MS
-    if (totalMinutes < 60) {
-        return stringResource(R.string.duration_minutes, totalMinutes.toInt())
+fun durationText(ms: Long): String = durationValueText(durationValue(ms))
+
+/** The shared range text: collapses equal bounds and uses one unit for a real range (B8). */
+@Composable
+fun durationRangeText(
+    minMs: Long,
+    maxMs: Long,
+): String =
+    when (val range = durationRange(minMs, maxMs)) {
+        is DurationRangeText.Single -> {
+            durationValueText(range.value)
+        }
+
+        is DurationRangeText.Minutes -> {
+            pluralStringResource(R.plurals.duration_minutes_range, range.max, range.min, range.max)
+        }
+
+        is DurationRangeText.Hours -> {
+            pluralStringResource(R.plurals.duration_hours_range, range.max, range.min, range.max)
+        }
+
+        is DurationRangeText.Mixed -> {
+            stringResource(
+                R.string.duration_range_join,
+                durationValueText(range.min),
+                durationValueText(range.max),
+            )
+        }
     }
-    val hours = totalMinutes / 60
-    val minutes = totalMinutes % 60
-    return if (minutes == 0L) {
-        stringResource(R.string.duration_hours, hours.toInt())
-    } else {
-        stringResource(R.string.duration_hours_minutes, hours.toInt(), minutes.toInt())
+
+@Composable
+private fun durationValueText(value: DurationValue): String =
+    when (value.unit) {
+        DurationUnit.LESS_THAN_MINUTE -> {
+            stringResource(R.string.duration_less_than_minute)
+        }
+
+        DurationUnit.MINUTES -> {
+            pluralStringResource(R.plurals.duration_minutes, value.minutes, value.minutes)
+        }
+
+        DurationUnit.HOURS -> {
+            pluralStringResource(R.plurals.duration_hours, value.hours, value.hours)
+        }
+
+        DurationUnit.HOURS_MINUTES -> {
+            stringResource(
+                R.string.duration_hours_minutes,
+                pluralStringResource(R.plurals.duration_hours, value.hours, value.hours),
+                pluralStringResource(R.plurals.duration_minutes, value.minutes, value.minutes),
+            )
+        }
     }
-}
 
 @Composable
 fun backendText(backend: BackendKind): String =
@@ -432,5 +474,3 @@ fun thermalText(status: Int): String =
             else -> R.string.thermal_unknown
         },
     )
-
-private const val MINUTE_MS = 60_000L

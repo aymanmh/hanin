@@ -48,3 +48,36 @@ private fun photoPermissions(): Array<String> =
             Manifest.permission.READ_MEDIA_VIDEO,
         )
     }
+
+/**
+ * Requests video access when video indexing is enabled after the first request granted photos
+ * only (patch 13.2, B6). On API 34+ the selection grant covers videos too, exactly as for photos,
+ * so "Select photos and videos" is enough; otherwise READ_MEDIA_VIDEO is requested alone.
+ */
+@SuppressLint("InlinedApi")
+@Composable
+fun rememberVideoPermissionLauncher(onResult: (Boolean) -> Unit): () -> Unit {
+    val launcher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions(),
+        ) { grants ->
+            onResult(
+                grants[Manifest.permission.READ_MEDIA_VIDEO] == true ||
+                    grants[Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED] == true,
+            )
+        }
+
+    return {
+        launcher.launch(videoPermissions())
+    }
+}
+
+private fun videoPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+    } else {
+        arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+    }

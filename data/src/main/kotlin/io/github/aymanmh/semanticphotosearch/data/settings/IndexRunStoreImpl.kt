@@ -9,6 +9,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import io.github.aymanmh.semanticphotosearch.domain.EligibleCounts
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PendingMassRemoval
@@ -80,11 +81,18 @@ class IndexRunStoreImpl
             }
         }
 
-        override suspend fun lastEligibleCount(): Int = data.first()[PreferencesKeys.lastEligibleCount] ?: 0
+        override suspend fun lastEligibleCounts(): EligibleCounts {
+            val preferences = data.first()
+            return EligibleCounts(
+                photos = preferences[PreferencesKeys.lastEligiblePhotos] ?: 0,
+                videos = preferences[PreferencesKeys.lastEligibleVideos] ?: 0,
+            )
+        }
 
-        override suspend fun setLastEligibleCount(count: Int) {
+        override suspend fun setLastEligibleCounts(counts: EligibleCounts) {
             dataStore.edit { preferences ->
-                preferences[PreferencesKeys.lastEligibleCount] = count
+                preferences[PreferencesKeys.lastEligiblePhotos] = counts.photos
+                preferences[PreferencesKeys.lastEligibleVideos] = counts.videos
             }
         }
 

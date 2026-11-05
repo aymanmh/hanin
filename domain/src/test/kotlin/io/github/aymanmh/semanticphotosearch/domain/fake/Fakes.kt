@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.domain.fake
 
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
+import io.github.aymanmh.semanticphotosearch.domain.EligibleCounts
 import io.github.aymanmh.semanticphotosearch.domain.Embedder
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderDescriptor
 import io.github.aymanmh.semanticphotosearch.domain.EmbedderFactory
@@ -549,7 +550,7 @@ class FakeIndexRunStore : IndexRunStore {
     var pending: PendingMassRemoval? = null
     var versions: Map<String, String> = emptyMap()
     var access: PhotoAccess? = null
-    var eligible: Int = 0
+    var eligible: EligibleCounts = EligibleCounts()
     var excluded: Int = 0
     var lastUpdate: Long = 0
 
@@ -585,11 +586,11 @@ class FakeIndexRunStore : IndexRunStore {
         this.access = access
     }
 
-    override suspend fun lastEligibleCount(): Int = eligible
+    override suspend fun lastEligibleCounts(): EligibleCounts = eligible
 
-    override suspend fun setLastEligibleCount(count: Int) {
+    override suspend fun setLastEligibleCounts(counts: EligibleCounts) {
         writeCount++
-        eligible = count
+        eligible = counts
     }
 
     override suspend fun lastExcludedCount(): Int = excluded

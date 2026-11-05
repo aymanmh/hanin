@@ -205,7 +205,7 @@ class SearchPhotosTest {
             env.index.seed(indexedPhoto(1))
             env.index.seed(indexedPhoto(2))
             env.index.seed(indexedPhoto(3))
-            env.runStore.eligible = 10
+            env.runStore.eligible = EligibleCounts(photos = 10)
 
             val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
 
@@ -241,7 +241,7 @@ class SearchPhotosTest {
     fun anEmptyEligibleCountMeansFullyIndexed() =
         runTest {
             val env = Environment()
-            env.runStore.eligible = 0
+            env.runStore.eligible = EligibleCounts()
 
             val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
 
@@ -316,7 +316,8 @@ class SearchPhotosTest {
             val env = Environment()
             env.index.seed(indexedPhoto(1))
             env.index.seedVideo(indexedVideo(2, frameTimes = listOf(1_000)))
-            env.runStore.eligible = 2
+            env.settings.set(AppSettings(indexVideos = true))
+            env.runStore.eligible = EligibleCounts(photos = 1, videos = 1)
 
             val result = env.searchPhotos(SearchInput.Text("beach"), SearchFilters())
 

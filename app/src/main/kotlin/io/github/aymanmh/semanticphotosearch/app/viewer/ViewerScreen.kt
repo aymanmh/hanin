@@ -275,7 +275,10 @@ fun ViewerScreen(
             }
 
             state.visible.isEmpty() -> {
-                AllMissing(onBack = onBack)
+                AllMissing(
+                    isVideo = viewerMissingKind(state.snapshot.map { it.kind }) == MediaKind.VIDEO,
+                    onBack = onBack,
+                )
             }
 
             else -> {
@@ -298,6 +301,7 @@ fun ViewerScreen(
                         id = currentItem.id,
                         frameMs = currentItem.frameMs,
                         indexed = state.currentIndexed == true,
+                        firstFrameMs = state.currentFirstFrameMs,
                     ) != null
             val canFindSimilar = currentUsable && findSimilarAllowed
             TopAppBar(
@@ -414,7 +418,7 @@ private fun ViewerPager(
         val item = state.visible[page]
         when {
             item.id in state.missing || item.id in state.loadFailed -> {
-                MissingPhotoPage(onTap = onTap)
+                MissingMediaPage(kind = item.kind, onTap = onTap)
             }
 
             item.kind == MediaKind.VIDEO -> {
@@ -520,7 +524,10 @@ private fun VideoPlayerPage(player: ExoPlayer) {
 }
 
 @Composable
-private fun MissingPhotoPage(onTap: () -> Unit) {
+private fun MissingMediaPage(
+    kind: MediaKind,
+    onTap: () -> Unit,
+) {
     Box(
         modifier =
             Modifier
@@ -543,7 +550,10 @@ private fun MissingPhotoPage(onTap: () -> Unit) {
                 tint = Color.White.copy(alpha = 0.7f),
             )
             Text(
-                text = stringResource(R.string.viewer_missing_photo),
+                text =
+                    stringResource(
+                        if (kind == MediaKind.VIDEO) R.string.viewer_missing_video else R.string.viewer_missing_photo,
+                    ),
                 color = Color.White,
                 style = MaterialTheme.typography.bodyLarge,
             )
@@ -552,7 +562,10 @@ private fun MissingPhotoPage(onTap: () -> Unit) {
 }
 
 @Composable
-private fun AllMissing(onBack: () -> Unit) {
+private fun AllMissing(
+    isVideo: Boolean,
+    onBack: () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -564,7 +577,10 @@ private fun AllMissing(onBack: () -> Unit) {
             tint = Color.White.copy(alpha = 0.7f),
         )
         Text(
-            text = stringResource(R.string.viewer_missing_photo),
+            text =
+                stringResource(
+                    if (isVideo) R.string.viewer_missing_video else R.string.viewer_missing_photo,
+                ),
             color = Color.White,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(top = 16.dp),

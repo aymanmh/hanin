@@ -5,6 +5,10 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +47,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation3.runtime.NavKey
@@ -50,6 +55,7 @@ import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
 import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberPhotoPermissionLauncher
+import io.github.aymanmh.semanticphotosearch.app.permissions.rememberVideoPermissionLauncher
 import io.github.aymanmh.semanticphotosearch.app.settings.SettingsEffect
 import io.github.aymanmh.semanticphotosearch.app.settings.SettingsUiState
 import io.github.aymanmh.semanticphotosearch.app.settings.SettingsViewModel
@@ -70,6 +76,14 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val requestPhotoAccess = rememberPhotoPermissionLauncher { viewModel.onPhotoAccessResult() }
+    var pendingVideoEnable by rememberSaveable { mutableStateOf(false) }
+    val requestVideoAccess =
+        rememberVideoPermissionLauncher { granted ->
+            if (pendingVideoEnable) {
+                pendingVideoEnable = false
+                if (granted) viewModel.setVideoIndexing(true)
+            }
+        }
     var photoAccessOpen by remember { mutableStateOf(false) }
     var allowAllOpen by remember { mutableStateOf(false) }
     var confirmVideosOn by rememberSaveable { mutableStateOf(false) }
@@ -158,7 +172,7 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState()),
         ) {
             ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_photo_access)) },
+                headlineContent = { Text(stringResource(R.string.settings_media_access)) },
                 supportingContent = {
                     Text(
                         photoAccessSubtitle(
@@ -303,8 +317,7 @@ fun SettingsScreen(
                             R.string.settings_videos_on_text,
                             count,
                             total,
-                            durationText(estimate.minMs),
-                            durationText(estimate.maxMs),
+                            durationRangeText(estimate.minMs, estimate.maxMs),
                         )
                     } else {
                         stringResource(R.string.settings_videos_on_text_no_estimate, count, total)
@@ -315,7 +328,14 @@ fun SettingsScreen(
                 TextButton(
                     onClick = {
                         confirmVideosOn = false
-                        viewModel.setVideoIndexing(true)
+                        if (hasVideoAccess(context)) {
+                            viewModel.setVideoIndexing(true)
+                        } else {
+                            // The first request may have granted photos only; ask for
+                            // READ_MEDIA_VIDEO (or the API 34+ selection grant) before enabling.
+                            pendingVideoEnable = true
+                            requestVideoAccess()
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.settings_videos_on_confirm))
@@ -346,8 +366,7 @@ fun SettingsScreen(
                         stringResource(
                             R.string.settings_videos_off_text,
                             count,
-                            durationText(estimate.minMs),
-                            durationText(estimate.maxMs),
+                            durationRangeText(estimate.minMs, estimate.maxMs),
                         )
                     } else {
                         stringResource(R.string.settings_videos_off_text_no_estimate, count)
@@ -412,3 +431,15 @@ private fun importResultMessage(result: ModelImportResult): Int =
     }
 
 private const val MEGABYTE = 1024.0 * 1024.0
+
+/** Mirrors `MediaCatalog.videoAccess()`: READ_MEDIA_VIDEO or the API 34+ selection grant. */
+private fun hasVideoAccess(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ==
+        PackageManager.PERMISSION_GRANTED ||
+        (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                ) == PackageManager.PERMISSION_GRANTED
+        )

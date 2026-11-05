@@ -311,10 +311,10 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 4. `Similar` input uses the stored vector, makes no embedder call, and excludes the source photo from results.
 5. Engine key ≠ index key → `IndexMismatchException`.
 6. Year suggestion is returned but not applied.
-7. `indexedFraction` = indexed / eligible (`lastEligibleCount`).
+7. `indexedFraction` = indexed / eligible (`lastEligibleCounts().total(indexVideos)`).
 8. Null index metadata → empty result, `indexedFraction` 0.
 9. No search-history write in any case.
-10. `lastEligibleCount` 0 → `indexedFraction` 1.
+10. Eligible count 0 → `indexedFraction` 1; with videos off, the total counts the photo part only (patch 13.2, B2).
 11. `Similar(video, frameMs)` uses that frame's stored vector, makes no embedder call, and excludes the whole video. (Slice 12 for 11–14.)
 12. `Similar(video, null)` uses the first stored frame.
 13. Name matches include videos and honour `kinds`.
@@ -335,7 +335,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 10. The snapshot carries kind and frame time per item; a duplicate ID still appears once. (Slice 13 for 10–12.)
 11. Time formatting: 0 → "0:00", 83,000 → "1:23", 3,723,000 → "1:02:03". (Built in slice 12 for the grid badge.)
 12. `viewerErrorLine` for a player error with a path in its message contains neither the path nor the message.
-13. Find similar on a video page is disabled when its `ViewerItem.frameMs` is null (opened from a name match) and enabled when it has one. (Slice 13.)
+13. Find similar on a video page uses `ViewerItem.frameMs` when present; a name-match video (`frameMs` null) uses its earliest indexed frame when it has one and is disabled with none. `Similar(video, null)` is never built. (Slice 13; patch 13.2 B4.)
 14. Video Info rows: opened without a frame (`openedAtMs` null) → no "Opened at" row, no backend row, "Frames indexed" only when frames exist; with a frame → "Opened at" and the backend row. A photo keeps the backend row and shows no video rows. (Patch 13.1.)
 
 ### Download (slice 8)
@@ -385,7 +385,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 16. A `ResultItem` tap on a video yields `SearchEffect.NavigateToViewer` like a photo; no external-open effect, and history is still recorded. (Slice 13.)
 17. A `ResultItem` tap on a photo yields `SearchEffect.NavigateToViewer` for that id and still records history.
 18. The Viewer paging snapshot holds every result item as a `ViewerItem` (kind, `frameMs`; null for name matches) and the tapped item's index is correct in a mixed list. A duplicate ID appears once. (Slice 13.)
-19. Find similar is enabled for an indexed photo and for a video result with a `frameMs`, and disabled for a video name match (no `frameMs`); the shared rule never builds `Similar(video, null)`. (Slice 13.)
+19. Find similar is enabled for an indexed photo and for a video result with a `frameMs`; a video name match with at least one indexed frame is enabled using its earliest indexed frame, and disabled only with no frame. The shared rule never builds `Similar(video, null)`. (Slice 13; patch 13.2 B4 supersedes the name-match rule.)
 
 **U-ONB additions (patch 8.3)**
 5. The furthest-reached step is persisted: a cold start with a READY model resumes at the persisted step, never at MODEL; a revoked permission or a missing model clamps back; Back never lowers it; completion and reset write 0.
@@ -486,6 +486,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 1. Off: `deleteAllVideos` and the settings write happen inside `withIndexingStopped`; no trigger requested.
 2. On: settings written, then `APP_OPEN` requested.
 3. Off while a run is active: the run stops first; no video upsert happens after `deleteAllVideos`.
+4. Off after complete indexing: the stored eligible counts are per kind; with photos = 10, videos = 2 and 10 indexed, pending is 2 with videos on and 0 after off, with no indexing run needed. (Patch 13.2, B2.)
 
 **U-PA: limited-access presentation** (slice 9, `:domain`, pure function)
 1. `PARTIAL`, N ≥ 1, not dismissed → intro card only (the top scope hint was removed in 9.4).
@@ -508,6 +509,13 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 3. The grid scrolls to item 0 only when the applied generation changes; a configuration change or a plain return from the Viewer keeps the position.
 
 ---
+
+**U-DUR: duration and range formatting** (`:app`, patch 13.2, B8)
+1. Equal bounds → a single value; rounded bounds that land on the same display text collapse too.
+2. Both bounds under a minute → "less than a minute", never a range.
+3. A real range → one unit on the upper bound ("5–10 minutes", "18–36 minutes"), en dash without spaces.
+4. Plural boundaries: 1 vs 2 minutes ("1–2 minutes"), 1 vs 2 hours ("1–2 hours"); a single 1 minute/hour uses the singular resource.
+5. Hours+minutes and mixed units keep both sides' own text ("1 hour 30 minutes–2 hours 10 minutes").
 
 ## Eval (dev tools, benchmark build)
 

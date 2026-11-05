@@ -106,7 +106,10 @@ class SearchPhotos
             }
 
         private suspend fun indexedFraction(): Float {
-            val eligible = runStore.lastEligibleCount()
+            // The scope can change without a run (turning videos off deletes their rows and
+            // requests no trigger), so count only the kinds the current setting includes.
+            val indexVideos = settings.settings.first().indexVideos
+            val eligible = runStore.lastEligibleCounts().total(indexVideos)
             if (eligible == 0) return 1f
             return (vectorIndex.count().toFloat() / eligible).coerceAtMost(1f)
         }
@@ -690,7 +693,18 @@ class RunIndexing
             appSettings: AppSettings,
             access: PhotoAccess,
         ) {
-            runStore.setLastEligibleCount(media.count { it.bucketId !in appSettings.excludedBucketIds })
+            runStore.setLastEligibleCounts(
+                EligibleCounts(
+                    photos =
+                        media.count {
+                            it.kind == MediaKind.PHOTO && it.bucketId !in appSettings.excludedBucketIds
+                        },
+                    videos =
+                        media.count {
+                            it.kind == MediaKind.VIDEO && it.bucketId !in appSettings.excludedBucketIds
+                        },
+                ),
+            )
             // The stored "excluded" count is the banner's photo count; eligibility itself counts items.
             runStore.setLastExcludedCount(
                 media.count { it.kind == MediaKind.PHOTO && it.bucketId in appSettings.excludedBucketIds },

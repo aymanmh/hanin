@@ -25,6 +25,7 @@ import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
 import io.github.aymanmh.semanticphotosearch.domain.ChangeModel
+import io.github.aymanmh.semanticphotosearch.domain.EligibleCounts
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.IndexMismatchException
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
@@ -37,6 +38,7 @@ import io.github.aymanmh.semanticphotosearch.domain.MediaItem
 import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
 import io.github.aymanmh.semanticphotosearch.domain.ModelVerificationException
+import io.github.aymanmh.semanticphotosearch.domain.NameMatch
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.RecheckAccess
 import io.github.aymanmh.semanticphotosearch.domain.ReconcileIndex
@@ -316,8 +318,11 @@ class SearchViewModel
             frameMs: Long? = null,
         ) {
             val item = mutableState.value.allItems.firstOrNull { it.id == id }
-            val frame = frameMs ?: item?.frameMs
-            val input = findSimilarInput(kind, id, frame, indexed = true) ?: return
+            val firstFrame = mutableState.value.firstFrameMs[id]
+            // Resolve the source frame before building Similar, so a video name match uses its
+            // earliest indexed frame and Similar(video, null) is never built (B4).
+            val frame = frameMs ?: item?.frameMs ?: firstFrame
+            val input = findSimilarInput(kind, id, frame, indexed = true, firstFrameMs = firstFrame) ?: return
             debounceJob?.cancel()
             reduce(SearchEvent.FindSimilarStarted(SimilarSource(id = id, photo = item?.photo, frameMs = frame)))
             runSearch(input)
@@ -541,6 +546,8 @@ class SearchViewModel
         private fun observeAccessSettings() {
             scope.launch {
                 settings.settings.collect { appSettings ->
+                    val previousIndexVideos = mutableState.value.indexVideos
+                    val hadSettings = mutableState.value.accessStateLoaded
                     mutableState.update {
                         it.copy(
                             partialAccessIntroDismissed = appSettings.partialAccessIntroDismissed,
@@ -549,6 +556,15 @@ class SearchViewModel
                             indexVideos = appSettings.indexVideos,
                             accessStateLoaded = true,
                         )
+                    }
+                    if (hadSettings && previousIndexVideos != appSettings.indexVideos) {
+                        // Turning videos off deletes their rows with indexing stopped and
+                        // requests no trigger (SetVideoIndexing), so nothing else would refresh
+                        // the badge: recompute the scope now rather than wait for a run.
+                        scope.launch {
+                            ensurePhotos(force = true)
+                            refreshCounts()
+                        }
                     }
                 }
             }
@@ -740,10 +756,12 @@ class SearchViewModel
                             (result.nameMatches.map { it.id } + result.semantic.map { it.id }).toSet()
                         val photos = if (resultIds.any { it !in cached }) ensurePhotos(force = true) else cached
                         val indexedIds = quietly { vectorIndex.indexedGenerations().keys }.orEmpty()
+                        val firstFrames = firstFramesOf(result.nameMatches, indexedIds)
                         val excludedBucketIds =
                             quietly { settings.settings.first().excludedBucketIds }.orEmpty()
                         currentCoroutineContext().ensureActive()
                         reduce(SearchEvent.SearchSucceeded(result, photos, indexedIds, excludedBucketIds))
+                        mutableState.update { it.copy(firstFrameMs = firstFrames) }
                         refreshCounts()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -758,6 +776,23 @@ class SearchViewModel
                     }
                 }
         }
+
+        /**
+         * The earliest indexed frame of every video name match (no `frameMs`), so the shared
+         * find-similar guard can enable it without ever building `Similar(video, null)` (B4).
+         */
+        private suspend fun firstFramesOf(
+            nameMatches: List<NameMatch>,
+            indexedIds: Set<MediaId>,
+        ): Map<MediaId, Long> =
+            nameMatches
+                .filter { it.kind == MediaKind.VIDEO && it.id in indexedIds }
+                .mapNotNull { item ->
+                    quietly { vectorIndex.getVideo(item.id) }
+                        ?.frames
+                        ?.minOfOrNull { frame -> frame.timeMs }
+                        ?.let { frameMs -> item.id to frameMs }
+                }.toMap()
 
         private suspend fun ensurePhotos(force: Boolean = false): Map<MediaId, MediaItem> {
             val cached = photosCache
@@ -805,14 +840,22 @@ class SearchViewModel
             val indexed =
                 (if (indexVideos) quietly { searchableCount() } else quietly { searchableCount(photosCache?.values) })
                     ?: quietly { vectorIndex.count() } ?: 0
-            val eligible = quietly { runStore.lastEligibleCount() } ?: 0
+            // The eligible scope is stored per kind, so turning videos off (which deletes their
+            // rows and requests no trigger) immediately leaves only the photo part pending.
+            val eligibleCounts = quietly { runStore.lastEligibleCounts() } ?: EligibleCounts()
+            val eligible = eligibleCounts.total(indexVideos)
             val skipped = quietly { failureLog.skipped().size } ?: 0
             val excluded = quietly { runStore.lastExcludedCount() } ?: 0
             val fraction =
                 if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceAtMost(1f)
             val current = mutableState.value
             val activeAccess = quietly { runStore.lastAccessLevel() }
-            val activeEligible = if (activeAccess == null) null else quietly { runStore.lastEligibleCount() }
+            val activeEligible =
+                if (activeAccess == null) {
+                    null
+                } else {
+                    quietly { runStore.lastEligibleCounts() }?.total(indexVideos)
+                }
             val currentEligible =
                 (
                     current.folders.sumOf { it.photoCount + it.videoCount } -

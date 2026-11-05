@@ -82,6 +82,13 @@ fun viewerInfoRows(
         }
     }
 
+/**
+ * The kind of the "no longer available" placeholder (patch 13.2, U-VIEW 15). A video page says so;
+ * a photo page keeps the photo wording. A mixed set falls back to the photo wording.
+ */
+fun viewerMissingKind(kinds: Collection<MediaKind>): MediaKind =
+    if (kinds.isNotEmpty() && kinds.all { it == MediaKind.VIDEO }) MediaKind.VIDEO else MediaKind.PHOTO
+
 enum class ViewerErrorKind {
     EXISTENCE,
     LOAD,

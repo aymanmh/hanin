@@ -51,7 +51,7 @@ class ViewerViewModel
         private var fallbackJob: Job? = null
         private var refreshJob: Job? = null
         private var infoJob: Job? = null
-        private val indexedCache = mutableMapOf<MediaId, Boolean>()
+        private val indexedCache = mutableMapOf<MediaId, IndexedState>()
         private val indexJobs = mutableMapOf<MediaId, Job>()
 
         /** Called from the screen's first composition; re-entering a different Viewer resets the state. */
@@ -115,7 +115,8 @@ class ViewerViewModel
                     visible = visible,
                     currentItem = currentItem,
                     currentIndex = index ?: 0,
-                    currentIndexed = currentItem?.id?.let(indexedCache::get),
+                    currentIndexed = currentItem?.id?.let(indexedCache::get)?.indexed,
+                    currentFirstFrameMs = currentItem?.id?.let(indexedCache::get)?.firstFrameMs,
                 )
             }
             currentItem?.let(::ensureIndexed)
@@ -241,13 +242,18 @@ class ViewerViewModel
 
         /**
          * The Viewer's "find similar": the opened frame for a video, the stored vector for a photo.
-         * A video without a matching moment (opened from a name match) has the action disabled and
-         * is never sent as `Similar(video, null)` (U-VIEW 13).
+         * A name-match video uses its earliest indexed frame, resolved by [ensureIndexed]; with no
+         * frame the action is disabled and `Similar(video, null)` is never sent (U-VIEW 13, B4).
          */
         fun startFindSimilar(item: ViewerItem) {
             val input =
-                findSimilarInput(item.kind, item.id, item.frameMs, mutableState.value.currentIndexed == true)
-                    ?: return
+                findSimilarInput(
+                    kind = item.kind,
+                    id = item.id,
+                    frameMs = item.frameMs,
+                    indexed = mutableState.value.currentIndexed == true,
+                    firstFrameMs = mutableState.value.currentFirstFrameMs,
+                ) ?: return
             searchActions.requestFindSimilar(input.source, item.kind, input.frameMs)
         }
 
@@ -282,7 +288,8 @@ class ViewerViewModel
                     currentItem = currentItem,
                     currentIndex = index ?: 0,
                     initialized = true,
-                    currentIndexed = currentItem?.id?.let(indexedCache::get),
+                    currentIndexed = currentItem?.id?.let(indexedCache::get)?.indexed,
+                    currentFirstFrameMs = currentItem?.id?.let(indexedCache::get)?.firstFrameMs,
                 )
             }
             currentItem?.let(::ensureIndexed)
@@ -301,7 +308,8 @@ class ViewerViewModel
                     currentItem = currentItem,
                     currentIndex = index ?: 0,
                     initialized = true,
-                    currentIndexed = currentItem?.id?.let(indexedCache::get),
+                    currentIndexed = currentItem?.id?.let(indexedCache::get)?.indexed,
+                    currentFirstFrameMs = currentItem?.id?.let(indexedCache::get)?.firstFrameMs,
                 )
             }
             currentItem?.let(::ensureIndexed)
@@ -317,31 +325,51 @@ class ViewerViewModel
 
             indexJobs[item.id] =
                 scope.launch {
-                    val indexed =
+                    val state =
                         try {
                             when (item.kind) {
-                                MediaKind.PHOTO -> vectorIndex.get(item.id) != null
-                                MediaKind.VIDEO -> vectorIndex.getVideo(item.id) != null
+                                MediaKind.PHOTO -> {
+                                    IndexedState(vectorIndex.get(item.id) != null, null)
+                                }
+
+                                MediaKind.VIDEO -> {
+                                    val video = vectorIndex.getVideo(item.id)
+                                    IndexedState(
+                                        indexed = video != null,
+                                        firstFrameMs = video?.frames?.minOfOrNull { it.timeMs },
+                                    )
+                                }
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (throwable: Exception) {
                             Timber.w(viewerErrorLine(ViewerErrorKind.INDEX_QUERY, item.id, throwable))
-                            false
+                            IndexedState(indexed = false, firstFrameMs = null)
                         }
-                    indexedCache[item.id] = indexed
-                    showIndexed(item.id, indexed)
+                    indexedCache[item.id] = state
+                    showIndexed(item.id, state)
                 }
         }
 
         private fun showIndexed(
             id: MediaId,
-            indexed: Boolean,
+            state: IndexedState,
         ) {
             if (mutableState.value.currentId != id) return
-            if (mutableState.value.currentIndexed == indexed) return
-            mutableState.update { it.copy(currentIndexed = indexed) }
+            if (mutableState.value.currentIndexed == state.indexed &&
+                mutableState.value.currentFirstFrameMs == state.firstFrameMs
+            ) {
+                return
+            }
+            mutableState.update {
+                it.copy(currentIndexed = state.indexed, currentFirstFrameMs = state.firstFrameMs)
+            }
         }
+
+        private data class IndexedState(
+            val indexed: Boolean,
+            val firstFrameMs: Long?,
+        )
 
         private fun currentOrStart(): MediaId = mutableState.value.currentId ?: startId
 
