@@ -18,6 +18,7 @@ import io.github.aymanmh.semanticphotosearch.data.index.VectorIndexImpl
 import io.github.aymanmh.semanticphotosearch.domain.BackendKind
 import io.github.aymanmh.semanticphotosearch.domain.Clock
 import io.github.aymanmh.semanticphotosearch.domain.Embedding
+import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.FailureReason
 import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexedFrame
@@ -255,6 +256,17 @@ class RoomStorageTest {
             repeat(3) { failureLog.recordFailure(MediaId(1), MediaKind.PHOTO, 10, FailureReason.UNKNOWN) }
             vectorIndex.upsert(listOf(indexedPhoto(id = 1)))
             assertNull(failureDao.get(1))
+        }
+
+    @Test
+    fun recordSkippedWritesAFinalVideoFailureInOneCall() =
+        runBlocking {
+            failureLog.recordSkipped(MediaId(9), MediaKind.VIDEO, 42, FailureReason.DECODE)
+
+            val row = requireNotNull(failureDao.get(9))
+            assertEquals(FailureLog.MAX_ATTEMPTS, row.attempts)
+            assertEquals(MediaKind.VIDEO.name, row.kind)
+            assertEquals(setOf(MediaId(9)), failureLog.skipped().keys)
         }
 
     @Test

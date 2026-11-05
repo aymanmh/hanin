@@ -33,9 +33,17 @@
         <item quantity="one">%1$d photo is searchable now.</item>
         <item quantity="other">%1$d photos are searchable now.</item>
     </plurals>
+    <plurals name="indexing_done_text_videos">
+        <item quantity="one">%1$d photo or video is searchable now.</item>
+        <item quantity="other">%1$d photos and videos are searchable now.</item>
+    </plurals>
     <plurals name="indexing_done_up_to_date">
         <item quantity="one">Index up to date, %1$d photo searchable.</item>
         <item quantity="other">Index up to date, %1$d photos searchable.</item>
+    </plurals>
+    <plurals name="indexing_done_up_to_date_videos">
+        <item quantity="one">Index up to date, %1$d photo or video searchable.</item>
+        <item quantity="other">Index up to date, %1$d photos and videos searchable.</item>
     </plurals>
     <string name="indexing_worker_title">Updating the index</string>
     <string name="indexing_worker_text">Preparing to index new media</string>
@@ -178,6 +186,9 @@
     <string name="skipped_photos_title">Skipped photos</string>
     <string name="skipped_photos_empty">No photos were skipped.</string>
     <string name="skipped_photos_unavailable">The photo library is unavailable.</string>
+    <string name="skipped_media_title">Skipped items</string>
+    <string name="skipped_media_empty">No items were skipped.</string>
+    <string name="skipped_media_unavailable">The media library is unavailable.</string>
 
     <string name="viewer_share">Share</string>
     <string name="viewer_share_title">Share photo</string>
@@ -189,6 +200,7 @@
     <string name="viewer_info">Info</string>
     <string name="viewer_missing_photo">This photo is no longer available</string>
     <string name="viewer_missing_video">This video is no longer available</string>
+    <string name="viewer_unplayable_video">This video can\'t be played</string>
     <string name="viewer_info_title">Info</string>
     <string name="viewer_info_loading">Loading info…</string>
     <string name="viewer_info_date_taken">Date taken</string>

@@ -49,6 +49,8 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 >
 > **Rev. 4.4 (2026-11-04, slice 12 closed):** D-23 passed; its D-3 re-run is carried to slice 13. Slice 13 rewrites U-SEARCH 16 and 18 (video taps open the Viewer, the snapshot carries both kinds) and adds U-SEARCH 19 and U-VIEW 13 (Find similar disabled for a video name match). D-24 gains that check.
 >
+> **Rev. 4.7 (2026-11-05, slice 13 patches 13.4–13.5):** U-REC 13–16 (reconcile refreshes the stored eligible scope: a deleted or revoked photo/video leaves pending 0 and no orphan rows), U-NOTIF 3 (the completion copy follows `indexVideos`), U-RUN 25–26 (a zero-frame video is a final skip; a partially decodable video keeps its frames), U-VIEW 17 (missing vs unplayable), U-SKIP 1–3 (the Home skipped count equals the screen rows; the screen lists videos), U-DUR 6 (seconds ETA collapse), U-IMPORT 1–3 (one model-load state, no-op second tap), U-PAUSE 7–9 (one `SetUserPaused` writer; persistence and racing writes). D-28–D-33 added; D-12 and D-18 extended, and D-12 is the existing check that should have caught the revocation/delete pending bug.
+>
 > **Rev. 4.6 (2026-11-05, slice 13 patches 13.1–13.3 closed):** U-ONB 10 (stable step keys), U-VIEW 14 (name-match Info rows), U-VIEW 15 (kind-aware placeholder), U-VIEW 16 (first-frame overlay), U-VSET 4 (per-kind eligible counts), U-DUR 1–5 (duration/range collapse), and device checks D-26 (player error logging) and D-27 (long-video first frame) added. U-SEARCH 19 and U-VIEW 13 are updated for the earliest-frame name-match rule (B4). D-3 (re-run), D-10, D-11, D-14, D-15, D-18, D-24 and D-25 passed on 2026-11-05.
 >
 > **Rev. 4.5 (2026-11-04, slice 13 implemented):** U-SEARCH 16 and 18 are rewritten and 19 added; U-VIEW 10, 12 and 13, U-VSET 1–3, U-ONB 7–9 and U-ETA 8 are in the code. U-VIEW 10 uses `ViewerItem`; U-VIEW 12 uses the new `PLAYER` error kind. No test ID was taken; U-SEARCH 19 was free.
@@ -187,6 +189,7 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 15. Photo failures survive `deleteAllVideos`. (Patch 11.1.)
 16. A photo delete leaves video failures alone. (Patch 11.1.)
 17. A failure-only ID (no vector row) is removed by `delete`, whatever its kind. (Slice 12.)
+18. `recordSkipped` writes one `VIDEO` failure row at `MAX_ATTEMPTS` in one call, so it appears in `skipped()` immediately. (Patch 13.4 C.)
 
 **U-SET: settings and run store**
 1. Defaults equal `AppSettings()` from the contracts.
@@ -247,6 +250,8 @@ Coroutine tests follow the `AGENTS.md` rule: `runTest` with the test scheduler, 
 22. `durationMs <= 0` → DECODE recorded, `open` never called.
 23. Progress: `done`/`total` in work units; `kind` switches from PHOTO to VIDEO at the boundary; per-kind counts add up.
 24. The reader is closed on success, failure and cancellation.
+25. A video that yields zero decodable frames (a fake extractor that never returns a frame) gets one `MediaKind.VIDEO` DECODE failure row at the skip threshold, counts as skipped on the first run, and writes no `video_item` row. (Patch 13.4 C.)
+26. A fake extractor that fails mid-way (the first frame decodes, a later one throws) keeps the frames it got, writes one `upsertVideo`, and records no failure. (Patch 13.4 C.)
 
 **U-COORD: `IndexingCoordinator`** (`:data`; 1–11 slice 5, 12–13 slice 6, 14–19 patches 6.4–6.6)
 
@@ -297,6 +302,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 **U-NOTIF: completion notification** (`:app`, `shouldNotifyCompletion()`, patch 6.6)
 1. A `FIRST_INDEX` run that reaches DONE posts the notification, including when it was resumed after a process restart.
 2. No notification for any other trigger, or for a run that ends ABORTED.
+3. The completion copy follows `indexVideos`: off → "X photos…", on → "X photos and videos…" (a single item uses "photo or video"). (Patch 13.4 B.)
 
 **U-DIAG: per-stage timing and pause logging** (patch 5.2, pure parts)
 1. The stage accumulator (read + preprocess, embed, upsert) reports the median ms/photo per stage over the last minute from recorded durations; with no samples it reports "-" for every stage.
@@ -340,6 +346,14 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 13. Find similar on a video page uses `ViewerItem.frameMs` when present; a name-match video (`frameMs` null) uses its earliest indexed frame when it has one and is disabled with none. `Similar(video, null)` is never built. (Slice 13; patch 13.2 B4.)
 14. Video Info rows: opened without a frame (`openedAtMs` null) → no "Opened at" row, no backend row, "Frames indexed" only when frames exist; with a frame → "Opened at" and the backend row. A photo keeps the backend row and shows no video rows. (Patch 13.1.)
 16. First-frame overlay: before `onRenderedFirstFrame` the thumbnail is shown; the indeterminate spinner appears at/after 500 ms; a rendered frame removes both; a page change or release resets it. (Patch 13.3, B7.)
+17. Missing vs unplayable: a video player error marks the page unplayable (not missing), "This video can't be played" is shown, Info and Open with stay available, and the one `viewerErrorLine(PLAYER, …)` rule is unchanged; a missing item wins over a stale unplayable flag; a photo is never unplayable. (Patch 13.4 C.)
+
+### Skipped items (`:app`, patch 13.4 C)
+
+**U-SKIP: the shared row rule**
+1. Rows carry both kinds; with video indexing off only photo rows are returned, and a video row carries its duration.
+2. A failure row whose item is no longer in the catalog is not a row.
+3. The Home skipped count (`skippedMediaCount`, fed to the banner) equals the number of rows the Skipped screen builds from the same failure log and catalog.
 
 ### Download (slice 8)
 
@@ -406,6 +420,10 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 10. `NONE` access purges photos and videos.
 11. A failure-only ID (an `index_failure` row with no vector) missing from MediaStore is pruned by reconcile. (Slice 12.)
 12. With `indexVideos` on and no video access, a video failure-only ID is kept. (Slice 12.)
+13. A deleted indexed video: reconcile updates the stored eligible video count and prunes its row/frames; `EligibleCounts.pending` is 0 afterwards. (Patch 13.4 A.)
+14. A revoked indexed video (video access lost): the eligible video count drops to 0, the rows are kept per the video rule, and pending is 0. (Patch 13.4 A.)
+15. A deleted indexed photo: reconcile updates the eligible photo count and prunes the row; pending is 0. (Patch 13.4 A.)
+16. One or more revoked videos leave no orphan rows for them, and the stored scope plus the searchable row count still give pending 0. (Patch 13.4 A.)
 
 **U-BE additions (patch 8.3)**
 4. A `FIRST_INDEX`/`REINDEX` dropped while a run holds the slot is replayed after that run, and the bulk flag is re-armed before the replay so a process death still resumes it.
@@ -519,6 +537,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 3. A real range → one unit on the upper bound ("5–10 minutes", "18–36 minutes"), en dash without spaces.
 4. Plural boundaries: 1 vs 2 minutes ("1–2 minutes"), 1 vs 2 hours ("1–2 hours"); a single 1 minute/hour uses the singular resource.
 5. Hours+minutes and mixed units keep both sides' own text ("1 hour 30 minutes–2 hours 10 minutes").
+6. The seconds form used by the indexing notification rounds each bound to the nearest second and collapses equal rounded bounds to one value; a real range keeps both seconds. (Patch 13.4 D.)
 
 ## Eval (dev tools, benchmark build)
 
@@ -569,7 +588,7 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-9 | 6 | Search the real gallery: specific, typical, generic queries; a file-name query; "query 2023"; find similar; filters | Results and divider look right. Queries during a bulk index wait ~0.65–1.3 s behind the current image on the GPU. **Passed 2026-10-25.** The Battery Saver bugs found during the first run are fixed by patches 6.4–6.6 (verified by D-8b and D-8c) |
 | D-10 | 7 | **Viewer** (benchmark build, indexed gallery): (1) open a result from a 50+ result search, swipe through all of them, zoom on several; (2) open a HEIC photo and a very large one (50 MP shot or panorama) and zoom to 100%; (3) with the Viewer open, switch to the gallery app, delete the photo on screen and one a few positions ahead, come back; (4) tap a grid thumbnail whose photo was deleted; (5) open Info on an indexed and on a not-yet-indexed photo; (6) Share, Open with and Find similar from the Viewer; (7) rotate the phone in the Viewer; (8) with the Viewer open, background the app and `adb shell am kill` it, then reopen; (9) export the log and search it for `/storage/` and the deleted file's name; (10) with the Viewer open, (A) set photo access to Don't allow in system settings and return to the app; (B) with limited access, open a selected photo, remove it from the selection in system settings and return | (1) Smooth swiping and zoom, zoom resets per page. (2) Sharp detail at 100% (subsampled); report per format whether subsampling worked or fell back. (3) The current page shows the placeholder; swiping away skips both deleted photos. (4) The grid shows the placeholder thumbnail; tapping it opens on the next valid photo. (5) Date, size, dimensions (rotation-corrected), path, model with tag, token budget, backend, runtime in use; "Not indexed yet" for the other. (6) Chooser opens with the photo; Find similar lands on the search screen with the photo as source and filters reset; disabled on a not-yet-indexed photo. (7) Same photo after rotation. (8) No crash; the Viewer shows that single photo or the search screen. (9) No match. (10A) No crash; the app restarts (revoking kills the process) on the Viewer's "no longer available" screen or the search screen's permission prompt. (10B) The photo counts as missing: placeholder on the current page, not shown again. **Passed 2026-10-25**; subsampling worked for HEIC and the very large photo (no fallback). A first build crashed on opening the Viewer (non-Bundle pager key), fixed before this run |
 | D-11 | 8 | Fresh install, no adb: onboarding → download on Wi-Fi → indexing starts | Works; airplane mode only breaks the download |
-| D-12 | 8 | Android 14+ partial access: select 10 photos, then select more, then narrow | Index follows the selection |
+| D-12 | 8, 13.4 | **Selection narrowing and deletion after indexing** (Android 14+ partial access, videos on): select 10 photos and 2 videos, index to completion. Narrow the selection (revoke one photo and one video) and return; repeat with full access and delete one indexed photo and one video in the gallery app, then return. This is the check that should have caught the stuck pending in 13.4 A: a narrowed selection lowers the eligible set without starting a run. | Index follows the selection; after each narrowing/deletion, Home's `Pending` returns to 0 without a manual run, the searchable/skipped counts drop, and search no longer returns the removed item. Log has no paths |
 | D-13 | 9 | Change tokens 70 → 140 → 70 | Index wiped and rebuilt each time; search works meanwhile |
 | D-14 | 9 | **Release build check**: R8 build loads the model, embeds a photo and a query, every screen opens | No crash, no missing-class errors |
 | D-15 | 9–9.5 | **Limited access** (Android 14+): with 5 photos selected, open the app. Then dismiss the intro card (×) and restart; run a query with no match; tap **Add photos** in the footer; deselect everything; allow all; downgrade to selected photos again; check the Settings row in each state; with full access permanently denied, tap **Allow all**. Queue repro (slice 9.1): with limited access and an indexing run active, grant full access, then exclude a folder; watch the banner. Sheet cases (9.2/9.4): (A) grant FULL, exclude a folder, open Settings → Photo access; (B) in PARTIAL open Settings → Photo access and tap each action, then return; (C) in Settings reselect photos while a run is active and watch Advanced → Index status; (D) Home intro → Allow all → explainer → Open settings → grant all → back to Home. | Intro card; × survives a restart; "No matches in your 5 selected photos" is now reachable via the minimum-score floor; no top "Searching N selected photos · Manage" line; **Add photos** updates the count and the index; zero-access state; no limited-access UI after allowing all; the intro card returns after a downgrade; the Settings subtitle updates immediately and is right in each state; **Allow all** in PARTIAL and NONE-permanent first shows the explainer sheet (Permissions → Photos and videos → Allow all, Open settings, Cancel); NONE-not-permanent shows the normal dialog; reselection in Settings starts indexing while Advanced/Index status is open, and Home already shows the running progress. Queue repro: no "Full library queued" once the run's count already covers the full library minus exclusions. **(A)** FULL shows "All photos" and only a system-settings link; no change-selection or allow-all action. **(B)** **Add or change selected photos** opens the system multi-select every time; **Allow access to all photos** first shows the explainer sheet, then Open settings goes to "Choose Photos and videos → Allow all" (never the selection screen); returning from settings updates the state; **(C)** indexing starts while still on Settings and Advanced shows it running; **(D)** the limited-access UI disappears and indexing starts without visiting Settings. **Passed 2026-11-04** (re-run after slice 10 with the photos-and-videos permission set) |
@@ -585,6 +604,10 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-25 | 13 | **Onboarding and toggle**: fresh install with videos; choose Include; swipe the app away on the video step and reopen; later turn off (confirm), then on again; repeat with limited access | The estimate shows real counts; the app reopens on the video step; off deletes the video index (storage drops) and hides the type chip; on reindexes videos (charging gate and > 500 escalation as for photos); limited-access copy says "photos and videos". **Passed 2026-11-05**; the estimate was confirmed accurate on device |
 | D-26 | 13 | **Player error logging**: open a video in the Viewer, then delete it in the gallery app (or replace the file with an unreadable/corrupt one) so the player fails | The log has exactly one `viewerErrorLine(PLAYER, …)` line (kind, media ID, exception class) and no file path, URI or exception message; the Viewer shows the "This video is no longer available" placeholder; no crash |
 | D-27 | 13 | **Long-video first frame**: open a 1 h+ MKV from a semantic result mid-file (not a name match), then repeat with a long MP4; swipe away and back, and background/return | The thumbnail covers the PlayerView and, if the first frame takes longer than ~500 ms, the spinner joins it; the matching frame replaces them without a black PlayerView. No stale thumbnail or frame appears on another page after swiping or release. Note in the report whether the long MP4 behaves the same |
+| D-28 | 13.4 | **Pending after a deletion or revocation** (13.4 A; the same scenario as D-12, which is extended): with full access and a completed index, delete one video and one photo in the gallery app and return to the app. Then, with limited access and photos and videos selected, index to completion and revoke one photo and one video. | Each time, Home shows `Pending 0` (no "waiting for the next run" line) without a manual run; search no longer returns the removed item; the indexed/excluded counts follow; no video frame rows remain for a deleted video. Export the log and confirm no paths |
+| D-29 | 13.4 | **Completion notification copy with videos** (13.4 B): with video indexing on, run a first index to completion and inspect the completion notification; repeat with video indexing off. | On: "X photos and videos are searchable now" (or "1 photo or video…"). Off: "X photos are searchable now". No photo-only wording is left in the progress, paused, aborted or failure notifications |
+| D-30 | 13.4 | **Corrupt video** (13.4 C): put a corrupt/truncated video in the gallery (MediaStore still lists it) and index; then open it from a result; finally open Home → skipped. | Indexing reports the video as skipped on the first run (not silently after three runs) and stores no video row; the Skipped screen lists it with a video badge/duration; opening it shows **This video can't be played** (not "no longer available"), with Info and Open with still working and exactly one `viewerErrorLine(PLAYER, …)` with no path/URI/message. A partially decodable video still indexes its good frames |
+| D-31 | 13.4 | **Notification ETA under a minute** (13.4 D): add two very short videos (a few seconds each) or otherwise force an ETA range whose bounds round to the same second, and watch the progress notification. | It shows one "About N s left", never "About 1–1 s left"; a real range still shows both seconds |
 
 Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**). Slice 13's device set — D-3 re-run (10k photos plus 12k frames), D-10, D-11, D-14, D-15, D-18, D-24 and D-25 — **all passed 2026-11-05**. The fixes in patches 13.1–13.3 need the short re-check list in the slice report (B1–B7, D-26, D-27).
 

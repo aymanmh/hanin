@@ -20,7 +20,9 @@ import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingRunner
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
@@ -40,6 +42,7 @@ class IndexWhenChargingWorker
         private val backgroundWait: BackgroundIndexWait,
         private val searchableCount: SearchableCount,
         private val vectorIndex: VectorIndex,
+        private val settings: SettingsRepository,
     ) : CoroutineWorker(appContext, params) {
         override suspend fun doWork(): Result {
             val trigger =
@@ -84,6 +87,7 @@ class IndexWhenChargingWorker
                 if (shouldNotifyCompletion(trigger, progress?.phase)) {
                     runCatching {
                         val searchable = searchableCount() ?: vectorIndex.count()
+                        val indexVideos = settings.settings.first().indexVideos
                         applicationContext
                             .getSystemService(NotificationManager::class.java)
                             ?.notify(
@@ -92,6 +96,7 @@ class IndexWhenChargingWorker
                                     applicationContext,
                                     searchable = searchable,
                                     newPhotos = progress?.total ?: 0,
+                                    indexVideos = indexVideos,
                                 ),
                             )
                         applicationContext

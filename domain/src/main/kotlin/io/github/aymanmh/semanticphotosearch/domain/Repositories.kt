@@ -181,6 +181,20 @@ interface FailureLog {
         reason: FailureReason,
     )
 
+    /**
+     * Records a failure that is final on its first attempt (patch 13.4 C): a video with zero
+     * decodable frames can never be indexed, so it is skipped at once instead of being retried
+     * silently for three runs. The row still carries [reason].
+     */
+    suspend fun recordSkipped(
+        id: MediaId,
+        kind: MediaKind,
+        generationModified: Long,
+        reason: FailureReason,
+    ) = repeat(MAX_ATTEMPTS) {
+        recordFailure(id, kind, generationModified, reason)
+    }
+
     /** Attempts >= MAX_ATTEMPTS. */
     suspend fun skipped(): Map<MediaId, SkippedPhoto>
 

@@ -36,6 +36,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 >
 > **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
 >
+> **Rev. 4.6 (2026-11-05, slice 13 patches 13.4–13.5):** `FailureLog` gains `recordSkipped` (a final first-attempt failure for a zero-decoder video), and `ReconcileIndex` gains `IndexRunStore` so every successful catalog read refreshes the stored eligible scope (§1.5a, §1.9). The Viewer separates missing from unplayable in `:app`-internal state; the pause write path is the new `SetUserPaused` use case. No other signature changes.
+>
 > **Rev. 4.5 (2026-11-05, slice 13 patch 13.3 and close):** no signature change. The Viewer's first-frame overlay is `:app`-internal UI state. The slice-13 contract changes since rev. 4.2 are the onboarding step string key (rev. 4.3) and the per-kind eligible counts (rev. 4.4).
 >
 > **Rev. 4.4 (2026-11-05, slice 13 patch 13.2):** `IndexRunStore.lastEligibleCount(): Int` becomes `lastEligibleCounts(): EligibleCounts` with the per-kind `last_eligible_photos` / `last_eligible_videos` keys (§1.5a, §4), so pending and `indexedFraction` can follow `indexVideos` without an indexing run (B2). The shared find-similar guard gains `firstFrameMs` (patch 13.2, B4); no other signature changes.
@@ -338,6 +340,8 @@ data class IndexMetadata(
 interface FailureLog {
     /** [kind] is stored in index_failure.kind; every write path sets it. */
     suspend fun recordFailure(id: MediaId, kind: MediaKind, generationModified: Long, reason: FailureReason)
+    /** Records a final first-attempt failure at MAX_ATTEMPTS (zero decodable frames, 13.4 C). */
+    suspend fun recordSkipped(id: MediaId, kind: MediaKind, generationModified: Long, reason: FailureReason)
     suspend fun skipped(): Map<MediaId, SkippedPhoto>    // attempts >= MAX_ATTEMPTS; photos and videos
     /** Every index_failure row, skipped or not, with its kind; lets reconcile prune failure-only IDs. */
     suspend fun failureKinds(): Map<MediaId, MediaKind>
@@ -840,7 +844,7 @@ The `:data` accumulator behind the diagnostics line keeps one minute of samples 
    - pending, n outside ±10% → replace with `(n, now)`, skip.
 
    Below the threshold: clear any pending value and apply.
-6. `setLastEligibleCount(eligible)`, `setLastExcludedCount(catalog photos in excluded folders)`, `setLastAccessLevel(access)`.
+6. `setLastEligibleCounts(EligibleCounts(photos, videos))`, `setLastExcludedCount(catalog photos in excluded folders)`, `setLastAccessLevel(access)`. `ReconcileIndex` writes the same values after every successful catalog read, so a deletion/revocation refreshes the scope without a run (13.4 A).
 7. **INDEXING:** `toReindex` first, then `toIndex` (each photos first, then videos), via `engine.use(INDEXER, backend)`. A partial photo batch is upserted before the first video. Videos follow the video path below. An empty plan goes straight to step 8 without calling `engine.use`. Cancellation and `pauses.active` are checked between photos; active time stops while paused. One `upsert` per batch. Failures are classified by the step that threw, then by type, first match wins:
 
    | Step | Exception | Result |
@@ -852,9 +856,9 @@ The `:data` accumulator behind the diagnostics line keeps one minute of samples 
    | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED); nothing recorded for the photo (the coordinator handles the AUTO GPU→CPU fallback) |
    | `embedImage` | anything else | `recordFailure(PHOTO, EMBED)` |
    **Video path**, per video:
-   1. `durationMs <= 0` → `recordFailure(VIDEO, DECODE)` without opening it.
+   1. `durationMs <= 0` → `recordSkipped(VIDEO, DECODE)` without opening it (final; counts as skipped, 13.4 C).
    2. `frames.open(id)`, then for each `t` in `FrameSampler.times(durationMs)`: `frameAt(t)` → `FrameHash.dHash` → dropped if `isNearDuplicate` with the last kept frame (counts as one done work unit) → otherwise `embedImage` and keep. The first frame is always kept.
-   3. After the last time: `upsertVideo` with the kept frames. This is the video's checkpoint.
+   3. After the last time: `upsertVideo` with the kept frames. This is the video's checkpoint. If no frame was kept (and no earlier step failed), `recordSkipped(VIDEO, DECODE)` and no row is written (13.4 C).
    4. Cancellation and `pauses.active` are checked **between frames**. A paused run keeps the current video's frames in memory and continues; a cancelled run, or a worker-path stop, discards them (at most 30 units redone).
    5. The reader is closed when the video ends, fails or is cancelled.
    6. Failures, first match wins:
@@ -862,9 +866,9 @@ The `:data` accumulator behind the diagnostics line keeps one minute of samples 
    | Step | Exception | Result |
    |---|---|---|
    | any | `CancellationException` | rethrown; never recorded |
-   | `open` | `ImageDecodeException` | `recordFailure(VIDEO, DECODE)` |
+   | `open` | `ImageDecodeException` | `recordSkipped(VIDEO, DECODE)`; the video is not indexed (final, 13.4 C) |
    | `open` | `IOException` | `recordFailure(VIDEO, IO)` |
-   | `frameAt`, first frame | `ImageDecodeException` | `recordFailure(VIDEO, DECODE)`; the video is not indexed |
+   | `frameAt`, first frame | `ImageDecodeException` | `recordSkipped(VIDEO, DECODE)`; the video is not indexed (final) |
    | `frameAt`, later frame | `ImageDecodeException` | that frame is left out; the video is indexed with the frames it has. `StageTimings.recordFrameFailure()` increments the `framesFailed` diagnostics counter (logged as a count) |
    | `frameAt` | `IOException` | `recordFailure(VIDEO, IO)`; its frames are discarded |
    | `use` / `embedImage` | `EmbedderLoadException` | ABORTED(ENGINE_FAILED), as for photos |
@@ -908,6 +912,7 @@ class ReconcileIndex @Inject constructor(
     private val failureLog: FailureLog,
     private val embedderFactory: EmbedderFactory,
     private val settings: SettingsRepository,
+    private val runStore: IndexRunStore,
     private val clock: Clock,
 ) : IndexReconciler {
     override suspend operator fun invoke(): ReconcileResult
@@ -930,6 +935,7 @@ sealed interface ReconcileResult {
 - Failure-only IDs (`failureLog.failureKinds()` without a vector row) are pruned too when exposed no longer contains them; they are part of the rescan-deferral count and of `removed`.
 - A failed catalog read returns `Unavailable` and deletes nothing.
 - `mountedVolumes()`/`indexedVolumes()` supply the unmounted-volume guard.
+- After a successful catalog read it writes the eligible scope (photos, videos, excluded, access) through `IndexRunStore`, exactly as the run's DIFFING does; `NONE` access writes zero. The values only change when the catalog or access changed. This keeps `pending` at 0 after a deletion/revocation that starts no run (13.4 A).
 - **Videos (rev. 4.0):** it reads the catalog as the run does (`allMedia(includeVideos = settings.indexVideos && catalog.videoAccess())`). With `indexVideos` on but no video access, video rows are left out of the comparison (never pruned, never `indexingNeeded`). With `indexVideos` off, any leftover video rows are pruned. A new or edited video sets `indexingNeeded`. The rescan-like-exposure deferral counts items.
 
 #### `RecheckAccess`
@@ -1067,7 +1073,7 @@ float16 conversion lives in `data` (`android.util.Half` or a manual bit conversi
 | `generation_modified` | INTEGER NOT NULL | at the last attempt |
 | `last_attempt_ms` | INTEGER NOT NULL | |
 
-A successful embed deletes the row. `delete(ids)` removes the failure row for every ID passed in, whatever its kind and whether or not a vector row exists, because `media_id` is unique across photos and videos. `deleteAllVideos` removes every row with `kind = VIDEO`, including videos that never acquired a `video_item` row. Reconcile and the run's removal step pass failure-only IDs (no vector row) to `delete` when their item is gone from MediaStore; with `indexVideos` on and no video access, video failure rows are kept. The table is not shown anywhere except the "N photos skipped" list.
+A successful embed deletes the row. `delete(ids)` removes the failure row for every ID passed in, whatever its kind and whether or not a vector row exists, because `media_id` is unique across photos and videos. `deleteAllVideos` removes every row with `kind = VIDEO`, including videos that never acquired a `video_item` row. Reconcile and the run's removal step pass failure-only IDs (no vector row) to `delete` when their item is gone from MediaStore; with `indexVideos` on and no video access, video failure rows are kept. The table is not shown anywhere except the skipped-items list (photos and, with video indexing on, videos; 13.4 C).
 
 ### 3.3a `video_item` (rev. 4.0)
 

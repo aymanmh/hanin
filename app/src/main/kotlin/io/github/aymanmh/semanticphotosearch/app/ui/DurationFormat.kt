@@ -78,3 +78,25 @@ internal fun durationRange(
     }
     return DurationRangeText.Mixed(low, high)
 }
+
+/**
+ * The seconds form of the same collapse rule, for the indexing notification (13.4 D). Bounds are
+ * rounded to the nearest whole second; equal rounded bounds render as one value, never "5–5 s".
+ */
+internal data class SecondsRange(
+    val minSeconds: Long,
+    val maxSeconds: Long,
+) {
+    val collapsed: Boolean get() = minSeconds == maxSeconds
+}
+
+internal fun secondsRange(
+    minMs: Long,
+    maxMs: Long,
+): SecondsRange {
+    val low = roundedSeconds(minOf(minMs, maxMs))
+    val high = roundedSeconds(maxOf(minMs, maxMs))
+    return SecondsRange(minSeconds = low, maxSeconds = high)
+}
+
+internal fun roundedSeconds(ms: Long): Long = (ms.coerceAtLeast(0L) + 500L) / 1_000L

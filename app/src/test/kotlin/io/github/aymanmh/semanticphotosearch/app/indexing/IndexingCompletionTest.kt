@@ -63,6 +63,13 @@ class IndexingCompletionTest {
     }
 
     @Test
+    fun uNotif3TheCompletionCopyFollowsTheVideoSetting() {
+        // 13.4 B: the notification must not say "X photos" while video indexing is on.
+        assertEquals(CompletionCopy.PHOTOS, completionCopy(indexVideos = false))
+        assertEquals(CompletionCopy.PHOTOS_AND_VIDEOS, completionCopy(indexVideos = true))
+    }
+
+    @Test
     fun aCompletedDownloadStartsThePendingFirstIndex() {
         assertEquals(
             IndexTrigger.FIRST_INDEX,

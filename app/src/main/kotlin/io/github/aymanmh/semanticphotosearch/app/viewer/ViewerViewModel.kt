@@ -130,13 +130,16 @@ class ViewerViewModel
             markMissing(id)
         }
 
-        /** A player error shows the placeholder page after exactly one safe log line (U-VIEW 12). */
+        /**
+         * A player error means the file exists but cannot be played: it gets the unplayable
+         * placeholder, not the missing-file one, and exactly one safe log line (U-VIEW 12/17).
+         */
         fun onPlayerError(
             id: MediaId,
             throwable: Throwable,
         ) {
             Timber.w(viewerErrorLine(ViewerErrorKind.PLAYER, id, throwable))
-            markMissing(id)
+            mutableState.update { it.copy(unplayable = it.unplayable + id) }
         }
 
         fun markMissing(id: MediaId) {

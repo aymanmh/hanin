@@ -228,6 +228,33 @@ class ViewerHelpersTest {
     }
 
     @Test
+    fun uView17MissingAndUnplayableAreDifferentPlaceholders() {
+        // 13.4 C: a video that exists but whose player failed is unplayable, not missing.
+        assertEquals(
+            ViewerPageState.UNPLAYABLE,
+            viewerPageState(MediaKind.VIDEO, missing = false, unplayable = true),
+        )
+        // Missing wins when both facts are present (the file is gone).
+        assertEquals(
+            ViewerPageState.MISSING,
+            viewerPageState(MediaKind.VIDEO, missing = true, unplayable = true),
+        )
+        assertEquals(
+            ViewerPageState.MISSING,
+            viewerPageState(MediaKind.PHOTO, missing = true, unplayable = false),
+        )
+        // There is no photo player, so a stale unplayable flag never changes a photo page.
+        assertEquals(
+            ViewerPageState.OK,
+            viewerPageState(MediaKind.PHOTO, missing = false, unplayable = true),
+        )
+        assertEquals(
+            ViewerPageState.OK,
+            viewerPageState(MediaKind.VIDEO, missing = false, unplayable = false),
+        )
+    }
+
+    @Test
     fun uView16FirstFrameOverlayKeepsTheThumbnailUntilTheFrameRenders() {
         // Before 500 ms: the thumbnail hides the black PlayerView, no spinner yet.
         assertEquals(

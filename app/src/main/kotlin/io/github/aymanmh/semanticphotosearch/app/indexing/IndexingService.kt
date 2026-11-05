@@ -25,6 +25,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexProgress
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
 import io.github.aymanmh.semanticphotosearch.domain.SearchableCount
+import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.VectorIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,9 @@ class IndexingService : Service() {
 
     @Inject
     lateinit var searchableCount: SearchableCount
+
+    @Inject
+    lateinit var settings: SettingsRepository
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
@@ -261,10 +265,17 @@ class IndexingService : Service() {
         val searchable =
             runCatching { searchableCount() }.getOrNull()
                 ?: runCatching { vectorIndex.count() }.getOrDefault(progress.total)
+        val indexVideos =
+            runCatching { settings.settings.first().indexVideos }.getOrDefault(false)
         getSystemService(NotificationManager::class.java)
             ?.notify(
                 IndexingNotifications.DONE_NOTIFICATION_ID,
-                IndexingNotifications.completion(this, searchable = searchable, newPhotos = progress.total),
+                IndexingNotifications.completion(
+                    this,
+                    searchable = searchable,
+                    newPhotos = progress.total,
+                    indexVideos = indexVideos,
+                ),
             )
         getSystemService(NotificationManager::class.java)?.cancel(IndexingNotifications.PROGRESS_NOTIFICATION_ID)
     }

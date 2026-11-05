@@ -16,6 +16,8 @@ data class ViewerUiState(
     val snapshot: List<ViewerItem> = emptyList(),
     val visible: List<ViewerItem> = emptyList(),
     val missing: Set<MediaId> = emptySet(),
+    /** Videos that exist but whose player failed to open them (13.4 C). */
+    val unplayable: Set<MediaId> = emptySet(),
     /** IDs whose image failed to load; kept across existence checks so they keep their placeholder. */
     val loadFailed: Set<MediaId> = emptySet(),
     val currentItem: ViewerItem? = null,

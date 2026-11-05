@@ -523,7 +523,7 @@ class RunIndexing
 
                             try {
                                 if (video.durationMs <= 0) {
-                                    skippedCount = recordFailure(video, FailureReason.DECODE)
+                                    skippedCount = recordSkippedFailure(video, FailureReason.DECODE)
                                     videoFailed = true
                                 } else {
                                     reader =
@@ -532,7 +532,7 @@ class RunIndexing
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (_: ImageDecodeException) {
-                                            skippedCount = recordFailure(video, FailureReason.DECODE)
+                                            skippedCount = recordSkippedFailure(video, FailureReason.DECODE)
                                             videoFailed = true
                                             null
                                         } catch (_: IOException) {
@@ -562,7 +562,7 @@ class RunIndexing
                                                 } catch (_: ImageDecodeException) {
                                                     if (index == 0) {
                                                         // The first frame failing means the video cannot be indexed.
-                                                        skippedCount = recordFailure(video, FailureReason.DECODE)
+                                                        skippedCount = recordSkippedFailure(video, FailureReason.DECODE)
                                                         videoFailed = true
                                                         null
                                                     } else {
@@ -642,7 +642,8 @@ class RunIndexing
                                                 ),
                                             )
                                         } else if (!videoFailed) {
-                                            skippedCount = recordFailure(video, FailureReason.DECODE)
+                                            // Zero decodable frames: final on the first attempt (13.4 C).
+                                            skippedCount = recordSkippedFailure(video, FailureReason.DECODE)
                                             videoFailed = true
                                         }
                                     }
@@ -812,6 +813,19 @@ class RunIndexing
             reason: FailureReason,
         ): Int {
             failureLog.recordFailure(item.id, item.kind, item.generationModified, reason)
+            return failureLog.skipped().size
+        }
+
+        /**
+         * A video with zero decodable frames can never be indexed, so it is skipped at once
+         * (13.4 C): one failure row, visible on the Skipped screen and in the count, instead of
+         * three silent retries.
+         */
+        private suspend fun recordSkippedFailure(
+            item: MediaItem,
+            reason: FailureReason,
+        ): Int {
+            failureLog.recordSkipped(item.id, item.kind, item.generationModified, reason)
             return failureLog.skipped().size
         }
 

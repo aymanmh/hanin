@@ -81,4 +81,15 @@ class DurationFormatTest {
             durationRange(30_000, MINUTE_MS),
         )
     }
+
+    @Test
+    fun uDur6SecondRangesCollapseAfterRounding() {
+        // 13.4 D: the notification ETA uses seconds, and equal rounded bounds show one value.
+        assertEquals(SecondsRange(minSeconds = 1, maxSeconds = 1), secondsRange(1_400, 1_499))
+        assertEquals(true, secondsRange(1_400, 1_499).collapsed)
+        assertEquals(SecondsRange(minSeconds = 1, maxSeconds = 2), secondsRange(1_400, 1_500))
+        assertEquals(false, secondsRange(1_400, 2_500).collapsed)
+        assertEquals(SecondsRange(minSeconds = 0, maxSeconds = 0), secondsRange(0, 400))
+        assertEquals(2L, roundedSeconds(1_500))
+    }
 }

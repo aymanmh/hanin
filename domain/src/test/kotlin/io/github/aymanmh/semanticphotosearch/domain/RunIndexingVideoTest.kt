@@ -240,6 +240,50 @@ class RunIndexingVideoTest {
         }
 
     @Test
+    fun uRun25AVideoWithZeroDecodableFramesIsSkippedImmediatelyAndStoresNothing() =
+        runTest {
+            val env = environment(photos = listOf(video(1, durationMs = 15_000)))
+            env.seedMatchingMetadata()
+            env.frames.script(1, FakeVideoFrameSource.VideoScript(noFrames = true))
+
+            val progresses = env.runForTest()
+
+            // 13.4 C: one failure row at the skip threshold, visible now, not after three runs.
+            assertEquals(FailureReason.DECODE, env.failureLog.entries[MediaId(1)]?.reason)
+            assertEquals(FailureLog.MAX_ATTEMPTS, env.failureLog.entries[MediaId(1)]?.attempts)
+            assertEquals(setOf(MediaId(1)), env.failureLog.skipped().keys)
+            assertEquals(1, progresses.last().skipped)
+            assertTrue(env.index.upsertVideoCalls.isEmpty())
+            assertTrue(env.index.videoRows.isEmpty())
+            assertTrue(MediaId(1) in env.frames.closed)
+        }
+
+    @Test
+    fun uRun26APartiallyDecodableVideoKeepsTheFramesItGot() =
+        runTest {
+            val env = environment(photos = listOf(video(1, durationMs = 15_000)))
+            env.seedMatchingMetadata()
+            env.frames.script(
+                1,
+                FakeVideoFrameSource.VideoScript(
+                    frames =
+                        listOf(
+                            FakeVideoFrameSource.FrameSpec(luma = luma(darkLeft = true)),
+                            FakeVideoFrameSource.FrameSpec(failure = ImageDecodeException("bad middle frame")),
+                            FakeVideoFrameSource.FrameSpec(luma = luma(darkLeft = false)),
+                        ),
+                ),
+            )
+
+            env.runForTest()
+
+            val written = env.index.upsertVideoCalls.single()
+            assertEquals(2, written.frames.size)
+            assertEquals(listOf(2_500L, 12_500L), written.frames.map { it.timeMs })
+            assertTrue(env.failureLog.recorded.isEmpty())
+        }
+
+    @Test
     fun uRun21AnEmbedFailureRecordsEmbedAndDiscardsTheVideo() =
         runTest {
             val env = environment(photos = listOf(video(1, durationMs = 15_000)))

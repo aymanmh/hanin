@@ -171,7 +171,7 @@ fun ViewerScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (player == null) player = createPlayer()
     }
-    LaunchedEffect(player, state.currentItem, state.loadFailed, state.missing) {
+    LaunchedEffect(player, state.currentItem, state.loadFailed, state.missing, state.unplayable) {
         // A new page, a re-prepare or a release resets the overlay (B7).
         firstFrameRendered = false
         firstFrameWaitMs = 0L
@@ -182,7 +182,8 @@ fun ViewerScreen(
         if (item != null &&
             item.kind == MediaKind.VIDEO &&
             item.id !in state.loadFailed &&
-            item.id !in state.missing
+            item.id !in state.missing &&
+            item.id !in state.unplayable
         ) {
             val startMs = if (resumeId == item.id.value) resumePositionMs else (item.frameMs ?: 0L)
             active.setMediaItem(MediaItem.fromUri(videoUri(volume = null, id = item.id)))
@@ -315,6 +316,9 @@ fun ViewerScreen(
         if (chromeVisible) {
             val currentItem = state.currentItem
             val currentUsable = ready && currentItem != null && currentItem.id !in state.missing
+            // An unplayable video still exists: Info and Open with stay available, while actions
+            // that assume a working player (Find similar) are disabled (13.4 C).
+            val currentPlayable = currentUsable && currentItem.id !in state.unplayable
             val findSimilarAllowed =
                 currentItem != null &&
                     findSimilarInput(
@@ -324,7 +328,7 @@ fun ViewerScreen(
                         indexed = state.currentIndexed == true,
                         firstFrameMs = state.currentFirstFrameMs,
                     ) != null
-            val canFindSimilar = currentUsable && findSimilarAllowed
+            val canFindSimilar = currentPlayable && findSimilarAllowed
             TopAppBar(
                 modifier = Modifier.align(Alignment.TopCenter),
                 title = {},
@@ -346,7 +350,7 @@ fun ViewerScreen(
                 actions = {
                     IconButton(
                         onClick = { currentItem?.let { share(it.id) } },
-                        enabled = currentUsable,
+                        enabled = currentPlayable,
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_share),
@@ -440,8 +444,20 @@ private fun ViewerPager(
     ) { page ->
         val item = state.visible[page]
         when {
-            item.id in state.missing || item.id in state.loadFailed -> {
+            viewerPageState(
+                kind = item.kind,
+                missing = item.id in state.missing || item.id in state.loadFailed,
+                unplayable = item.id in state.unplayable,
+            ) == ViewerPageState.MISSING -> {
                 MissingMediaPage(kind = item.kind, onTap = onTap)
+            }
+
+            viewerPageState(
+                kind = item.kind,
+                missing = item.id in state.missing || item.id in state.loadFailed,
+                unplayable = item.id in state.unplayable,
+            ) == ViewerPageState.UNPLAYABLE -> {
+                UnplayableVideoPage(onTap = onTap)
             }
 
             item.kind == MediaKind.VIDEO -> {
@@ -616,6 +632,38 @@ private fun MissingMediaPage(
                     stringResource(
                         if (kind == MediaKind.VIDEO) R.string.viewer_missing_video else R.string.viewer_missing_photo,
                     ),
+                color = Color.White,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnplayableVideoPage(onTap: () -> Unit) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onTap,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_broken_image),
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.7f),
+            )
+            Text(
+                text = stringResource(R.string.viewer_unplayable_video),
                 color = Color.White,
                 style = MaterialTheme.typography.bodyLarge,
             )

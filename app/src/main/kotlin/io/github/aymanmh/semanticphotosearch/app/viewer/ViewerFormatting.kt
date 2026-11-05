@@ -112,6 +112,20 @@ fun viewerInfoRows(
 fun viewerMissingKind(kinds: Collection<MediaKind>): MediaKind =
     if (kinds.isNotEmpty() && kinds.all { it == MediaKind.VIDEO }) MediaKind.VIDEO else MediaKind.PHOTO
 
+/** Which placeholder a page gets: missing wins over unplayable (13.4 C, U-VIEW 17). */
+enum class ViewerPageState { OK, MISSING, UNPLAYABLE }
+
+fun viewerPageState(
+    kind: MediaKind,
+    missing: Boolean,
+    unplayable: Boolean,
+): ViewerPageState =
+    when {
+        missing -> ViewerPageState.MISSING
+        kind == MediaKind.VIDEO && unplayable -> ViewerPageState.UNPLAYABLE
+        else -> ViewerPageState.OK
+    }
+
 enum class ViewerErrorKind {
     EXISTENCE,
     LOAD,

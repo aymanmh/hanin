@@ -8,6 +8,7 @@ package io.github.aymanmh.semanticphotosearch.domain
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeClock
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeEmbedderFactory
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeFailureLog
+import io.github.aymanmh.semanticphotosearch.domain.fake.FakeIndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakePhotoCatalog
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeSettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.fake.FakeVectorIndex
@@ -39,6 +40,7 @@ class ReconcileIndexTest {
                 failureLog = failures,
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(settings),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
         return runBlocking { useCase() } to index
@@ -105,6 +107,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
@@ -141,6 +144,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                runStore = FakeIndexRunStore(),
                 clock = clock,
             )
 
@@ -170,6 +174,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                runStore = FakeIndexRunStore(),
                 clock = clock,
             )
 
@@ -218,6 +223,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                runStore = FakeIndexRunStore(),
                 clock = clock,
             )
 
@@ -253,6 +259,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(visionTokens = 70)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
@@ -275,6 +282,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
@@ -301,6 +309,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
@@ -323,6 +332,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = false)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
@@ -346,6 +356,7 @@ class ReconcileIndexTest {
                 failureLog = FakeFailureLog(),
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
@@ -399,11 +410,133 @@ class ReconcileIndexTest {
                 failureLog = failures,
                 embedderFactory = FakeEmbedderFactory(),
                 settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = FakeIndexRunStore(),
                 clock = FakeClock(1_000),
             )
 
         assertEquals(ReconcileResult.NoChange, runBlocking { useCase() })
         assertTrue(index.deleteCalls.isEmpty())
+    }
+
+    // ---- Patch 13.4 A: the stored eligible scope follows the catalog, so pending returns to 0 ----
+
+    @Test
+    fun uRec13DeletingAnIndexedVideoRefreshesTheScopePrunesTheRowAndLeavesPendingZero() {
+        val catalog = FakePhotoCatalog(mutableListOf(video(1)), PhotoAccess.FULL)
+        catalog.videoAccessValue = true
+        val index = FakeVectorIndex()
+        index.seedVideo(indexedVideo(1))
+        index.seedVideo(indexedVideo(2))
+        val runStore = FakeIndexRunStore().apply { eligible = EligibleCounts(videos = 2) }
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                failureLog = FakeFailureLog(),
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = runStore,
+                clock = FakeClock(1_000),
+            )
+
+        assertEquals(ReconcileResult.Changed(removed = 1, purged = false, indexingNeeded = false), runBlocking { useCase() })
+
+        assertEquals(EligibleCounts(videos = 1), runStore.eligible)
+        assertEquals(setOf(MediaId(2)), index.deleteCalls.single())
+        assertEquals(setOf(MediaId(1)), index.videoRows.keys)
+        assertEquals(0, pending(runStore, index, catalog, indexVideos = true))
+    }
+
+    @Test
+    fun uRec14RevokingVideoAccessDropsTheEligibleVideosAndLeavesPendingZeroWhileRowsAreKept() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1), video(2)), PhotoAccess.PARTIAL)
+        catalog.videoAccessValue = false
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seedVideo(indexedVideo(2))
+        val runStore = FakeIndexRunStore().apply { eligible = EligibleCounts(photos = 1, videos = 1) }
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                failureLog = FakeFailureLog(),
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = runStore,
+                clock = FakeClock(1_000),
+            )
+
+        assertEquals(ReconcileResult.NoChange, runBlocking { useCase() })
+
+        assertEquals(EligibleCounts(photos = 1, videos = 0), runStore.eligible)
+        assertTrue(index.deleteCalls.isEmpty())
+        assertEquals(setOf(MediaId(2)), index.videoRows.keys)
+        assertEquals(0, pending(runStore, index, catalog, indexVideos = true))
+    }
+
+    @Test
+    fun uRec15DeletingAnIndexedPhotoRefreshesTheScopePrunesTheRowAndLeavesPendingZero() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(2)), PhotoAccess.FULL)
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seed(indexedPhoto(2))
+        val runStore = FakeIndexRunStore().apply { eligible = EligibleCounts(photos = 2) }
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                failureLog = FakeFailureLog(),
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings()),
+                runStore = runStore,
+                clock = FakeClock(1_000),
+            )
+
+        assertEquals(ReconcileResult.Changed(removed = 1, purged = false, indexingNeeded = false), runBlocking { useCase() })
+
+        assertEquals(EligibleCounts(photos = 1), runStore.eligible)
+        assertEquals(setOf(MediaId(1)), index.deleteCalls.single())
+        assertEquals(setOf(MediaId(2)), index.rows.keys)
+        assertEquals(0, pending(runStore, index, catalog, indexVideos = false))
+    }
+
+    @Test
+    fun uRec16OneOrMoreRevokedVideosLeaveNoOrphanRowsOrPending() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1), video(2)), PhotoAccess.PARTIAL)
+        catalog.videoAccessValue = true
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seedVideo(indexedVideo(2))
+        index.seedVideo(indexedVideo(3))
+        val runStore = FakeIndexRunStore().apply { eligible = EligibleCounts(photos = 1, videos = 2) }
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                failureLog = FakeFailureLog(),
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings(indexVideos = true)),
+                runStore = runStore,
+                clock = FakeClock(1_000),
+            )
+
+        runBlocking { useCase() }
+
+        assertEquals(EligibleCounts(photos = 1, videos = 1), runStore.eligible)
+        assertEquals(null, runBlocking { index.getVideo(MediaId(3)) })
+        assertEquals(setOf(MediaId(2)), index.videoRows.keys)
+        assertEquals(0, pending(runStore, index, catalog, indexVideos = true))
+    }
+
+    private fun pending(
+        runStore: FakeIndexRunStore,
+        index: FakeVectorIndex,
+        catalog: FakePhotoCatalog,
+        indexVideos: Boolean,
+    ): Int {
+        val exposed = catalog.photos.filter { indexVideos || it.kind == MediaKind.PHOTO }
+        val indexed = searchableCount(index.videoRows.keys + index.rows.keys, exposed, emptySet(), catalog.access)
+        return runStore.eligible.pending(indexVideos, indexed, skipped = 0)
     }
 
     @Test

@@ -14,6 +14,8 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import io.github.aymanmh.semanticphotosearch.R
 import io.github.aymanmh.semanticphotosearch.app.MainActivity
+import io.github.aymanmh.semanticphotosearch.app.ui.roundedSeconds
+import io.github.aymanmh.semanticphotosearch.app.ui.secondsRange
 import io.github.aymanmh.semanticphotosearch.domain.AbortReason
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
@@ -43,6 +45,12 @@ internal fun completionSummary(
     } else {
         CompletionSummary.UpToDate(searchable = searchable)
     }
+
+/** The completion copy variant: videos on uses the media wording (13.4 B). */
+internal enum class CompletionCopy { PHOTOS, PHOTOS_AND_VIDEOS }
+
+internal fun completionCopy(indexVideos: Boolean): CompletionCopy =
+    if (indexVideos) CompletionCopy.PHOTOS_AND_VIDEOS else CompletionCopy.PHOTOS
 
 /** The one notification action for a run state; the label must follow this, not toggle. */
 internal enum class NotificationAction(
@@ -181,12 +189,17 @@ object IndexingNotifications {
         context: Context,
         searchable: Int,
         newPhotos: Int,
+        indexVideos: Boolean,
     ): Notification {
+        val copy = completionCopy(indexVideos)
         val text =
             when (val summary = completionSummary(searchable = searchable, newPhotos = newPhotos)) {
                 is CompletionSummary.NewPhotos -> {
                     context.resources.getQuantityString(
-                        R.plurals.indexing_done_text,
+                        when (copy) {
+                            CompletionCopy.PHOTOS -> R.plurals.indexing_done_text
+                            CompletionCopy.PHOTOS_AND_VIDEOS -> R.plurals.indexing_done_text_videos
+                        },
                         summary.searchable,
                         summary.searchable,
                     )
@@ -194,7 +207,10 @@ object IndexingNotifications {
 
                 is CompletionSummary.UpToDate -> {
                     context.resources.getQuantityString(
-                        R.plurals.indexing_done_up_to_date,
+                        when (copy) {
+                            CompletionCopy.PHOTOS -> R.plurals.indexing_done_up_to_date
+                            CompletionCopy.PHOTOS_AND_VIDEOS -> R.plurals.indexing_done_up_to_date_videos
+                        },
                         summary.searchable,
                         summary.searchable,
                     )
@@ -286,15 +302,20 @@ object IndexingNotifications {
             }
 
             is Eta.Range -> {
-                context.getString(
-                    R.string.indexing_notification_eta_range,
-                    eta.minMs / 1_000L,
-                    eta.maxMs / 1_000L,
-                )
+                val range = secondsRange(eta.minMs, eta.maxMs)
+                if (range.collapsed) {
+                    context.getString(R.string.indexing_notification_eta_single, range.minSeconds)
+                } else {
+                    context.getString(
+                        R.string.indexing_notification_eta_range,
+                        range.minSeconds,
+                        range.maxSeconds,
+                    )
+                }
             }
 
             is Eta.Single -> {
-                context.getString(R.string.indexing_notification_eta_single, eta.ms / 1_000L)
+                context.getString(R.string.indexing_notification_eta_single, roundedSeconds(eta.ms))
             }
         }
 

@@ -259,7 +259,14 @@ class SearchViewModel
                 )
             }
             val reconciled = quietly { reconcileIndex() }
-            if (reconciled is ReconcileResult.Changed && reconciled.indexChanged) refreshCounts()
+            // 13.4 A/C: reconcile refreshes the stored eligible scope even when it pruned nothing,
+            // and a changed catalog also invalidates the cached names behind the skipped count.
+            // Reload before reading the counts so the Home skipped link and the Skipped screen
+            // cannot disagree about an item that was just deleted or revoked.
+            if (reconciled is ReconcileResult.Changed || reconciled is ReconcileResult.PruneDeferred) {
+                ensurePhotos(force = true)
+            }
+            if (reconciled != null && reconciled != ReconcileResult.Unavailable) refreshCounts()
             val indexingNeeded =
                 (reconciled as? ReconcileResult.Changed)?.indexingNeeded == true
             if (previousAccess != access || catalogChanged || indexingNeeded) {
@@ -844,7 +851,17 @@ class SearchViewModel
             // rows and requests no trigger) immediately leaves only the photo part pending.
             val eligibleCounts = quietly { runStore.lastEligibleCounts() } ?: EligibleCounts()
             val eligible = eligibleCounts.total(indexVideos)
-            val skipped = quietly { failureLog.skipped().size } ?: 0
+            // 13.4 C: the Home link and the Skipped screen share one row rule, so the count on
+            // Home is exactly the number of rows the screen can show.
+            val skipped =
+                quietly {
+                    val entries = failureLog.skipped()
+                    if (entries.isEmpty()) {
+                        0
+                    } else {
+                        skippedMediaCount(entries, ensurePhotos().values, indexVideos)
+                    }
+                } ?: 0
             val excluded = quietly { runStore.lastExcludedCount() } ?: 0
             val fraction =
                 if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceAtMost(1f)

@@ -19,6 +19,7 @@ import io.github.aymanmh.semanticphotosearch.domain.FailureLog
 import io.github.aymanmh.semanticphotosearch.domain.FailureReason
 import io.github.aymanmh.semanticphotosearch.domain.FileNameMatcher
 import io.github.aymanmh.semanticphotosearch.domain.Folder
+import io.github.aymanmh.semanticphotosearch.domain.ImageDecodeException
 import io.github.aymanmh.semanticphotosearch.domain.IndexMetadata
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
@@ -233,6 +234,8 @@ class FakeVideoFrameSource : VideoFrameSource {
         val openFailure: Throwable? = null,
         val frames: List<FrameSpec> = emptyList(),
         val defaultFrame: FrameSpec = FrameSpec(),
+        /** A corrupt file that decodes but yields no frame at all (13.4 C). */
+        val noFrames: Boolean = false,
     )
 
     val scripts: MutableMap<MediaId, VideoScript> = mutableMapOf()
@@ -272,6 +275,10 @@ class FakeVideoFrameSource : VideoFrameSource {
         override suspend fun frameAt(timeMs: Long): VideoFrame {
             val call = index
             beforeFrame(id, timeMs, call)
+            if (script.noFrames) {
+                index++
+                throw ImageDecodeException("no decodable frame")
+            }
             val spec =
                 script.frames.getOrNull(call)
                     ?: if (script.frames.isEmpty()) {
@@ -397,6 +404,30 @@ class FakeFailureLog : FailureLog {
                 )
         } else {
             entry.attempts++
+            entry.kind = kind
+            entry.reason = reason
+            entry.generationModified = generationModified
+        }
+    }
+
+    override suspend fun recordSkipped(
+        id: MediaId,
+        kind: MediaKind,
+        generationModified: Long,
+        reason: FailureReason,
+    ) {
+        recorded += Recorded(id, kind, generationModified, reason)
+        val entry = entries[id]
+        if (entry == null) {
+            entries[id] =
+                Entry(
+                    attempts = FailureLog.MAX_ATTEMPTS,
+                    kind = kind,
+                    reason = reason,
+                    generationModified = generationModified,
+                )
+        } else {
+            entry.attempts = maxOf(entry.attempts, FailureLog.MAX_ATTEMPTS)
             entry.kind = kind
             entry.reason = reason
             entry.generationModified = generationModified

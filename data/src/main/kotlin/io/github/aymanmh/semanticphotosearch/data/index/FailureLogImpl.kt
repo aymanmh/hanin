@@ -48,6 +48,27 @@ class FailureLogImpl
             }
         }
 
+        override suspend fun recordSkipped(
+            id: MediaId,
+            kind: MediaKind,
+            generationModified: Long,
+            reason: FailureReason,
+        ) {
+            inTransaction {
+                val attempts = maxOf(failureDao.get(id.value)?.attempts ?: 0, FailureLog.MAX_ATTEMPTS)
+                failureDao.upsert(
+                    IndexFailureEntity(
+                        mediaId = id.value,
+                        attempts = attempts,
+                        kind = kind.name,
+                        reason = reason.name,
+                        generationModified = generationModified,
+                        lastAttemptMs = clock.nowMs(),
+                    ),
+                )
+            }
+        }
+
         override suspend fun skipped(): Map<MediaId, SkippedPhoto> =
             failureDao
                 .skipped()
