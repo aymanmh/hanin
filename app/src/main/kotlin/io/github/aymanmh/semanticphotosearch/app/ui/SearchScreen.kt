@@ -54,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -105,6 +106,7 @@ import io.github.aymanmh.semanticphotosearch.app.search.matchScoreLabel
 import io.github.aymanmh.semanticphotosearch.app.search.resultFindSimilar
 import io.github.aymanmh.semanticphotosearch.app.viewer.formatMediaTime
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
+import io.github.aymanmh.semanticphotosearch.data.model.ModelLoadState
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
 import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
@@ -219,6 +221,7 @@ fun SearchScreen(
                     downloading = state.modelDownloading,
                     resume = state.modelDownloadAction == DownloadAction.RESUME,
                     importResult = state.modelImportResult,
+                    modelLoad = state.modelLoad,
                     onDownload = viewModel::downloadModel,
                     onImport = onImportModel,
                     onDismissImportResult = viewModel::clearModelImportResult,
@@ -578,6 +581,7 @@ private fun ModelMissingBanner(
     downloading: Boolean,
     resume: Boolean,
     importResult: ModelImportResult?,
+    modelLoad: ModelLoadState,
     onDownload: () -> Unit,
     onImport: () -> Unit,
     onDismissImportResult: () -> Unit,
@@ -591,23 +595,31 @@ private fun ModelMissingBanner(
             Text(
                 text =
                     stringResource(
-                        if (downloading) {
-                            R.string.model_missing_downloading
-                        } else {
-                            R.string.model_missing_banner
+                        when {
+                            modelLoad.loading -> R.string.model_import_loading
+                            downloading -> R.string.model_missing_downloading
+                            else -> R.string.model_missing_banner
                         },
                     ),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (modelLoad.loading) {
+                modelLoad.progress?.let { fraction ->
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onDownload, enabled = !downloading) {
+                Button(onClick = onDownload, enabled = !downloading && !modelLoad.loading) {
                     Text(
                         stringResource(
                             if (resume) R.string.model_missing_resume else R.string.model_missing_download,
                         ),
                     )
                 }
-                TextButton(onClick = onImport) {
+                TextButton(onClick = onImport, enabled = !modelLoad.loading && !downloading) {
                     Text(stringResource(R.string.model_missing_import))
                 }
             }

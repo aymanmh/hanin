@@ -23,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -161,16 +162,19 @@ fun AdvancedSettingsScreen(onBack: () -> Unit) {
                         FilterChip(
                             selected = state.settings.backendMode == BackendMode.AUTO,
                             onClick = { viewModel.setBackendMode(BackendMode.AUTO) },
+                            enabled = !state.modelLoad.loading,
                             label = { Text(stringResource(R.string.settings_advanced_backend_auto)) },
                         )
                         FilterChip(
                             selected = state.settings.backendMode == BackendMode.GPU,
                             onClick = { viewModel.setBackendMode(BackendMode.GPU) },
+                            enabled = !state.modelLoad.loading,
                             label = { Text(stringResource(R.string.settings_advanced_backend_gpu)) },
                         )
                         FilterChip(
                             selected = state.settings.backendMode == BackendMode.CPU,
                             onClick = { viewModel.setBackendMode(BackendMode.CPU) },
+                            enabled = !state.modelLoad.loading,
                             label = { Text(stringResource(R.string.settings_advanced_backend_cpu)) },
                         )
                     }
@@ -447,8 +451,18 @@ private fun ModelSection(
         if (state.downloading) {
             Text(stringResource(R.string.settings_model_downloading), style = MaterialTheme.typography.bodySmall)
         }
+        val loading = state.modelLoad.loading
+        if (loading) {
+            Text(stringResource(R.string.model_import_loading), style = MaterialTheme.typography.bodySmall)
+            state.modelLoad.progress?.let { fraction ->
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onDownload, enabled = !state.busy && !state.downloading) {
+            Button(onClick = onDownload, enabled = !state.busy && !state.downloading && !loading) {
                 Text(
                     stringResource(
                         if (state.modelStatus == ModelStatus.READY) {
@@ -459,12 +473,12 @@ private fun ModelSection(
                     ),
                 )
             }
-            OutlinedButton(onClick = onImport, enabled = !state.busy) {
+            OutlinedButton(onClick = onImport, enabled = !state.busy && !loading && !state.downloading) {
                 Text(stringResource(R.string.settings_model_import))
             }
         }
         if (state.modelStatus == ModelStatus.READY) {
-            OutlinedButton(onClick = onDelete, enabled = !state.busy) {
+            OutlinedButton(onClick = onDelete, enabled = !state.busy && !loading) {
                 Text(stringResource(R.string.settings_model_delete))
             }
         }

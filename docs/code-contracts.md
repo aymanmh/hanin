@@ -950,6 +950,21 @@ class RecheckAccess @Inject constructor(
 }
 ```
 
+#### `SetUserPaused` (rev. 4.6, patch 13.5 F)
+
+```kotlin
+class SetUserPaused @Inject constructor(
+    private val runStore: IndexRunStore,
+) {
+    /** Sole writer; returns [paused]. */
+    suspend operator fun invoke(paused: Boolean): Boolean
+    /** Flips the persisted value and returns the new state (notification action). */
+    suspend fun toggle(): Boolean
+}
+```
+
+The in-app control, the notification action and the dev tools all reach this use case; every surface observes `IndexRunStore.userPaused` (through `IndexingCoordinator.userPaused`). The mutex serialises a double tap. `IndexingCoordinator` exposes `suspend fun setUserPaused(value)`, `suspend fun toggleUserPaused(): Boolean`, `pause()` and `resume()` as thin delegations. The notification's PendingIntent carries one `TOGGLE_PAUSE` command and is rebuilt from the observed state.
+
 #### `ChangeModel`
 
 ```kotlin

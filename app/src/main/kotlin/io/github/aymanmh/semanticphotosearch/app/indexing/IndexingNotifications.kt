@@ -164,7 +164,7 @@ object IndexingNotifications {
                         R.string.indexing_notification_pause_action
                     },
                 ),
-                IndexingService.commandIntent(context, resume = action.resume),
+                IndexingService.commandIntent(context),
             )
         }
 

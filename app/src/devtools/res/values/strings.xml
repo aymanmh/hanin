@@ -116,7 +116,7 @@
     <string name="devtools_index_pause_low_battery">low battery</string>
     <string name="devtools_index_pause_battery_saver">battery saver</string>
     <string name="devtools_index_pause_user">user</string>
-    <string name="devtools_index_abort_no_permission">Photo access is off.</string>
+    <string name="devtools_index_abort_no_permission">Media access is off.</string>
     <string name="devtools_index_abort_catalog_failed">Could not read the photo library.</string>
     <string name="devtools_index_abort_empty_gallery">No photos found on this device</string>
     <string name="devtools_index_abort_model_missing">The model is missing.</string>
@@ -125,7 +125,7 @@
     <string name="devtools_yes">yes</string>
     <string name="devtools_no">no</string>
     <string name="devtools_catalog_title">Catalog (D-21)</string>
-    <string name="devtools_catalog_access">Photo access: %1$s</string>
+    <string name="devtools_catalog_access">Media access: %1$s</string>
     <string name="devtools_catalog_photos">Photos in library: %1$d</string>
     <string name="devtools_catalog_photos_unavailable">Photos in library: unavailable</string>
     <string name="devtools_catalog_videos">Videos in library: %1$d</string>

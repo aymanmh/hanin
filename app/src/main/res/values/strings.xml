@@ -229,14 +229,14 @@
     <string name="onboarding_cancel">Cancel</string>
     <string name="onboarding_import_dismiss">Dismiss</string>
 
-    <string name="onboarding_photos_title">Photo access</string>
+    <string name="onboarding_photos_title">Media access</string>
     <string name="onboarding_photos_body">Semantic Photo Search reads your photos and videos to build a search index on this device. It never changes, moves or deletes them.</string>
-    <string name="onboarding_photos_full">Full photo access is granted.</string>
+    <string name="onboarding_photos_full">Full Media access is granted.</string>
     <string name="onboarding_photos_partial">Selected photos and videos only. You can select more at any time.</string>
-    <string name="onboarding_photos_none">Photo access is needed to index and search your photos.</string>
-    <string name="onboarding_photos_grant">Allow photo access</string>
-    <string name="onboarding_photos_select_more">Select more photos</string>
-    <string name="onboarding_photos_denied_permanent">Photo access is denied permanently. Open Settings, allow Photos, then come back.</string>
+    <string name="onboarding_photos_none">Media access is needed to index and search your photos and videos.</string>
+    <string name="onboarding_photos_grant">Allow media access</string>
+    <string name="onboarding_photos_select_more">Select more</string>
+    <string name="onboarding_photos_denied_permanent">Media access is denied permanently. Open Settings, Permissions, allow Photos and videos, then come back.</string>
     <string name="onboarding_photos_open_settings">Open Settings</string>
 
     <string name="onboarding_model_title">Download the model</string>
@@ -246,6 +246,8 @@
     <string name="onboarding_model_download">Download (388 MB)</string>
     <string name="onboarding_model_resume">Resume download</string>
     <string name="onboarding_model_import">Import from file</string>
+    <string name="model_import_loading">Loading model…</string>
+    <string name="model_import_loading_progress">Loading model… %1$d%%</string>
     <string name="onboarding_model_progress">Downloaded %1$d of %2$d MB</string>
     <string name="onboarding_model_pause">Pause download</string>
     <string name="onboarding_model_retry">Try again</string>
@@ -315,7 +317,7 @@
     <string name="partial_intro_title_videos">You\'ve shared %1$d photos and videos</string>
     <string name="partial_intro_body">Search looks only through photos you choose. You can add more anytime.</string>
     <string name="partial_intro_body_videos">Search looks only through photos and videos you choose. You can add more anytime.</string>
-    <string name="partial_intro_add">Add photos</string>
+    <string name="partial_intro_add">Add more</string>
     <string name="partial_intro_allow_all">Allow all</string>
     <string name="partial_intro_close">Dismiss</string>
     <string name="partial_footer">Not finding it? You\'re searching %1$d selected photos.</string>
@@ -328,7 +330,7 @@
     <string name="partial_zero_body_videos">Choose which photos or videos to search, or allow access to all of them.</string>
     <string name="partial_zero_choose">Choose photos</string>
     <string name="partial_zero_allow_all">Allow all</string>
-    <string name="partial_sheet_title">Photo access</string>
+    <string name="partial_sheet_title">Media access</string>
     <string name="partial_sheet_state_full">All photos are available to search.</string>
     <string name="partial_sheet_state_full_videos">All photos and videos are available to search.</string>
     <string name="partial_sheet_state_selected">You\'ve shared %1$d photos.</string>
@@ -392,7 +394,7 @@
     <string name="settings_index">Index</string>
     <string name="settings_clear_index">Clear index</string>
     <string name="settings_clear_index_confirm_title">Clear the index?</string>
-    <string name="settings_clear_index_confirm_text">Every photo will be embedded again. Search works on the partial index meanwhile. The model is kept.</string>
+    <string name="settings_clear_index_confirm_text">Every photo/video will be embedded again. Search works on the partial index meanwhile. The model is kept.</string>
     <string name="settings_clear_index_confirm">Clear</string>
     <string name="settings_model">Model</string>
     <string name="settings_model_installed">Installed</string>
@@ -417,7 +419,7 @@
 
     <!-- Slice 9: Advanced, behind its warning. -->
     <string name="settings_advanced_warning_title">Advanced settings</string>
-    <string name="settings_advanced_warning_text">These settings change how every photo is indexed. A quality change wipes the index and indexes the whole library again; on a large library this can take hours. The model must be installed and verified first.</string>
+    <string name="settings_advanced_warning_text">These settings change how every photo/video is indexed. A quality change wipes the index and indexes the whole library again; on a large library this can take hours. The model must be installed and verified first.</string>
     <string name="settings_advanced_warning_continue">I understand</string>
     <string name="settings_advanced_charging">Index large batches only while charging</string>
     <string name="settings_advanced_charging_body">Small batches still run right away</string>

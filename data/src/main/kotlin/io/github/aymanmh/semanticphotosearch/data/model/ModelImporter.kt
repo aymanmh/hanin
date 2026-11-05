@@ -27,7 +27,10 @@ class ModelImporter
         @ApplicationContext private val context: Context,
         private val modelFiles: ModelFilesImpl,
     ) {
-        suspend fun import(uri: Uri): ModelImportResult =
+        suspend fun import(
+            uri: Uri,
+            onProgress: (copiedBytes: Long) -> Unit = {},
+        ): ModelImportResult =
             withContext(Dispatchers.IO) {
                 val directory = modelFiles.modelFile.parentFile ?: return@withContext ModelImportResult.IO_ERROR
                 if (!directory.isDirectory && !directory.mkdirs()) {
@@ -42,13 +45,22 @@ class ModelImporter
                 // Start clean: a stale import left by a killed process must be overwritten, and it
                 // is never the download's `.part`, so it cannot be resumed as a download.
                 part.delete()
+                onProgress(0L)
                 try {
                     val input =
                         context.contentResolver.openInputStream(uri)
                             ?: return@withContext ModelImportResult.IO_ERROR
                     input.use { source ->
                         part.outputStream().use { destination ->
-                            source.copyTo(destination)
+                            val buffer = ByteArray(COPY_BUFFER_BYTES)
+                            var copied = 0L
+                            while (true) {
+                                val read = source.read(buffer)
+                                if (read < 0) break
+                                destination.write(buffer, 0, read)
+                                copied += read
+                                onProgress(copied)
+                            }
                         }
                     }
                 } catch (_: IOException) {
@@ -85,4 +97,8 @@ class ModelImporter
                 }
                 ModelImportResult.INSTALLED
             }
+
+        private companion object {
+            const val COPY_BUFFER_BYTES = 64 * 1024
+        }
     }

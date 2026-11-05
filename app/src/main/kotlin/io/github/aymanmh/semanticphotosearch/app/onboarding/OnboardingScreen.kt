@@ -9,6 +9,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -108,6 +109,8 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
         viewModel.refresh(canAskAgain())
         onPauseOrDispose { }
     }
+    // 13.5 E: a system Back while the model loads must not leave the step and start another one.
+    BackHandler(enabled = state.modelLoad.loading) { }
 
     Scaffold(
         topBar = {
@@ -124,6 +127,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel) {
                 onPhotosOnly = { viewModel.chooseVideos(include = false) },
                 onRequestPhotoAccess = requestPermission,
                 onOpenAppSettings = openAppSettings,
+                modelLoading = state.modelLoad.loading,
             )
         },
     ) { innerPadding ->
@@ -265,103 +269,115 @@ private fun ModelStep(
             color = MaterialTheme.colorScheme.primary,
         )
     } else {
-        Text(stringResource(R.string.onboarding_model_missing))
-        val download = state.download
-        when (download.status) {
-            DownloadStatus.RUNNING -> {
-                Text(
-                    stringResource(
-                        R.string.onboarding_model_progress,
-                        megabytes(download.bytes),
-                        megabytes(download.total),
-                    ),
-                )
+        val load = state.modelLoad
+        if (load.loading) {
+            Text(stringResource(R.string.model_import_loading))
+            load.progress?.let { fraction ->
                 LinearProgressIndicator(
-                    progress = {
-                        if (download.total <= 0) {
-                            0f
-                        } else {
-                            (download.bytes.toFloat() / download.total).coerceIn(0f, 1f)
-                        }
-                    },
+                    progress = { fraction },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedButton(onClick = onPause) {
-                    Text(stringResource(R.string.onboarding_model_pause))
-                }
+                Text(stringResource(R.string.model_import_loading_progress, (fraction * 100).toInt()))
             }
-
-            DownloadStatus.WAITING -> {
-                Text(
-                    stringResource(
-                        when (state.downloadWaiting) {
-                            DownloadWaiting.WAITING_FOR_WIFI -> R.string.onboarding_model_waiting_wifi
-                            DownloadWaiting.WAITING_FOR_NETWORK -> R.string.onboarding_model_waiting_network
-                            DownloadWaiting.RESUMING, null -> R.string.onboarding_model_resuming
-                        },
-                    ),
-                )
-                OutlinedButton(onClick = onPause) {
-                    Text(stringResource(R.string.onboarding_model_pause))
-                }
-            }
-
-            DownloadStatus.FAILED -> {
-                Text(
-                    downloadErrorText(download),
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Button(onClick = onDownload) {
-                    Text(stringResource(R.string.onboarding_model_retry))
-                }
-            }
-
-            DownloadStatus.SUCCEEDED -> {
-                Text(
-                    stringResource(R.string.onboarding_model_ready),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            DownloadStatus.IDLE -> {
-                Button(onClick = onDownload) {
+        } else {
+            Text(stringResource(R.string.onboarding_model_missing))
+            val download = state.download
+            when (download.status) {
+                DownloadStatus.RUNNING -> {
                     Text(
                         stringResource(
-                            if (state.downloadAction == DownloadAction.RESUME) {
-                                R.string.onboarding_model_resume
+                            R.string.onboarding_model_progress,
+                            megabytes(download.bytes),
+                            megabytes(download.total),
+                        ),
+                    )
+                    LinearProgressIndicator(
+                        progress = {
+                            if (download.total <= 0) {
+                                0f
                             } else {
-                                R.string.onboarding_model_download
+                                (download.bytes.toFloat() / download.total).coerceIn(0f, 1f)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(onClick = onPause) {
+                        Text(stringResource(R.string.onboarding_model_pause))
+                    }
+                }
+
+                DownloadStatus.WAITING -> {
+                    Text(
+                        stringResource(
+                            when (state.downloadWaiting) {
+                                DownloadWaiting.WAITING_FOR_WIFI -> R.string.onboarding_model_waiting_wifi
+                                DownloadWaiting.WAITING_FOR_NETWORK -> R.string.onboarding_model_waiting_network
+                                DownloadWaiting.RESUMING, null -> R.string.onboarding_model_resuming
                             },
                         ),
                     )
+                    OutlinedButton(onClick = onPause) {
+                        Text(stringResource(R.string.onboarding_model_pause))
+                    }
+                }
+
+                DownloadStatus.FAILED -> {
+                    Text(
+                        downloadErrorText(download),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Button(onClick = onDownload) {
+                        Text(stringResource(R.string.onboarding_model_retry))
+                    }
+                }
+
+                DownloadStatus.SUCCEEDED -> {
+                    Text(
+                        stringResource(R.string.onboarding_model_ready),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                DownloadStatus.IDLE -> {
+                    Button(onClick = onDownload) {
+                        Text(
+                            stringResource(
+                                if (state.downloadAction == DownloadAction.RESUME) {
+                                    R.string.onboarding_model_resume
+                                } else {
+                                    R.string.onboarding_model_download
+                                },
+                            ),
+                        )
+                    }
                 }
             }
-        }
 
-        if (download.status == DownloadStatus.IDLE) {
-            OutlinedButton(onClick = onImport) {
-                Text(stringResource(R.string.onboarding_model_import))
+            if (download.status == DownloadStatus.IDLE) {
+                OutlinedButton(onClick = onImport) {
+                    Text(stringResource(R.string.onboarding_model_import))
+                }
             }
-        }
-        if (!state.mobileDataAllowed) {
-            TextButton(onClick = onUseMobileData) {
-                Text(stringResource(R.string.onboarding_model_use_mobile))
+            if (!state.mobileDataAllowed) {
+                TextButton(onClick = onUseMobileData) {
+                    Text(stringResource(R.string.onboarding_model_use_mobile))
+                }
+            } else {
+                Text(
+                    stringResource(R.string.onboarding_model_mobile_allowed),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        } else {
-            Text(
-                stringResource(R.string.onboarding_model_mobile_allowed),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
 
-        val importResult = state.importResult
-        if (importResult != null && importResult != ModelImportResult.INSTALLED) {
-            Text(
-                importResultText(importResult),
-                color = MaterialTheme.colorScheme.error,
-            )
-            TextButton(onClick = onClearImportResult) {
-                Text(stringResource(R.string.onboarding_import_dismiss))
+            val importResult = state.importResult
+            if (importResult != null && importResult != ModelImportResult.INSTALLED) {
+                Text(
+                    importResultText(importResult),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onClearImportResult) {
+                    Text(stringResource(R.string.onboarding_import_dismiss))
+                }
             }
         }
     }
@@ -507,6 +523,7 @@ private fun StartStep(state: OnboardingUiState) {
 @Composable
 private fun OnboardingActions(
     state: OnboardingUiState,
+    modelLoading: Boolean,
     onBack: () -> Unit,
     onNext: () -> Unit,
     onSkip: () -> Unit,
@@ -530,17 +547,17 @@ private fun OnboardingActions(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (state.step != OnboardingStep.PHOTOS) {
-            TextButton(onClick = onBack) {
+            TextButton(onClick = onBack, enabled = !modelLoading) {
                 Text(stringResource(R.string.onboarding_back))
             }
         }
         if (state.step == OnboardingStep.FOLDERS) {
-            TextButton(onClick = onSkip) {
+            TextButton(onClick = onSkip, enabled = !modelLoading) {
                 Text(stringResource(R.string.onboarding_skip))
             }
         }
         if (state.step == OnboardingStep.VIDEOS) {
-            TextButton(onClick = onPhotosOnly) {
+            TextButton(onClick = onPhotosOnly, enabled = !modelLoading) {
                 Text(stringResource(R.string.onboarding_videos_photos_only))
             }
         }
@@ -553,12 +570,25 @@ private fun OnboardingActions(
                 },
             modifier = Modifier.weight(1f),
             enabled =
-                when (state.step) {
-                    OnboardingStep.PHOTOS -> true
-                    OnboardingStep.MODEL -> state.modelStatus == ModelStatus.READY
-                    OnboardingStep.VIDEOS, OnboardingStep.NOTIFICATIONS, OnboardingStep.FOLDERS -> true
-                    OnboardingStep.START -> !state.starting && state.modelStatus == ModelStatus.READY && state.access != PhotoAccess.NONE
-                },
+                !modelLoading &&
+                    when (state.step) {
+                        OnboardingStep.PHOTOS -> {
+                            true
+                        }
+
+                        OnboardingStep.MODEL -> {
+                            state.modelStatus == ModelStatus.READY
+                        }
+
+                        OnboardingStep.VIDEOS, OnboardingStep.NOTIFICATIONS, OnboardingStep.FOLDERS -> {
+                            true
+                        }
+
+                        OnboardingStep.START -> {
+                            !state.starting && state.modelStatus == ModelStatus.READY &&
+                                state.access != PhotoAccess.NONE
+                        }
+                    },
         ) {
             Text(
                 stringResource(

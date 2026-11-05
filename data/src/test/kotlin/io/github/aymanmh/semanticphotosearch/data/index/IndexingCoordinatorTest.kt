@@ -14,6 +14,7 @@ import io.github.aymanmh.semanticphotosearch.domain.EngineState
 import io.github.aymanmh.semanticphotosearch.domain.IndexPhase
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.SetUserPaused
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -1091,6 +1092,7 @@ class IndexingCoordinatorTest {
                 charging = charging,
                 foreground = foreground,
                 backgroundWait = backgroundWait,
+                setUserPausedUseCase = SetUserPaused(runStore),
                 clock = clock,
                 dispatcher = dispatcher,
             )

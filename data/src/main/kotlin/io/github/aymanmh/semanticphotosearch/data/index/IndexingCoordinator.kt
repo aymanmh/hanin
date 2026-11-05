@@ -23,6 +23,7 @@ import io.github.aymanmh.semanticphotosearch.domain.IndexingControl
 import io.github.aymanmh.semanticphotosearch.domain.ModelEngine
 import io.github.aymanmh.semanticphotosearch.domain.PauseConditions
 import io.github.aymanmh.semanticphotosearch.domain.PauseReason
+import io.github.aymanmh.semanticphotosearch.domain.SetUserPaused
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import io.github.aymanmh.semanticphotosearch.domain.chargingDecision
 import io.github.aymanmh.semanticphotosearch.domain.chargingWaitMode
@@ -115,6 +116,7 @@ class IndexingCoordinator
         private val charging: ChargingState,
         private val foreground: ForegroundState,
         private val backgroundWait: BackgroundIndexWait,
+        private val setUserPausedUseCase: SetUserPaused,
         private val clock: Clock,
         dispatcher: CoroutineDispatcher,
     ) : IndexingControl {
@@ -135,6 +137,7 @@ class IndexingCoordinator
             charging: ChargingState,
             foreground: ForegroundState,
             backgroundWait: BackgroundIndexWait,
+            setUserPausedUseCase: SetUserPaused,
             clock: Clock,
         ) : this(
             runner = runner,
@@ -148,6 +151,7 @@ class IndexingCoordinator
             charging = charging,
             foreground = foreground,
             backgroundWait = backgroundWait,
+            setUserPausedUseCase = setUserPausedUseCase,
             clock = clock,
             dispatcher = Dispatchers.Default,
         )
@@ -303,15 +307,18 @@ class IndexingCoordinator
 
         /** User pause from the notification, banner or dev tools. Survives process death. */
         suspend fun setUserPaused(value: Boolean) {
-            runStore.setUserPaused(value)
+            setUserPausedUseCase(value)
         }
 
+        /** A state-driven notification flips the observed state through the same use case. */
+        suspend fun toggleUserPaused(): Boolean = setUserPausedUseCase.toggle()
+
         fun pause() {
-            scope.launch { runStore.setUserPaused(true) }
+            scope.launch { setUserPausedUseCase(true) }
         }
 
         fun resume() {
-            scope.launch { runStore.setUserPaused(false) }
+            scope.launch { setUserPausedUseCase(false) }
         }
 
         /** Banner "Index now": start the waiting run immediately; the setting stays on. */

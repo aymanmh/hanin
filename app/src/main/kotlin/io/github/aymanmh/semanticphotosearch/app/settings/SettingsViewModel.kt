@@ -14,8 +14,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.aymanmh.semanticphotosearch.app.search.foldersOf
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportController
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
-import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
+import io.github.aymanmh.semanticphotosearch.data.model.ModelLoadPhase
+import io.github.aymanmh.semanticphotosearch.data.model.ModelLoadState
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.ChangeModel
@@ -66,6 +68,8 @@ data class SettingsUiState(
     val downloading: Boolean = false,
     val busy: Boolean = false,
     val importResult: ModelImportResult? = null,
+    /** The one process-wide model load state (13.5 E). */
+    val modelLoad: ModelLoadState = ModelLoadState(),
     /** Indexed video items. */
     val videoCount: Int = 0,
     /** Stored video frames; shown with the video index in "Storage used". */
@@ -107,7 +111,7 @@ class SettingsViewModel
         private val modelFiles: ModelFilesImpl,
         private val modelEngine: ModelEngine,
         private val downloads: ModelDownloadScheduler,
-        private val importer: ModelImporter,
+        private val modelImport: ModelImportController,
         private val failureLog: FailureLog,
         private val searchHistory: SearchHistory,
         private val indexing: IndexingControl,
@@ -124,6 +128,7 @@ class SettingsViewModel
         val effects: Flow<SettingsEffect> = effectChannel.receiveAsFlow()
 
         init {
+            observeModelImport()
             observeSettings()
             observeHistory()
             observeDownloads()
@@ -289,7 +294,9 @@ class SettingsViewModel
             scope.launch {
                 mutableState.update { it.copy(busy = true) }
                 try {
-                    val result = quietly { importer.import(uri) } ?: ModelImportResult.IO_ERROR
+                    val load = modelImport.import(uri)
+                    // A second tap while a load runs is a no-op: no result, no error, no effect.
+                    val result = load.result ?: return@launch
                     mutableState.update { it.copy(importResult = result) }
                     effectChannel.send(SettingsEffect.ImportFinished(result))
                 } finally {
@@ -300,7 +307,27 @@ class SettingsViewModel
         }
 
         fun clearImportResult() {
+            modelImport.reset()
             mutableState.update { it.copy(importResult = null) }
+        }
+
+        private fun observeModelImport() {
+            scope.launch {
+                modelImport.state.collect { load ->
+                    mutableState.update {
+                        it.copy(
+                            modelLoad = load,
+                            importResult =
+                                when (load.phase) {
+                                    ModelLoadPhase.READY, ModelLoadPhase.FAILED -> load.result
+                                    ModelLoadPhase.LOADING -> null
+                                    ModelLoadPhase.IDLE -> it.importResult
+                                },
+                            modelStatus = if (load.phase == ModelLoadPhase.READY) modelFiles.status() else it.modelStatus,
+                        )
+                    }
+                }
+            }
         }
 
         fun retrySkipped() {

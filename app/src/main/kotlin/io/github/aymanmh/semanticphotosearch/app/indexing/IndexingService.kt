@@ -80,18 +80,22 @@ class IndexingService : Service() {
         startId: Int,
     ): Int {
         when (intent?.action) {
-            ACTION_PAUSE -> {
+            // 13.5 F: the notification does not carry its own paused/running flag. It flips the
+            // one observed state through SetUserPaused and is rebuilt from that state.
+            ACTION_TOGGLE_PAUSE -> {
                 scope.launch {
-                    coordinator.setUserPaused(true)
-                    updateNotification()
-                }
-                return START_STICKY
-            }
-
-            ACTION_RESUME -> {
-                scope.launch {
-                    coordinator.setUserPaused(false)
-                    updateNotification()
+                    val active = coordinator.state.value.active
+                    if (active) {
+                        val paused = coordinator.toggleUserPaused()
+                        // Rebuild only once the observed state has caught up with the write.
+                        coordinator.userPaused.first { it == paused }
+                        updateNotification()
+                    } else {
+                        getSystemService(NotificationManager::class.java)
+                            ?.cancel(IndexingNotifications.PROGRESS_NOTIFICATION_ID)
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
                 return START_STICKY
             }
@@ -317,8 +321,8 @@ class IndexingService : Service() {
     }
 
     companion object {
-        private const val ACTION_PAUSE = "io.github.aymanmh.semanticphotosearch.action.PAUSE_INDEXING"
-        private const val ACTION_RESUME = "io.github.aymanmh.semanticphotosearch.action.RESUME_INDEXING"
+        private const val ACTION_TOGGLE_PAUSE =
+            "io.github.aymanmh.semanticphotosearch.action.TOGGLE_PAUSE_INDEXING"
         private const val EXTRA_TRIGGER = "trigger"
         private const val EXTRA_FORCE_NOW = "force_now"
 
@@ -331,15 +335,11 @@ class IndexingService : Service() {
                 .putExtra(EXTRA_TRIGGER, trigger.name)
                 .putExtra(EXTRA_FORCE_NOW, forceNow)
 
-        fun commandIntent(
-            context: Context,
-            resume: Boolean,
-        ): PendingIntent {
-            val action = if (resume) ACTION_RESUME else ACTION_PAUSE
-            val intent = Intent(context, IndexingService::class.java).setAction(action)
+        fun commandIntent(context: Context): PendingIntent {
+            val intent = Intent(context, IndexingService::class.java).setAction(ACTION_TOGGLE_PAUSE)
             return PendingIntent.getService(
                 context,
-                if (resume) 2 else 1,
+                1,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

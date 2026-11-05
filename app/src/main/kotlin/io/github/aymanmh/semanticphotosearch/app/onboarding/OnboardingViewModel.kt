@@ -27,8 +27,10 @@ import io.github.aymanmh.semanticphotosearch.app.permissions.photoPermissionStat
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadWork
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportController
 import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
-import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
+import io.github.aymanmh.semanticphotosearch.data.model.ModelLoadPhase
+import io.github.aymanmh.semanticphotosearch.data.model.ModelLoadState
 import io.github.aymanmh.semanticphotosearch.domain.Eta
 import io.github.aymanmh.semanticphotosearch.domain.Folder
 import io.github.aymanmh.semanticphotosearch.domain.IndexRunStore
@@ -94,6 +96,8 @@ data class OnboardingUiState(
     val batteryExempt: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
     val importResult: ModelImportResult? = null,
+    /** The one process-wide model load state (13.5 E). */
+    val modelLoad: ModelLoadState = ModelLoadState(),
     val starting: Boolean = false,
 )
 
@@ -107,7 +111,7 @@ class OnboardingViewModel
         private val modelFiles: ModelFilesImpl,
         private val downloadPrefs: ModelDownloadPrefs,
         private val downloadScheduler: ModelDownloadScheduler,
-        private val importer: ModelImporter,
+        private val modelImport: ModelImportController,
         private val indexing: IndexingControl,
         private val runStore: IndexRunStore,
         private val savedStateHandle: SavedStateHandle,
@@ -147,6 +151,22 @@ class OnboardingViewModel
 
         init {
             savedStateHandle[KEY_STEP] = initialStep.key
+            scope.launch {
+                modelImport.state.collect { load ->
+                    mutableState.update {
+                        it.copy(
+                            modelLoad = load,
+                            importResult =
+                                when (load.phase) {
+                                    ModelLoadPhase.READY, ModelLoadPhase.FAILED -> load.result
+                                    ModelLoadPhase.LOADING -> null
+                                    ModelLoadPhase.IDLE -> it.importResult
+                                },
+                            modelStatus = if (load.phase == ModelLoadPhase.READY) modelFiles.status() else it.modelStatus,
+                        )
+                    }
+                }
+            }
             scope.launch {
                 settings.settings.collect { appSettings ->
                     mutableState.update { current ->
@@ -428,17 +448,13 @@ class OnboardingViewModel
 
         fun importModel(uri: Uri) {
             scope.launch {
-                val result = quietly { importer.import(uri) } ?: ModelImportResult.IO_ERROR
-                mutableState.update {
-                    it.copy(
-                        importResult = result,
-                        modelStatus = modelFiles.status(),
-                    )
-                }
+                modelImport.import(uri)
+                mutableState.update { it.copy(modelStatus = modelFiles.status()) }
             }
         }
 
         fun clearImportResult() {
+            modelImport.reset()
             mutableState.update { it.copy(importResult = null) }
         }
 

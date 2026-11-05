@@ -10,7 +10,7 @@
 >
 > **Rev. 4 (2026-11-05, slice closed):** device set D-3 (re-run), D-10, D-11, D-14, D-15, D-18, D-24 and D-25 passed on 2026-11-05; D-25 confirmed the 0.9 s/work-unit estimate, so open item 14 is closed with no per-video term. Patches 13.1–13.3 fix the reported bugs and the ordinal persistence; see "Patches 13.1–13.3". Tests added: U-ONB 10, U-VIEW 14–16, U-VSET 4, U-DUR 1–5; device checks D-26 and D-27 added. **Status: Closed.**
 >
-> **Rev. 5 (2026-11-05, reopened):** the device re-check of 13.1–13.3 found new bugs. **Status: Reopened for 13.4–13.5.** Patch 13.4 fixes the stuck pending after a deletion/revocation, the photo-only completion copy, corrupt-video handling (indexing, Viewer placeholder, Skipped screen) and the notification ETA seconds. Patch 13.5 fixes the missing model-import loading state and the paused/running split between the app and the notification. See "Patches 13.4–13.5".
+> **Rev. 5 (2026-11-05, reopened then closed):** the device re-check of 13.1–13.3 found new bugs. **Status: Reopened for 13.4–13.5**, then **Closed** after both patches. Patch 13.4 fixes the stuck pending after a deletion/revocation, the photo-only completion copy, corrupt-video handling (indexing, Viewer placeholder, Skipped screen) and the notification ETA seconds. Patch 13.5 fixes the missing model-import loading state and the paused/running split between the app and the notification. See "Patches 13.4–13.5".
 
 ## Read first
 - `AGENTS.md` (privacy in logs, Bundle-storable keys, strings in resources)
@@ -96,17 +96,18 @@ A video result opens in an in-app player paused at the matching moment; onboardi
 - Docs: spec decision log gains the missing/unplayable split and the zero-frame failure rule; code contracts gain `FailureLog.recordSkipped` and the reconcile scope; runtime behaviour records the scope refresh. Test plan rev. 4.7.
 
 ### 13.5 — Pre-existing bugs
-- Pending; see the final report.
+- **E — model import has no loading state.** The three user entry points are onboarding → Model, the Home model-missing banner and Settings → Advanced. All three now call one process-wide `ModelImportController` (mutex-guarded `idle / loading / ready / failed`, with copied-byte progress) and observe its state. During a load the surfaces show "Loading model…" in place and disable another import, a download, a backend change (Advanced chips) and leaving the onboarding step (`BackHandler` + disabled Back/Next). Success returns to the normal state; a failure shows the import error with the existing retry action and leaves the previous model untouched, because `ModelImporter` still installs only after size + SHA-256 verification. The second-tap no-op is enforced by the controller's `tryLock` and the reducer, not by recomposition. The dev-tools external install (benchmark only) already has its own `installingModel` guard and is not a user import path. U-IMPORT 1–3; D-32.
+- **F — pause/resume split.** Before: one `user_paused` DataStore key existed, but three coordinator write methods (`setUserPaused`, `pause`, `resume`) and the notification carried its own pause/resume command; the service posted a notification rebuilt from a `StateFlow` value that could still be the old one immediately after the write. The in-app banner/Index status and the notification thus had separate "intent" paths and could disagree after a double tap or process restart. Fix: `SetUserPaused` is the only writer (mutex, persisted, toggle returns the new state); the coordinator's methods and the notification call it, both sides observe `IndexingCoordinator.userPaused`, and the notification has one `TOGGLE_PAUSE` PendingIntent that flips the observed state and is rebuilt only after that state catches up. U-PAUSE 7–9; D-33 and D-18 (8).
 
 ## Not in this slice
 - Timeline markers, matching-frame thumbnails, autoplay (after release).
 - Picture-in-picture, background playback, a media session or notification.
 
 ## Tests
-U-VSET 1–3, U-VIEW 10, 12 and 13 (11 is slice 12), U-SEARCH 16 and 18 rewritten and 19 new, U-ONB 7–9, and the estimate helper (added to U-ETA as 8: 100 one-minute videos → 1,200 units → "about 18–36 min").
+U-VSET 1–3, U-VIEW 10, 12 and 13 (11 is slice 12), U-SEARCH 16 and 18 rewritten and 19 new, U-ONB 7–9, and the estimate helper (added to U-ETA as 8: 100 one-minute videos → 1,200 units → "about 18–36 min"). Patches 13.4–13.5 add U-REC 13–16, U-NOTIF 3, U-DAO 18, U-RUN 25–26, U-VIEW 17, U-SKIP 1–3, U-DUR 6, U-IMPORT 1–3 and U-PAUSE 7–9.
 
 ## Done when
-- [x] `./gradlew check` passes. **2026-11-04**, and again for patches 13.1–13.3 on **2026-11-05** (`:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` pass too).
+- [x] `./gradlew check` passes. **2026-11-04**, again for patches 13.1–13.3 on **2026-11-05**, and again for patches 13.4–13.5 on **2026-11-05** (`:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` pass too).
 - [x] D-24 and D-25 passed. **2026-11-05.**
 - [x] D-3 re-run with 10k photos plus 12k frames, carried from slice 12: rebuild and search times recorded (pass: rebuild < 4 s, search < 150 ms). **Passed 2026-11-05.**
 - [x] D-10 re-run with mixed photo and video results (swiping, missing files, process death, log check). **Passed 2026-11-05.**

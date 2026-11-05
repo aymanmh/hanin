@@ -22,8 +22,8 @@ import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinatorState
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
 import io.github.aymanmh.semanticphotosearch.data.model.ModelFilesImpl
-import io.github.aymanmh.semanticphotosearch.data.model.ModelImportResult
-import io.github.aymanmh.semanticphotosearch.data.model.ModelImporter
+import io.github.aymanmh.semanticphotosearch.data.model.ModelImportController
+import io.github.aymanmh.semanticphotosearch.data.model.ModelLoadPhase
 import io.github.aymanmh.semanticphotosearch.domain.ChangeModel
 import io.github.aymanmh.semanticphotosearch.domain.EligibleCounts
 import io.github.aymanmh.semanticphotosearch.domain.FailureLog
@@ -94,7 +94,7 @@ class SearchViewModel
         private val searchActions: SearchActions,
         private val settings: SettingsRepository,
         private val modelDownloadScheduler: ModelDownloadScheduler,
-        private val modelImporter: ModelImporter,
+        private val modelImport: ModelImportController,
         private val appForeground: AppForegroundState,
         private val reconcileIndex: ReconcileIndex,
         private val recheckAccess: RecheckAccess,
@@ -134,6 +134,7 @@ class SearchViewModel
             observeExclusions()
             observeAccessSettings()
             observeModelDownload()
+            observeModelImport()
             scope.launch {
                 ensurePhotos()
                 refreshCounts()
@@ -433,19 +434,13 @@ class SearchViewModel
 
         fun importModel(uri: Uri) {
             scope.launch {
-                val result =
-                    quietly { modelImporter.import(uri) }
-                        ?: ModelImportResult.IO_ERROR
-                mutableState.update {
-                    it.copy(
-                        modelImportResult = result,
-                        modelStatus = modelFiles.status(),
-                    )
-                }
+                modelImport.import(uri)
+                mutableState.update { it.copy(modelStatus = modelFiles.status()) }
             }
         }
 
         fun clearModelImportResult() {
+            modelImport.reset()
             mutableState.update { it.copy(modelImportResult = null) }
         }
 
@@ -587,6 +582,27 @@ class SearchViewModel
             scope.launch {
                 searchActions.findSimilar.collect { request ->
                     onFindSimilar(request.id, request.kind, request.frameMs)
+                }
+            }
+        }
+
+        /** One process-wide loading state, shared with onboarding and Settings (13.5 E). */
+        private fun observeModelImport() {
+            scope.launch {
+                modelImport.state.collect { load ->
+                    mutableState.update {
+                        it.copy(
+                            modelLoad = load,
+                            modelImportResult =
+                                when (load.phase) {
+                                    ModelLoadPhase.READY, ModelLoadPhase.FAILED -> load.result
+                                    ModelLoadPhase.LOADING -> null
+                                    ModelLoadPhase.IDLE -> it.modelImportResult
+                                },
+                            modelStatus =
+                                if (load.phase == ModelLoadPhase.READY) modelFiles.status() else it.modelStatus,
+                        )
+                    }
                 }
             }
         }
