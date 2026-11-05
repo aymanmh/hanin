@@ -32,3 +32,5 @@ keystore.properties
 
 # Release artifacts (uploaded, never committed)
 dist/
+
+.serena

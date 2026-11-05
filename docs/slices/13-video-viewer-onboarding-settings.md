@@ -7,6 +7,8 @@
 > **Rev. 2 (2026-11-04, after slice 12 closed):** replaces slice 12.1's interim video routing (external open, photo-only snapshot); Find similar is disabled for a video without a matching moment (a name match), in the grid and the Viewer; the D-3 re-run carried from slice 12 is in Done when.
 >
 > **Rev. 3 (2026-11-04, slice implemented):** Media3 **1.11.1** re-checked as the latest stable and added to `:app` (no compileSdk, AGP or Kotlin change). Video taps open the Viewer; `ResultsSnapshotHolder` stores `List<ViewerItem>` and the pager keys are `"media-${id.value}"`. One shared `ExoPlayer` opens paused at `frameMs` with `CLOSEST_SYNC`, follows the decisions table, has no event logger and reports through `viewerErrorLine(PLAYER, …)` only. Find similar is disabled for a video without a frame time in the grid and the Viewer. Onboarding has the `VIDEOS` step (skipped when the catalog has none); Settings has the **Search videos** toggle through `SetVideoIndexing`, the video index in Storage used, video counts in excluded-folder rows, the "photos and videos" limited-access copy and the video-aware Quality warning; the slice-11 dev-tools switch is gone; About lists Media3. The estimate helper lives in `:domain` next to `EtaEstimator` (deviation from the `:data` line below; see the report). Tests: U-VSET 1–3, U-VIEW 10/12/13, U-SEARCH 16/18/19, U-ONB 7–9, U-ETA 8. `check`, `:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` pass. Device checks remain for the human.
+>
+> **Rev. 4 (2026-11-05, slice closed):** device set D-3 (re-run), D-10, D-11, D-14, D-15, D-18, D-24 and D-25 passed on 2026-11-05; D-25 confirmed the 0.9 s/work-unit estimate, so open item 14 is closed with no per-video term. Patches 13.1–13.3 fix the reported bugs and the ordinal persistence; see "Patches 13.1–13.3". Tests added: U-ONB 10, U-VIEW 14–16, U-VSET 4, U-DUR 1–5; device checks D-26 and D-27 added. **Status: Closed.**
 
 ## Read first
 - `AGENTS.md` (privacy in logs, Bundle-storable keys, strings in resources)
@@ -60,6 +62,28 @@ A video result opens in an in-app player paused at the matching moment; onboardi
 - **Settings:** "Search videos" toggle with the estimate (on) or the confirmation (off), through `SetVideoIndexing`. Storage used shows the video index. The Quality warning mentions videos. Excluded folders rows show "N photos · M videos". Limited-access strings per `spec.md` §4.1. The dev-tools switch from slice 11 is removed.
 - **About:** Media3 in third-party licenses.
 
+## Patches 13.1–13.3
+
+### 13.1 — Ordinal fix and follow-ups
+- **Onboarding persistence.** The furthest step is persisted as an explicit stable key (`photos`, `model`, `videos`, `folders`, `notifications`, `start`) under `onboarding_step_key`, never as an ordinal and never `Enum.name`. `SavedStateHandle` uses the same keys. A legacy Int ordinal (old `onboarding_step` key or saved state) or an unknown key is discarded and restarts the flow at `PHOTOS`; there are no public installs, so no value is migrated. The rest of the persisted settings were audited: `backendMode`, `lastAccessLevel` and `bulkIndexTrigger` store enum **names** (not ordinals), and the in-memory search cache's `MediaKind.ordinal` is not persisted. `onboardingStep` was the only ordinal-encoded persisted setting.
+- **Viewer Info.** A video opened without a frame (a name match) shows "Frames indexed" only; "Opened at" and the backend row are hidden. With a frame, both remain. U-VIEW 14.
+- **spec.md §4.7** storage text now matches the implementation: model MB, index-database MB, then "Video index: N videos · M frames"; no separate video MB figure.
+- **D-26** added: force a player error and confirm one `viewerErrorLine(PLAYER, …)` with no path, URI or message.
+- **Open item 14 closed.** D-25 confirmed the 0.9 s/work-unit estimate; no per-video extraction term.
+
+### 13.2 — Bug fixes
+- **B1** kind-aware placeholder: a video page says "This video is no longer available". U-VIEW 15.
+- **B2** pending after turning videos off. Root cause: the stored eligible count mixed photos and videos, the off path deletes the video rows and requests no trigger, and nothing recomputed the count, so `eligible - indexed` kept the video count. Eligible counts are now stored per kind (`last_eligible_photos` / `last_eligible_videos`); pending and `indexedFraction` use `EligibleCounts.total(indexVideos)`, and the settings observer recomputes the banner immediately. U-VSET 4.
+- **B3** "Checking the media library…" when video indexing is on.
+- **B4** find similar for a name-match video: enabled using its earliest indexed frame when it has frames, disabled only with none; the frame is resolved before `Similar` is built, so `Similar(video, null)` is never sent. Decision-log entry supersedes the slice-13 rule. U-SEARCH 19 and U-VIEW 13 updated.
+- **B5** hint is "Describe a photo or video…" when video indexing is on; the typo does not exist in the tree (the old strings used "min"/"h").
+- **B6** Settings section renamed **Media access** (static). Enabling videos now requests `READ_MEDIA_VIDEO` (with `READ_MEDIA_VISUAL_USER_SELECTED` on API 34+) when access is missing; `videoAccess()` already accepted the selection grant.
+- **B8** one shared duration/range formatter: equal formatted bounds collapse to one value, both-under-a-minute shows "less than a minute", ranges use one plural unit and an en dash ("5–10 minutes"), and every unit uses plurals. Onboarding and both Settings dialogs route through it. U-DUR 1–5.
+- Photo-only copy audit: home hint, banner checking, search-results empty, banner abort strings, the skipped link and the retry/toast copy, the Index status access label, the indexing notification/worker copy and the permission-abort text now use media/item wording or an `indexVideos` variant. The **Skipped photos** screen and its empty/unavailable copy stay photo-specific because that screen still lists photos only (reported as a finding, not fixed here).
+
+### 13.3 — Viewer first frame
+- **B7** the thumbnail stays over the PlayerView until `Player.Listener.onRenderedFirstFrame` for the current preparation (including the `ON_START` re-prepare); an indeterminate spinner joins it after ~500 ms; a page change or release resets the state. U-VIEW 16; D-27.
+
 ## Not in this slice
 - Timeline markers, matching-frame thumbnails, autoplay (after release).
 - Picture-in-picture, background playback, a media session or notification.
@@ -68,9 +92,9 @@ A video result opens in an in-app player paused at the matching moment; onboardi
 U-VSET 1–3, U-VIEW 10, 12 and 13 (11 is slice 12), U-SEARCH 16 and 18 rewritten and 19 new, U-ONB 7–9, and the estimate helper (added to U-ETA as 8: 100 one-minute videos → 1,200 units → "about 18–36 min").
 
 ## Done when
-- [x] `./gradlew check` passes. **2026-11-04.**
-- [ ] D-24 and D-25 passed.
-- [ ] D-3 re-run with 10k photos plus 12k frames, carried from slice 12: rebuild and search times recorded (pass: rebuild < 4 s, search < 150 ms).
-- [ ] D-10 re-run with mixed photo and video results (swiping, missing files, process death, log check).
-- [ ] D-11, D-14, D-15 and D-18 re-run with videos on (fresh install; R8 release build plays a video; limited access; charging).
-- [ ] The report lists every deviation from this slice.
+- [x] `./gradlew check` passes. **2026-11-04**, and again for patches 13.1–13.3 on **2026-11-05** (`:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` pass too).
+- [x] D-24 and D-25 passed. **2026-11-05.**
+- [x] D-3 re-run with 10k photos plus 12k frames, carried from slice 12: rebuild and search times recorded (pass: rebuild < 4 s, search < 150 ms). **Passed 2026-11-05.**
+- [x] D-10 re-run with mixed photo and video results (swiping, missing files, process death, log check). **Passed 2026-11-05.**
+- [x] D-11, D-14, D-15 and D-18 re-run with videos on (fresh install; R8 release build plays a video; limited access; charging). **Passed 2026-11-05.**
+- [x] The report lists every deviation from this slice.

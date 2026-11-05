@@ -36,6 +36,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 >
 > **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
 >
+> **Rev. 4.5 (2026-11-05, slice 13 patch 13.3 and close):** no signature change. The Viewer's first-frame overlay is `:app`-internal UI state. The slice-13 contract changes since rev. 4.2 are the onboarding step string key (rev. 4.3) and the per-kind eligible counts (rev. 4.4).
+>
 > **Rev. 4.4 (2026-11-05, slice 13 patch 13.2):** `IndexRunStore.lastEligibleCount(): Int` becomes `lastEligibleCounts(): EligibleCounts` with the per-kind `last_eligible_photos` / `last_eligible_videos` keys (§1.5a, §4), so pending and `indexedFraction` can follow `indexVideos` without an indexing run (B2). The shared find-similar guard gains `firstFrameMs` (patch 13.2, B4); no other signature changes.
 >
 > **Rev. 4.3 (2026-11-05, slice 13 patch 13.1):** `AppSettings.onboardingStep` becomes `String?`, an explicit stable step key, and the DataStore key becomes `onboarding_step_key` (§1.6, §4). The old `onboarding_step` Int is read only to detect a legacy ordinal; an unknown key or a legacy ordinal is discarded and restarts onboarding at `PHOTOS` (no public installs, so no migration). No other signature changes.

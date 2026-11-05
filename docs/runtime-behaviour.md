@@ -61,8 +61,9 @@ How the app behaves while running: who does the indexing and when, how MediaStor
 > - One charging policy gates every indexing start in `IndexingCoordinator`; the periodic worker no longer carries a WorkManager charging constraint. FIRST_INDEX/REINDEX wait while the setting is on and the device is unplugged; update triggers wait only above 100 pending photos. The waiting run holds the slot and shows "Waiting for charger · N photos" with **Index now**; plugging in starts it, and unplugging after it starts does not stop it (§1, §2).
 > - Reconcile no longer treats photos in excluded folders as missing from the index, so a resume with exclusions does not start a no-op run (§7.2).
 >
->
 > **Rev. 4.0 (2026-11-04, phase 2: videos; from `phase2-video.md`):** videos join the one plan after photos, with no new trigger (§1, §2); work units drive escalation, the charging gate and the background-wait merge (§1); a video is checkpointed whole and pause/cancellation are checked between frames (§2); `READ_MEDIA_VIDEO` in every request and `videoAccess()` (§4.1); the Files query (§4.2); guards and reconcile over items, video vectors kept without video access (§4.4); manifest additions (§6); the `VIDEOS` onboarding step (§7.1); reconcile sees videos as the run does (§7.2); `minScore` on item scores (§7.3).
+>
+> **Rev. 4.1 (2026-11-05, slice 13 close):** onboarding steps persist as explicit string keys under `onboarding_step_key`; a legacy ordinal or unknown key restarts at `PHOTOS` (§7.1). DIFFING stores eligible counts split by kind, so pending and `indexedFraction` follow `indexVideos` without a run (§1, §7). Enabling videos from Settings requests video access when it is missing (§4.1).
 
 ---
 
@@ -227,7 +228,7 @@ Service teardown (`onDestroy`) cancels only a run the service itself owns, never
 
 ### 4.1 Permissions (minSdk 33)
 
-Request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` (rev. 4.0) and, on API 34+, `READ_MEDIA_VISUAL_USER_SELECTED` **in the same request**, so Android shows one "photos and videos" dialog and Android 14+ offers "Allow all / Select photos". This applies to every path that requests: onboarding, the NONE request and **Add or change selected photos**. Videos are requested whatever the video choice; the choice controls indexing only.
+Request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` (rev. 4.0) and, on API 34+, `READ_MEDIA_VISUAL_USER_SELECTED` **in the same request**, so Android shows one "photos and videos" dialog and Android 14+ offers "Allow all / Select photos". This applies to every path that requests: onboarding, the NONE request and **Add or change selected photos**. Videos are requested whatever the video choice; the choice controls indexing only. Enabling **Search videos** later requests `READ_MEDIA_VIDEO` (plus the API 34+ selection permission) when the app does not already have video access (patch 13.2).
 
 | Granted | `PhotoAccess` |
 |---|---|

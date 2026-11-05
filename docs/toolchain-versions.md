@@ -1,6 +1,6 @@
 # Toolchain versions
 
-Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
+Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2; **rev. 4.1, 2026-11-05**: slice 13 patches 13.1–13.3 changed no version or dependency; Media3 stays 1.11.1 and Kotlin 2.4.21). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
 
 ## Toolchain
 

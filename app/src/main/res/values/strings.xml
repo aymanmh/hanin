@@ -175,9 +175,9 @@
     </plurals>
     <string name="duration_range_join">%1$s–%2$s</string>
 
-    <string name="skipped_photos_title">Skipped items</string>
-    <string name="skipped_photos_empty">Nothing was skipped.</string>
-    <string name="skipped_photos_unavailable">The media library is unavailable.</string>
+    <string name="skipped_photos_title">Skipped photos</string>
+    <string name="skipped_photos_empty">No photos were skipped.</string>
+    <string name="skipped_photos_unavailable">The photo library is unavailable.</string>
 
     <string name="viewer_share">Share</string>
     <string name="viewer_share_title">Share photo</string>
