@@ -6,6 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.app.onboarding
 
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.ONBOARDING_STEP_LEGACY_ORDINAL
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 
 enum class OnboardingStep {
@@ -15,7 +16,60 @@ enum class OnboardingStep {
     FOLDERS,
     NOTIFICATIONS,
     START,
+    ;
+
+    /**
+     * The persisted key of this step (patch 13.1). An explicit key per step, not `Enum.name`, so
+     * renaming or reordering a step never changes what DataStore already holds.
+     */
+    val key: String
+        get() =
+            when (this) {
+                PHOTOS -> "photos"
+                MODEL -> "model"
+                VIDEOS -> "videos"
+                FOLDERS -> "folders"
+                NOTIFICATIONS -> "notifications"
+                START -> "start"
+            }
 }
+
+/** The step for a persisted stable key, or null when the key is unknown. */
+internal fun onboardingStepForKey(key: String): OnboardingStep? = OnboardingStep.entries.firstOrNull { it.key == key }
+
+/** What a persisted (or saved-state) onboarding value decodes to (patch 13.1). */
+internal sealed interface PersistedOnboardingStep {
+    /** Nothing was persisted; derive from the prerequisites. */
+    data object Absent : PersistedOnboardingStep
+
+    data class Known(
+        val step: OnboardingStep,
+    ) : PersistedOnboardingStep
+
+    /** A legacy ordinal or an unknown key: discard it and restart at the first step. */
+    data object Invalid : PersistedOnboardingStep
+}
+
+/** Decodes the DataStore value: a stable key, the legacy-ordinal marker, or an unknown key. */
+internal fun decodeOnboardingStep(raw: String?): PersistedOnboardingStep {
+    if (raw == null) return PersistedOnboardingStep.Absent
+    if (raw == ONBOARDING_STEP_LEGACY_ORDINAL) return PersistedOnboardingStep.Invalid
+    return onboardingStepForKey(raw)
+        ?.let(PersistedOnboardingStep::Known)
+        ?: PersistedOnboardingStep.Invalid
+}
+
+/**
+ * Decodes the in-session `SavedStateHandle` value. A String is a stable key; an Int is a legacy
+ * ordinal from a process saved before patch 13.1 and restarts the flow.
+ */
+internal fun decodeSavedOnboardingStep(value: Any?): PersistedOnboardingStep =
+    when (value) {
+        null -> PersistedOnboardingStep.Absent
+        is String -> decodeOnboardingStep(value)
+        is Int -> PersistedOnboardingStep.Invalid
+        else -> PersistedOnboardingStep.Invalid
+    }
 
 /**
  * The step the onboarding screen shows after a recreation or a process restart (patch 8.3, item A;
@@ -34,7 +88,11 @@ internal fun deriveOnboardingStep(
     savedStep: OnboardingStep?,
     persistedStep: OnboardingStep?,
     hasVideos: Boolean = true,
+    restart: Boolean = false,
 ): OnboardingStep {
+    // A legacy ordinal or an unknown key is discarded: the flow restarts at the first step
+    // (patch 13.1). There are no public installs, so no value is migrated.
+    if (restart) return OnboardingStep.PHOTOS
     if (access == PhotoAccess.NONE) return OnboardingStep.PHOTOS
     if (modelStatus != ModelStatus.READY) return OnboardingStep.MODEL
     if (savedStep != null) {
@@ -92,11 +150,17 @@ internal fun chosenVideoIndexing(
     hasVideos: Boolean,
 ): Boolean = includeVideos && hasVideos
 
-/** The furthest step is persisted; going Back never lowers it (patch 8.3, item A). */
+/**
+ * The furthest step is persisted as its stable key; going Back never lowers it (patch 8.3, item A).
+ * An unknown persisted key is ignored and replaced by [step]'s key.
+ */
 internal fun furthestStep(
-    persistedOrdinal: Int,
+    persistedKey: String?,
     step: OnboardingStep,
-): Int = maxOf(persistedOrdinal, step.ordinal)
+): String {
+    val persisted = persistedKey?.let(::onboardingStepForKey)
+    return if (persisted != null && persisted.ordinal > step.ordinal) persistedKey else step.key
+}
 
 /** Adds [bucketId] to the excluded set, or removes it when it is already there. */
 internal fun toggleExcluded(

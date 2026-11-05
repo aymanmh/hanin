@@ -7,6 +7,7 @@ package io.github.aymanmh.semanticphotosearch.app.onboarding
 
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.ModelStatus
+import io.github.aymanmh.semanticphotosearch.domain.ONBOARDING_STEP_LEGACY_ORDINAL
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,11 +128,13 @@ class OnboardingStepsTest {
 
     @Test
     fun thePersistedStepOnlyMovesForward() {
-        assertEquals(5, furthestStep(persistedOrdinal = 0, step = OnboardingStep.START))
-        assertEquals(5, furthestStep(persistedOrdinal = 5, step = OnboardingStep.PHOTOS))
-        assertEquals(3, furthestStep(persistedOrdinal = 3, step = OnboardingStep.PHOTOS))
-        // Completion and reset write 0, which the next launch reads as "not reached".
-        assertEquals(0, furthestStep(persistedOrdinal = 0, step = OnboardingStep.PHOTOS))
+        assertEquals("start", furthestStep("photos", step = OnboardingStep.START))
+        assertEquals("start", furthestStep("start", step = OnboardingStep.PHOTOS))
+        assertEquals("folders", furthestStep("folders", step = OnboardingStep.PHOTOS))
+        // Completion writes null, which the next launch reads as "nothing persisted".
+        assertEquals("photos", furthestStep(null, step = OnboardingStep.PHOTOS))
+        // An unknown key is replaced rather than carried forward.
+        assertEquals("videos", furthestStep("bogus", step = OnboardingStep.VIDEOS))
     }
 
     @Test
@@ -244,12 +248,59 @@ class OnboardingStepsTest {
     fun thePersistedStepSurvivesReloadAndIsClearedByACompletionWrite() =
         runBlocking {
             val repository = InMemorySettings()
-            repository.update { it.copy(onboardingStep = OnboardingStep.START.ordinal) }
-            assertEquals(OnboardingStep.START.ordinal, repository.settings.first().onboardingStep)
+            repository.update { it.copy(onboardingStep = OnboardingStep.START.key) }
+            assertEquals(OnboardingStep.START.key, repository.settings.first().onboardingStep)
 
-            repository.update { it.copy(onboardingDone = true, onboardingStep = 0) }
-            assertEquals(0, repository.settings.first().onboardingStep)
+            repository.update { it.copy(onboardingDone = true, onboardingStep = null) }
+            assertNull(repository.settings.first().onboardingStep)
         }
+
+    @Test
+    fun uOnb10EveryStepRoundTripsThroughItsStableKey() {
+        OnboardingStep.entries.forEach { step ->
+            assertEquals(step, onboardingStepForKey(step.key))
+            assertEquals(PersistedOnboardingStep.Known(step), decodeOnboardingStep(step.key))
+        }
+        // The keys are explicit, so a rename or reorder cannot change what DataStore matches.
+        assertEquals(
+            listOf("photos", "model", "videos", "folders", "notifications", "start"),
+            OnboardingStep.entries.map { it.key },
+        )
+    }
+
+    @Test
+    fun uOnb10AnUnknownKeyRestartsFromTheFirstStep() {
+        assertEquals(PersistedOnboardingStep.Invalid, decodeOnboardingStep("not-a-step"))
+        assertEquals(PersistedOnboardingStep.Invalid, decodeOnboardingStep("PHOTOS"))
+        assertEquals(
+            OnboardingStep.PHOTOS,
+            deriveOnboardingStep(
+                PhotoAccess.FULL,
+                ModelStatus.READY,
+                savedStep = null,
+                persistedStep = null,
+                restart = true,
+            ),
+        )
+    }
+
+    @Test
+    fun uOnb10ALegacyOrdinalRestartsFromTheFirstStep() {
+        // The :data layer reports a legacy Int as the sentinel; :app discards it.
+        assertEquals(PersistedOnboardingStep.Invalid, decodeOnboardingStep(ONBOARDING_STEP_LEGACY_ORDINAL))
+        // A legacy Int in SavedStateHandle from a process saved before 13.1 is discarded too.
+        assertEquals(PersistedOnboardingStep.Invalid, decodeSavedOnboardingStep(4))
+        assertEquals(
+            OnboardingStep.PHOTOS,
+            deriveOnboardingStep(
+                PhotoAccess.FULL,
+                ModelStatus.READY,
+                savedStep = null,
+                persistedStep = null,
+                restart = true,
+            ),
+        )
+    }
 
     private class InMemorySettings : SettingsRepository {
         private val state = MutableStateFlow(AppSettings())

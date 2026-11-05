@@ -109,20 +109,27 @@ private fun ViewerInfoRows(info: ViewerInfo) {
         label = stringResource(R.string.viewer_info_path),
         value = viewerPath(details.relativePath, details.displayName, details.volume),
     )
+    val rows = viewerInfoRows(details.kind, info.openedAtMs, info.framesIndexed)
     if (details.kind == MediaKind.VIDEO) {
         InfoRow(
             label = stringResource(R.string.viewer_info_duration),
             value = formatMediaTime(details.durationMs),
         )
-        InfoRow(
-            label = stringResource(R.string.viewer_info_opened_at),
-            value = formatMediaTime(info.openedAtMs ?: 0L),
-        )
-        info.framesIndexed?.let { frames ->
-            InfoRow(
-                label = stringResource(R.string.viewer_info_frames_indexed),
-                value = frames.toString(),
-            )
+        if (rows.showOpenedAt) {
+            info.openedAtMs?.let { openedAt ->
+                InfoRow(
+                    label = stringResource(R.string.viewer_info_opened_at),
+                    value = formatMediaTime(openedAt),
+                )
+            }
+        }
+        if (rows.showFramesIndexed) {
+            info.framesIndexed?.let { frames ->
+                InfoRow(
+                    label = stringResource(R.string.viewer_info_frames_indexed),
+                    value = frames.toString(),
+                )
+            }
         }
     }
 
@@ -143,16 +150,18 @@ private fun ViewerInfoRows(info: ViewerInfo) {
             label = stringResource(R.string.viewer_info_token_budget),
             value = index.visionTokens.toString(),
         )
-        InfoRow(
-            label = stringResource(R.string.viewer_info_backend),
-            value =
-                stringResource(
-                    when (index.backend) {
-                        BackendKind.GPU -> R.string.viewer_info_backend_value_gpu
-                        BackendKind.CPU -> R.string.viewer_info_backend_value_cpu
-                    },
-                ),
-        )
+        if (rows.showBackend) {
+            InfoRow(
+                label = stringResource(R.string.viewer_info_backend),
+                value =
+                    stringResource(
+                        when (index.backend) {
+                            BackendKind.GPU -> R.string.viewer_info_backend_value_gpu
+                            BackendKind.CPU -> R.string.viewer_info_backend_value_cpu
+                        },
+                    ),
+            )
+        }
         InfoRow(
             label = stringResource(R.string.viewer_info_runtime),
             value = stringResource(R.string.viewer_info_runtime_value, info.runtimeVersion),

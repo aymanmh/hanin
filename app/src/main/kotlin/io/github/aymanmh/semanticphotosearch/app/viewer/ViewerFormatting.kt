@@ -6,6 +6,7 @@
 package io.github.aymanmh.semanticphotosearch.app.viewer
 
 import io.github.aymanmh.semanticphotosearch.domain.MediaId
+import io.github.aymanmh.semanticphotosearch.domain.MediaKind
 
 /** Width and height as displayed, after applying the photo's orientation. */
 data class ViewerDimensions(
@@ -50,6 +51,36 @@ fun viewerPath(
         append(displayName)
     }
 }
+
+/** Which video Info rows apply to the current item (patch 13.1, U-VIEW 14). */
+data class ViewerInfoRows(
+    val showOpenedAt: Boolean,
+    val showBackend: Boolean,
+    val showFramesIndexed: Boolean,
+)
+
+/**
+ * The video Info rows are about the opened frame: a video opened without one (a file-name match)
+ * hides "Opened at" and the backend row and shows only "Frames indexed".
+ */
+fun viewerInfoRows(
+    kind: MediaKind,
+    openedAtMs: Long?,
+    framesIndexed: Int?,
+): ViewerInfoRows =
+    when (kind) {
+        MediaKind.PHOTO -> {
+            ViewerInfoRows(showOpenedAt = false, showBackend = true, showFramesIndexed = false)
+        }
+
+        MediaKind.VIDEO -> {
+            ViewerInfoRows(
+                showOpenedAt = openedAtMs != null,
+                showBackend = openedAtMs != null,
+                showFramesIndexed = framesIndexed != null,
+            )
+        }
+    }
 
 enum class ViewerErrorKind {
     EXISTENCE,

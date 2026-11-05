@@ -36,6 +36,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 >
 > **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
 >
+> **Rev. 4.3 (2026-11-05, slice 13 patch 13.1):** `AppSettings.onboardingStep` becomes `String?`, an explicit stable step key, and the DataStore key becomes `onboarding_step_key` (§1.6, §4). The old `onboarding_step` Int is read only to detect a legacy ordinal; an unknown key or a legacy ordinal is discarded and restarts onboarding at `PHOTOS` (no public installs, so no migration). No other signature changes.
+>
 > **Rev. 4.2 (2026-11-04, slice 13):** no signature change. `SetVideoIndexing` is implemented exactly as §1.9 specifies (off deletes inside `withIndexingStopped` and requests no trigger). `MediaDetails` gains `kind` and `durationMs`, but it remains a `:data`-only detail type outside this contract, as `slices/07-viewer.md` decided; the Viewer's new `ViewerItem` snapshot is `:app`-internal too.
 
 Signatures are normative. Bodies, private helpers and exact file layout are not.
@@ -481,8 +483,12 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
     val photoPermissionAsked: Boolean = false,
-    /** Furthest-reached onboarding step ordinal (`OnboardingStep` in :app); 0 = PHOTOS. */
-    val onboardingStep: Int = 0,
+    /**
+     * Furthest-reached onboarding step as its explicit stable key (`OnboardingStep` in :app:
+     * "photos", "model", "videos", "folders", "notifications", "start"); null = none persisted.
+     * Not an ordinal and not `Enum.name`, so a rename or reorder is safe (patch 13.1).
+     */
+    val onboardingStep: String? = null,
     /** Slice 9: the limited-access intro card was dismissed or acted on; cleared for FULL/NONE/0 selected. */
     val partialAccessIntroDismissed: Boolean = false,
     /** Slice 9.1: draw the match score on result thumbnails; available in every build, off by default. */
@@ -1119,7 +1125,7 @@ File: `settings.preferences_pb`.
 | `onboarding_done` | Boolean | false | `onboardingDone` |
 | `battery_exemption_asked` | Boolean | false | `batteryExemptionAsked` |
 | `photo_permission_asked` | Boolean | false | `photoPermissionAsked`: the system photo dialog returned at least once (permanent-denial inference) |
-| `onboarding_step` | Int | 0 | `AppSettings.onboardingStep`: furthest-reached onboarding step ordinal; cleared on completion and by reset-onboarding |
+| `onboarding_step_key` | String | absent | `AppSettings.onboardingStep`: the furthest-reached step's explicit stable key; cleared on completion and by reset-onboarding. The old `onboarding_step` Int is read only to detect a legacy ordinal, which is discarded and restarts onboarding at `PHOTOS` (patch 13.1) |
 | `partial_access_intro_dismissed` | Boolean | false | `AppSettings.partialAccessIntroDismissed`: the limited-access intro card was dismissed or acted on; reset to false when access is FULL, NONE or PARTIAL with 0 selected |
 | `index_videos` | Boolean | false | `AppSettings.indexVideos` (rev. 4.0): written only by onboarding and `SetVideoIndexing` |
 | `show_match_scores` | Boolean | false | `AppSettings.showMatchScores`: draw the two-decimal match score on result thumbnails; the only source for the overlay (the old debug store is gone) |

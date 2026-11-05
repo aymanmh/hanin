@@ -20,7 +20,14 @@ internal object PreferencesKeys {
     val onboardingDone = booleanPreferencesKey("onboarding_done")
     val batteryExemptionAsked = booleanPreferencesKey("battery_exemption_asked")
     val photoPermissionAsked = booleanPreferencesKey("photo_permission_asked")
-    val onboardingStep = intPreferencesKey("onboarding_step")
+    val onboardingStepKey = stringPreferencesKey("onboarding_step_key")
+
+    /**
+     * The old Int ordinal. Read only to detect (and discard) a value written by a pre-13.1 build;
+     * never written. The new key lives under its own name because DataStore's key equality is by
+     * name, so the same name cannot hold both types.
+     */
+    val onboardingStepLegacyOrdinal = intPreferencesKey("onboarding_step")
     val partialAccessIntroDismissed = booleanPreferencesKey("partial_access_intro_dismissed")
     val showMatchScores = booleanPreferencesKey("show_match_scores")
     val indexVideos = booleanPreferencesKey("index_videos")

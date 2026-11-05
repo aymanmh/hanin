@@ -212,7 +212,7 @@ Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_
 - Excluded folders: the row subtitle is "None" when nothing is excluded, "N folders" otherwise, or "N folders · M photos" when the folder counts are already loaded (no extra scan). The row opens a dedicated **Excluded folders** screen (top app bar with back; no bottom sheet), a single LazyColumn with folder name, photo count, checkbox and whole-row toggle; 45+ folders scroll to the last row. With video indexing on, each row shows "N photos · M videos".
 - Search history: toggle, clear.
 - **Search videos** toggle. On: shows the onboarding estimate, then indexes videos through the normal start path (charging gate and escalation apply). Off: "Delete the video index? N videos. Turning videos back on indexes them again, about X–2X h." Confirm deletes the video index with indexing stopped.
-- Storage used (model, index; the video index shown separately).
+- Storage used: model MB, index-database MB and, with video indexing on, "Video index: N videos · M frames" (there is no separate video byte size; the database figure already covers Room).
 - Retry skipped photos.
 - **Advanced**, behind a clear warning:
   - **Index status** (read-only, all builds): photo access, photos in library, photos indexed, database rows, skipped, pending, current state, progress, backend and pause reason; with video indexing on, videos in library, videos indexed and frames stored.
@@ -439,7 +439,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 11. ~~Frame orientation and HDR~~ Resolved by D-20 (2026-11-04): retriever frames are upright (portrait 576×1024; screen recording upright); no rotation patch. No washed-out frames on the 60 fps UHD HDR clip (1000054688).
 12. ~~Files query under partial access~~ Resolved by D-21 (2026-11-04): the Files query returned exactly the 3 selected photos and 2 selected videos under partial access, with `videoAccess()` true; the two-query fallback is not needed.
 13. **Video score inflation** from max-over-frames (E-3).
-14. ~~Per-frame extract cost with the screen off~~ Resolved by D-20 (2026-11-04): screen on median 87.5 / p95 303 ms; screen off median ~177 / p95 ~615 ms (two runs). p95 is set by the 60 fps UHD HDR clip (~630–670 ms/frame) and the 8K clip (~610–620 ms/frame; first frame ~1.25 s). Hashes are deterministic across runs. Against the 0.9 s/unit embedding estimate this is roughly 10% on screen and 20% off; slice 13 decides whether the onboarding estimate needs a per-video term.
+14. ~~Per-frame extract cost with the screen off~~ Resolved by D-20 (2026-11-04): screen on median 87.5 / p95 303 ms; screen off median ~177 / p95 ~615 ms (two runs). p95 is set by the 60 fps UHD HDR clip (~630–670 ms/frame) and the 8K clip (~610–620 ms/frame; first frame ~1.25 s). Hashes are deterministic across runs. Against the 0.9 s/unit embedding estimate this is roughly 10% on screen and 20% off. **Closed in slice 13:** D-25 confirmed the estimate accurate on device (2026-11-05), so no per-video extraction term is added; extraction stays inside the range's margin (§4.2).
 
 ---
 
@@ -637,4 +637,5 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Settings "Storage used" and the video index | A separate byte size | Model MB, index-database MB, then "Video index: N videos · M frames" when videos are on | Room is one database, so a separate video byte size does not exist; the item and frame counts are the honest split |
 | Limited-access copy with videos | A separate surface set | The same surfaces get a "photos and videos" string variant selected by `indexVideos`; counts stay items | One presentation rule, two wordings; the counts already include videos |
 | Player error UI | A dedicated player-error page | One `viewerErrorLine(PLAYER, …)` and the existing missing-item placeholder | The page is unusable either way; a second error surface adds strings for no benefit |
+| Video estimate per-video term | Add a per-video extraction term (open item 14) | Keep 0.9 s/work unit with no per-video term | D-25 confirmed the estimate accurate on device (2026-11-05); the range already covers extraction |
 | Video info rows | Only the photo rows | Date, size, resolution, duration, path, "Opened at", "Frames indexed", then the index rows; the backend is the opened frame's | The frame that was opened is what find similar uses, so its backend is the informative one |

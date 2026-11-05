@@ -185,6 +185,30 @@ class ViewerHelpersTest {
         assertNull(findSimilarInput(MediaKind.PHOTO, id(1), frameMs = null, indexed = false))
     }
 
+    @Test
+    fun uView14VideoInfoWithoutAnOpenedFrameHidesTheFrameRows() {
+        // A video opened from a name match has no opened frame: only "Frames indexed" remains.
+        assertEquals(
+            ViewerInfoRows(showOpenedAt = false, showBackend = false, showFramesIndexed = true),
+            viewerInfoRows(MediaKind.VIDEO, openedAtMs = null, framesIndexed = 12),
+        )
+        // With an opened frame, the backend of that frame is the informative one.
+        assertEquals(
+            ViewerInfoRows(showOpenedAt = true, showBackend = true, showFramesIndexed = true),
+            viewerInfoRows(MediaKind.VIDEO, openedAtMs = 83_000, framesIndexed = 12),
+        )
+        // A not-yet-indexed video name match still shows only the frame count row when it has one.
+        assertEquals(
+            ViewerInfoRows(showOpenedAt = false, showBackend = false, showFramesIndexed = false),
+            viewerInfoRows(MediaKind.VIDEO, openedAtMs = null, framesIndexed = null),
+        )
+        // Photos keep their index/backend row and never show the video rows.
+        assertEquals(
+            ViewerInfoRows(showOpenedAt = false, showBackend = true, showFramesIndexed = false),
+            viewerInfoRows(MediaKind.PHOTO, openedAtMs = null, framesIndexed = null),
+        )
+    }
+
     private fun assertViewerErrorSafe(
         line: String,
         className: String,

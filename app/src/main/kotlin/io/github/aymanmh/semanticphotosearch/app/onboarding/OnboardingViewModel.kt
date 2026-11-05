@@ -119,13 +119,15 @@ class OnboardingViewModel
         private val initialPartBytes = partBytes()
 
         // Captured before this VM writes its own fallback, so a system-restored step is not lost.
-        private val restoredSavedStep = savedStep()
+        // A pre-13.1 Int ordinal is discarded and restarts the flow at the first step.
+        private val restoredSaved = decodeSavedOnboardingStep(savedStateHandle.get<Any>(KEY_STEP))
         private val initialStep =
             deriveOnboardingStep(
                 access = initialAccess,
                 modelStatus = initialModel,
-                savedStep = restoredSavedStep,
+                savedStep = (restoredSaved as? PersistedOnboardingStep.Known)?.step,
                 persistedStep = null,
+                restart = restoredSaved is PersistedOnboardingStep.Invalid,
             )
 
         private var lastWorkState: WorkInfo.State? = null
@@ -144,7 +146,7 @@ class OnboardingViewModel
         val state: StateFlow<OnboardingUiState> = mutableState.asStateFlow()
 
         init {
-            savedStateHandle[KEY_STEP] = initialStep.ordinal
+            savedStateHandle[KEY_STEP] = initialStep.key
             scope.launch {
                 settings.settings.collect { appSettings ->
                     mutableState.update { current ->
@@ -153,6 +155,9 @@ class OnboardingViewModel
                         // flow at the first step instead of leaving it where it finished.
                         val restart = current.onboardingDone == true && !appSettings.onboardingDone
                         val firstLoad = current.onboardingDone == null
+                        val persisted = decodeOnboardingStep(appSettings.onboardingStep)
+                        val persistedInvalid = persisted is PersistedOnboardingStep.Invalid
+                        val savedInvalid = restoredSaved is PersistedOnboardingStep.Invalid
                         val step =
                             when {
                                 restart -> {
@@ -160,26 +165,32 @@ class OnboardingViewModel
                                 }
 
                                 firstLoad -> {
-                                    // The persisted furthest step is what survives a swipe-away,
-                                    // where there is no saved instance state to restore.
-                                    deriveOnboardingStep(
-                                        access = current.access,
-                                        modelStatus = current.modelStatus,
-                                        savedStep = restoredSavedStep,
-                                        persistedStep = persistedStep(appSettings.onboardingStep),
-                                        hasVideos = if (current.videosLoaded) current.videoCount > 0 else true,
-                                    )
+                                    if (persistedInvalid || savedInvalid) {
+                                        // A legacy ordinal or unknown key is discarded once;
+                                        // the flow restarts at the first step.
+                                        OnboardingStep.PHOTOS
+                                    } else {
+                                        // The persisted furthest step is what survives a
+                                        // swipe-away, where there is no saved instance state.
+                                        deriveOnboardingStep(
+                                            access = current.access,
+                                            modelStatus = current.modelStatus,
+                                            savedStep = (restoredSaved as? PersistedOnboardingStep.Known)?.step,
+                                            persistedStep = (persisted as? PersistedOnboardingStep.Known)?.step,
+                                            hasVideos = if (current.videosLoaded) current.videoCount > 0 else true,
+                                        )
+                                    }
                                 }
 
                                 else -> {
                                     current.step
                                 }
                             }
-                        if (restart || firstLoad) savedStateHandle[KEY_STEP] = step.ordinal
+                        if (restart || firstLoad) savedStateHandle[KEY_STEP] = step.key
                         val videosKnown = current.videosLoaded
                         val visibleStep =
                             if (videosKnown) skipVideos(step, current.videoCount > 0) else step
-                        if (visibleStep != step) savedStateHandle[KEY_STEP] = visibleStep.ordinal
+                        if (visibleStep != step) savedStateHandle[KEY_STEP] = visibleStep.key
                         current.copy(
                             onboardingDone = appSettings.onboardingDone,
                             excludedBucketIds = appSettings.excludedBucketIds,
@@ -258,7 +269,7 @@ class OnboardingViewModel
             val hasVideos = mutableState.value.videoCount > 0
             val visibleStep = if (videosKnown) skipVideos(mutableState.value.step, hasVideos) else mutableState.value.step
             mutableState.update { it.copy(step = visibleStep) }
-            savedStateHandle[KEY_STEP] = visibleStep.ordinal
+            savedStateHandle[KEY_STEP] = visibleStep.key
             loadFolders()
         }
 
@@ -444,7 +455,7 @@ class OnboardingViewModel
                 // FIRST_INDEX (and its completion notification) on the next app start.
                 quietly { runStore.setBulkIndexInProgress(true, IndexTrigger.FIRST_INDEX) }
                 // Completion clears the persisted step (patch 8.3, item A).
-                quietly { settings.update { it.copy(onboardingDone = true, onboardingStep = 0) } }
+                quietly { settings.update { it.copy(onboardingDone = true, onboardingStep = null) } }
                 // The UI only reaches this step with a READY model. If the model is not there yet
                 // (for example an install that races the step), the request would abort with
                 // MODEL_MISSING and clear the flag, so leave it pending: `IndexingAppStartup`
@@ -457,7 +468,7 @@ class OnboardingViewModel
 
         private fun goTo(step: OnboardingStep) {
             mutableState.update { it.copy(step = step) }
-            savedStateHandle[KEY_STEP] = step.ordinal
+            savedStateHandle[KEY_STEP] = step.key
             // Persist only forward: Back must not lower the furthest-reached step.
             scope.launch {
                 quietly {
@@ -608,10 +619,6 @@ class OnboardingViewModel
             } catch (_: SecurityException) {
                 0L
             }
-
-        private fun savedStep(): OnboardingStep? = persistedStep(savedStateHandle.get<Int>(KEY_STEP) ?: -1)
-
-        private fun persistedStep(ordinal: Int): OnboardingStep? = OnboardingStep.entries.getOrNull(ordinal)
 
         private suspend fun selectedPhotoCount(): Int = quietly { catalog.allMedia(includeVideos = false).size } ?: 0
 

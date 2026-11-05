@@ -172,9 +172,10 @@ class ViewerViewModel
                         val descriptor = embedderFactory.descriptorFor(tokens)
                         val photoVector = if (kind == MediaKind.PHOTO) vectorIndex.get(id) else null
                         val video = if (kind == MediaKind.VIDEO) vectorIndex.getVideo(id) else null
+                        val openedFrameMs = item?.frameMs
                         val openedFrame =
-                            if (kind == MediaKind.VIDEO) {
-                                vectorIndex.frame(id, item?.frameMs ?: 0L)
+                            if (kind == MediaKind.VIDEO && openedFrameMs != null) {
+                                vectorIndex.frame(id, openedFrameMs)
                             } else {
                                 null
                             }
@@ -203,7 +204,9 @@ class ViewerViewModel
                                 details = details,
                                 index = indexInfo,
                                 runtimeVersion = descriptor.runtimeVersion,
-                                openedAtMs = if (kind == MediaKind.VIDEO) item?.frameMs ?: 0L else null,
+                                // Null for a name match: the info sheet then hides "Opened at"
+                                // and the backend row and shows "Frames indexed" only.
+                                openedAtMs = if (kind == MediaKind.VIDEO) openedFrameMs else null,
                                 framesIndexed = if (kind == MediaKind.VIDEO) video?.frames?.size else null,
                             )
                         mutableState.update {

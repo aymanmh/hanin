@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.edit
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
 import io.github.aymanmh.semanticphotosearch.domain.IndexTrigger
+import io.github.aymanmh.semanticphotosearch.domain.ONBOARDING_STEP_LEGACY_ORDINAL
 import io.github.aymanmh.semanticphotosearch.domain.PhotoAccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +78,7 @@ class SettingsAndRunStoreTest {
                     onboardingDone = true,
                     batteryExemptionAsked = true,
                     photoPermissionAsked = true,
-                    onboardingStep = 4,
+                    onboardingStep = "videos",
                     partialAccessIntroDismissed = true,
                     showMatchScores = true,
                     indexVideos = true,
@@ -86,6 +87,43 @@ class SettingsAndRunStoreTest {
             settings.update { expected }
 
             assertEquals(expected, settings.settings.first())
+        }
+
+    @Test
+    fun onboardingStepIsStoredAsItsStableKeyNotAnOrdinal() =
+        runBlocking {
+            settings.update { it.copy(onboardingStep = "folders") }
+
+            assertEquals("folders", settings.settings.first().onboardingStep)
+            assertEquals("folders", dataStore.data.first()[PreferencesKeys.onboardingStepKey])
+            // The legacy Int key is never written by a 13.1 build.
+            assertNull(dataStore.data.first()[PreferencesKeys.onboardingStepLegacyOrdinal])
+        }
+
+    @Test
+    fun aLegacyOrdinalIsReportedForDiscardingAndRemovedByTheNextWrite() =
+        runBlocking {
+            dataStore.edit { it[PreferencesKeys.onboardingStepLegacyOrdinal] = 4 }
+
+            assertEquals(ONBOARDING_STEP_LEGACY_ORDINAL, settings.settings.first().onboardingStep)
+
+            settings.update { it.copy(onboardingDone = true) }
+
+            assertNull(dataStore.data.first()[PreferencesKeys.onboardingStepLegacyOrdinal])
+            // The marker survives until onboarding restarts and writes a real step key, so an
+            // unrelated settings write cannot turn it into a normal resume.
+            assertEquals(
+                ONBOARDING_STEP_LEGACY_ORDINAL,
+                dataStore.data.first()[PreferencesKeys.onboardingStepKey],
+            )
+        }
+
+    @Test
+    fun anUnknownStepKeyIsPassedThroughForTheAppToDiscard() =
+        runBlocking {
+            dataStore.edit { it[PreferencesKeys.onboardingStepKey] = "not-a-step" }
+
+            assertEquals("not-a-step", settings.settings.first().onboardingStep)
         }
 
     @Test

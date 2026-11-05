@@ -156,7 +156,7 @@ class DevToolsViewModel
                 // pending first index behind for the next app start.
                 runStore.setBulkIndexInProgress(false)
                 settings.update {
-                    it.copy(onboardingDone = false, batteryExemptionAsked = false, onboardingStep = 0)
+                    it.copy(onboardingDone = false, batteryExemptionAsked = false, onboardingStep = null)
                 }
             }
         }

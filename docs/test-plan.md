@@ -336,6 +336,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 11. Time formatting: 0 → "0:00", 83,000 → "1:23", 3,723,000 → "1:02:03". (Built in slice 12 for the grid badge.)
 12. `viewerErrorLine` for a player error with a path in its message contains neither the path nor the message.
 13. Find similar on a video page is disabled when its `ViewerItem.frameMs` is null (opened from a name match) and enabled when it has one. (Slice 13.)
+14. Video Info rows: opened without a frame (`openedAtMs` null) → no "Opened at" row, no backend row, "Frames indexed" only when frames exist; with a frame → "Opened at" and the backend row. A photo keeps the backend row and shows no video rows. (Patch 13.1.)
 
 ### Download (slice 8)
 
@@ -392,6 +393,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 7. Step order `PHOTOS, MODEL, VIDEOS, FOLDERS, NOTIFICATIONS, START`; a persisted step at or below MODEL with a READY model restores to VIDEOS. (Slice 13 for 7–9.)
 8. Zero videos in the catalog → VIDEOS is skipped forwards and backwards; `indexVideos` stays false.
 9. The choice is persisted on tap; a process death before the tap restores to VIDEOS.
+10. Onboarding persistence uses stable string keys, not ordinals or `Enum.name`: every step round-trips through its key; an unknown key restarts at PHOTOS; a legacy Int ordinal (DataStore or `SavedStateHandle`) restarts at PHOTOS. (Patch 13.1.)
 
 **U-REC additions (patch 8.3)**
 6. A rescan-like exposure (empty or below half the index) defers the prune on the first pass; a later pass after the confirmation window prunes; a normal pass clears the arm; an empty full-access catalog never prunes.
@@ -570,6 +572,7 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-23 | 12 | **Video search**: specific, typical and generic queries that should hit a moment inside a video; type chip; find similar from a video; name match on `VID_…`; **Show match scores** on | Results and badges look right; the moment shown is within ~1–2 s of the visible content; video tiles show their best-frame score; videos do not crowd out equally relevant photos (else record for E-3). D-3 re-run with 10k photos + 12k frames: rebuild < 4 s, search < 150 ms. **Passed 2026-11-04**; the D-3 re-run figures were not recorded and are carried to slice 13. |
 | D-24 | 13 | **Player**: open video results (portrait, landscape, HDR, long), play, swipe away and back, background and return, rotate, delete the video in the gallery app while open, Share/Open with/Find similar/Info; Find similar on a video opened from a name match | Find similar is disabled for the name-match video; opens paused on the matching frame; plays with sound; one player at a time; no crash; missing video shows the placeholder; log has no paths |
 | D-25 | 13 | **Onboarding and toggle**: fresh install with videos; choose Include; swipe the app away on the video step and reopen; later turn off (confirm), then on again; repeat with limited access | The estimate shows real counts; the app reopens on the video step; off deletes the video index (storage drops) and hides the type chip; on reindexes videos (charging gate and > 500 escalation as for photos); limited-access copy says "photos and videos" |
+| D-26 | 13 | **Player error logging**: open a video in the Viewer, then delete it in the gallery app (or replace the file with an unreadable/corrupt one) so the player fails | The log has exactly one `viewerErrorLine(PLAYER, …)` line (kind, media ID, exception class) and no file path, URI or exception message; the Viewer shows the "This video is no longer available" placeholder; no crash |
 
 Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**); D-15 after slice 10 and again after slice 13; D-10, D-11 and D-14 after slice 13. D-24 and D-25 are new in slice 13; the D-3 re-run with 10k photos plus 12k frames (carried from slice 12) is also slice 13's.
 

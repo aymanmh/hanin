@@ -14,8 +14,12 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     val batteryExemptionAsked: Boolean = false,
     val photoPermissionAsked: Boolean = false,
-    /** Furthest-reached onboarding step ordinal (`OnboardingStep` in :app); 0 = PHOTOS. */
-    val onboardingStep: Int = 0,
+    /**
+     * Furthest-reached onboarding step as its stable string key (`OnboardingStep` in :app), not an
+     * ordinal and not `Enum.name`; null = none persisted. [ONBOARDING_STEP_LEGACY_ORDINAL] marks a
+     * discarded legacy ordinal, which restarts onboarding from the first step.
+     */
+    val onboardingStep: String? = null,
     /** The limited-access intro card was dismissed or acted on; cleared when access is FULL/NONE. */
     val partialAccessIntroDismissed: Boolean = false,
     /** Slice 9.1: draw the similarity score on result thumbnails (all builds, off by default). */
@@ -30,3 +34,10 @@ enum class BackendMode {
     GPU,
     CPU,
 }
+
+/**
+ * Marker for a persisted legacy onboarding-step ordinal (the old `onboarding_step` Int). The value
+ * can never be a step key, so :app discards it and restarts onboarding at the first step. A dev
+ * build from before slice 13 may still hold one; there are no public installs to migrate.
+ */
+const val ONBOARDING_STEP_LEGACY_ORDINAL: String = "\u0000legacy-onboarding-ordinal"

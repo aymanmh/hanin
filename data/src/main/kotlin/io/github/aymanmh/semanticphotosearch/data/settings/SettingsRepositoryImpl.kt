@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import io.github.aymanmh.semanticphotosearch.domain.AppSettings
 import io.github.aymanmh.semanticphotosearch.domain.BackendMode
+import io.github.aymanmh.semanticphotosearch.domain.ONBOARDING_STEP_LEGACY_ORDINAL
 import io.github.aymanmh.semanticphotosearch.domain.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -56,11 +57,24 @@ internal fun Preferences.toAppSettings(): AppSettings =
         onboardingDone = this[PreferencesKeys.onboardingDone] ?: false,
         batteryExemptionAsked = this[PreferencesKeys.batteryExemptionAsked] ?: false,
         photoPermissionAsked = this[PreferencesKeys.photoPermissionAsked] ?: false,
-        onboardingStep = this[PreferencesKeys.onboardingStep] ?: 0,
+        onboardingStep = readOnboardingStep(),
         partialAccessIntroDismissed = this[PreferencesKeys.partialAccessIntroDismissed] ?: false,
         showMatchScores = this[PreferencesKeys.showMatchScores] ?: false,
         indexVideos = this[PreferencesKeys.indexVideos] ?: false,
     )
+
+/**
+ * The new stable-key value when present. A legacy Int ordinal is reported as
+ * [ONBOARDING_STEP_LEGACY_ORDINAL] so :app can discard it and restart onboarding; an unknown key
+ * is passed through for the same decision on the :app side.
+ */
+private fun Preferences.readOnboardingStep(): String? =
+    this[PreferencesKeys.onboardingStepKey]
+        ?: if (this[PreferencesKeys.onboardingStepLegacyOrdinal] != null) {
+            ONBOARDING_STEP_LEGACY_ORDINAL
+        } else {
+            null
+        }
 
 internal fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[PreferencesKeys.excludedBucketIds] = settings.excludedBucketIds.map { it.toString() }.toSet()
@@ -71,7 +85,14 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings) {
     this[PreferencesKeys.onboardingDone] = settings.onboardingDone
     this[PreferencesKeys.batteryExemptionAsked] = settings.batteryExemptionAsked
     this[PreferencesKeys.photoPermissionAsked] = settings.photoPermissionAsked
-    this[PreferencesKeys.onboardingStep] = settings.onboardingStep
+    val onboardingStep = settings.onboardingStep
+    if (onboardingStep != null) {
+        this[PreferencesKeys.onboardingStepKey] = onboardingStep
+    } else {
+        remove(PreferencesKeys.onboardingStepKey)
+    }
+    // The legacy ordinal is discarded on the first write; there is nothing to migrate.
+    remove(PreferencesKeys.onboardingStepLegacyOrdinal)
     this[PreferencesKeys.partialAccessIntroDismissed] = settings.partialAccessIntroDismissed
     this[PreferencesKeys.showMatchScores] = settings.showMatchScores
     this[PreferencesKeys.indexVideos] = settings.indexVideos
