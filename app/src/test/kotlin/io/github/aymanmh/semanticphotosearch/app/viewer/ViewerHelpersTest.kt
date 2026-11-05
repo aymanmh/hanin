@@ -227,6 +227,33 @@ class ViewerHelpersTest {
         assertEquals(MediaKind.PHOTO, viewerMissingKind(emptyList()))
     }
 
+    @Test
+    fun uView16FirstFrameOverlayKeepsTheThumbnailUntilTheFrameRenders() {
+        // Before 500 ms: the thumbnail hides the black PlayerView, no spinner yet.
+        assertEquals(
+            FirstFrameOverlay(showThumbnail = true, showSpinner = false),
+            firstFrameOverlay(rendered = false, elapsedMs = 0),
+        )
+        assertEquals(
+            FirstFrameOverlay(showThumbnail = true, showSpinner = false),
+            firstFrameOverlay(rendered = false, elapsedMs = FIRST_FRAME_SPINNER_MS - 1),
+        )
+        // After ~500 ms the spinner joins the thumbnail.
+        assertEquals(
+            FirstFrameOverlay(showThumbnail = true, showSpinner = true),
+            firstFrameOverlay(rendered = false, elapsedMs = FIRST_FRAME_SPINNER_MS),
+        )
+        // The first rendered frame removes both, revealing the player.
+        assertEquals(
+            FirstFrameOverlay(showThumbnail = false, showSpinner = false),
+            firstFrameOverlay(rendered = true, elapsedMs = 0),
+        )
+        assertEquals(
+            FirstFrameOverlay(showThumbnail = false, showSpinner = false),
+            firstFrameOverlay(rendered = true, elapsedMs = 10_000),
+        )
+    }
+
     private fun assertViewerErrorSafe(
         line: String,
         className: String,

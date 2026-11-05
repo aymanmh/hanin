@@ -52,6 +52,29 @@ fun viewerPath(
     }
 }
 
+/** How long a prepared video may show no frame before the progress indicator appears (B7). */
+const val FIRST_FRAME_SPINNER_MS: Long = 500L
+
+/** What covers the PlayerView while the current preparation has not rendered its first frame. */
+data class FirstFrameOverlay(
+    val showThumbnail: Boolean,
+    val showSpinner: Boolean,
+)
+
+/**
+ * The first-frame overlay state (patch 13.3, B7): the thumbnail stays over the PlayerView until
+ * `onRenderedFirstFrame`, and an indeterminate spinner joins it after ~500 ms of black.
+ */
+fun firstFrameOverlay(
+    rendered: Boolean,
+    elapsedMs: Long,
+): FirstFrameOverlay =
+    when {
+        rendered -> FirstFrameOverlay(showThumbnail = false, showSpinner = false)
+        elapsedMs >= FIRST_FRAME_SPINNER_MS -> FirstFrameOverlay(showThumbnail = true, showSpinner = true)
+        else -> FirstFrameOverlay(showThumbnail = true, showSpinner = false)
+    }
+
 /** Which video Info rows apply to the current item (patch 13.1, U-VIEW 14). */
 data class ViewerInfoRows(
     val showOpenedAt: Boolean,

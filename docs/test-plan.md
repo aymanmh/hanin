@@ -337,6 +337,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 12. `viewerErrorLine` for a player error with a path in its message contains neither the path nor the message.
 13. Find similar on a video page uses `ViewerItem.frameMs` when present; a name-match video (`frameMs` null) uses its earliest indexed frame when it has one and is disabled with none. `Similar(video, null)` is never built. (Slice 13; patch 13.2 B4.)
 14. Video Info rows: opened without a frame (`openedAtMs` null) → no "Opened at" row, no backend row, "Frames indexed" only when frames exist; with a frame → "Opened at" and the backend row. A photo keeps the backend row and shows no video rows. (Patch 13.1.)
+16. First-frame overlay: before `onRenderedFirstFrame` the thumbnail is shown; the indeterminate spinner appears at/after 500 ms; a rendered frame removes both; a page change or release resets it. (Patch 13.3, B7.)
 
 ### Download (slice 8)
 
@@ -581,6 +582,7 @@ Eval set format (in `Android/data/io.github.aymanmh.semanticphotosearch.benchmar
 | D-24 | 13 | **Player**: open video results (portrait, landscape, HDR, long), play, swipe away and back, background and return, rotate, delete the video in the gallery app while open, Share/Open with/Find similar/Info; Find similar on a video opened from a name match | Find similar is disabled for the name-match video; opens paused on the matching frame; plays with sound; one player at a time; no crash; missing video shows the placeholder; log has no paths |
 | D-25 | 13 | **Onboarding and toggle**: fresh install with videos; choose Include; swipe the app away on the video step and reopen; later turn off (confirm), then on again; repeat with limited access | The estimate shows real counts; the app reopens on the video step; off deletes the video index (storage drops) and hides the type chip; on reindexes videos (charging gate and > 500 escalation as for photos); limited-access copy says "photos and videos" |
 | D-26 | 13 | **Player error logging**: open a video in the Viewer, then delete it in the gallery app (or replace the file with an unreadable/corrupt one) so the player fails | The log has exactly one `viewerErrorLine(PLAYER, …)` line (kind, media ID, exception class) and no file path, URI or exception message; the Viewer shows the "This video is no longer available" placeholder; no crash |
+| D-27 | 13 | **Long-video first frame**: open a 1 h+ MKV from a semantic result mid-file (not a name match), then repeat with a long MP4; swipe away and back, and background/return | The thumbnail covers the PlayerView and, if the first frame takes longer than ~500 ms, the spinner joins it; the matching frame replaces them without a black PlayerView. No stale thumbnail or frame appears on another page after swiping or release. Note in the report whether the long MP4 behaves the same |
 
 Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**); D-15 after slice 10 and again after slice 13; D-10, D-11 and D-14 after slice 13. D-24 and D-25 are new in slice 13; the D-3 re-run with 10k photos plus 12k frames (carried from slice 12) is also slice 13's.
 

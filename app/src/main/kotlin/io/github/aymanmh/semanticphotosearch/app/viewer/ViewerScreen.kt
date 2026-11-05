@@ -113,6 +113,9 @@ fun ViewerScreen(
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var resumePositionMs by rememberSaveable { mutableLongStateOf(0L) }
     var resumeId by rememberSaveable { mutableLongStateOf(-1L) }
+    // B7: the thumbnail covers the PlayerView until the current preparation renders a frame.
+    var firstFrameRendered by remember { mutableStateOf(false) }
+    var firstFrameWaitMs by remember { mutableLongStateOf(0L) }
     val latestItem by rememberUpdatedState(state.currentItem)
 
     fun createPlayer(): ExoPlayer =
@@ -136,6 +139,10 @@ fun ViewerScreen(
                         override fun onPlayerError(error: PlaybackException) {
                             latestItem?.id?.let { id -> viewModel.onPlayerError(id, error) }
                         }
+
+                        override fun onRenderedFirstFrame() {
+                            firstFrameRendered = true
+                        }
                     },
                 )
             }
@@ -157,11 +164,17 @@ fun ViewerScreen(
         active?.pause()
         active?.release()
         player = null
+        // Never carry a stale frame or thumbnail into another page or the next preparation.
+        firstFrameRendered = false
+        firstFrameWaitMs = 0L
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (player == null) player = createPlayer()
     }
     LaunchedEffect(player, state.currentItem, state.loadFailed, state.missing) {
+        // A new page, a re-prepare or a release resets the overlay (B7).
+        firstFrameRendered = false
+        firstFrameWaitMs = 0L
         val active = player ?: return@LaunchedEffect
         active.pause()
         active.clearMediaItems()
@@ -177,6 +190,12 @@ fun ViewerScreen(
             active.seekTo(startMs)
             active.prepare()
             active.playWhenReady = false
+        }
+    }
+    LaunchedEffect(player, state.currentItem, firstFrameRendered) {
+        if (player != null && state.currentItem?.kind == MediaKind.VIDEO && !firstFrameRendered) {
+            kotlinx.coroutines.delay(FIRST_FRAME_SPINNER_MS)
+            firstFrameWaitMs = FIRST_FRAME_SPINNER_MS
         }
     }
 
@@ -286,6 +305,8 @@ fun ViewerScreen(
                     state = state,
                     viewModel = viewModel,
                     player = player,
+                    firstFrameRendered = firstFrameRendered,
+                    firstFrameWaitMs = firstFrameWaitMs,
                     onTap = ::toggleChrome,
                 )
             }
@@ -384,6 +405,8 @@ private fun ViewerPager(
     state: ViewerUiState,
     viewModel: ViewerViewModel,
     player: ExoPlayer?,
+    firstFrameRendered: Boolean,
+    firstFrameWaitMs: Long,
     onTap: () -> Unit,
 ) {
     val pagerState =
@@ -424,7 +447,13 @@ private fun ViewerPager(
             item.kind == MediaKind.VIDEO -> {
                 // The system thumbnail until the page settles; then the one shared player.
                 if (pagerState.settledPage == page && player != null) {
-                    VideoPlayerPage(player = player)
+                    VideoPlayerPage(
+                        player = player,
+                        item = item,
+                        firstFrameRendered = firstFrameRendered,
+                        firstFrameWaitMs = firstFrameWaitMs,
+                        onTap = onTap,
+                    )
                 } else {
                     VideoThumbnailPage(item = item, onTap = onTap)
                 }
@@ -506,21 +535,54 @@ private fun VideoThumbnailPage(
 }
 
 @Composable
-private fun VideoPlayerPage(player: ExoPlayer) {
-    AndroidView(
-        factory = { context ->
-            PlayerView(context).apply {
-                useController = true
-                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+private fun VideoPlayerPage(
+    player: ExoPlayer,
+    item: ViewerItem,
+    firstFrameRendered: Boolean,
+    firstFrameWaitMs: Long,
+    onTap: () -> Unit,
+) {
+    val overlay = firstFrameOverlay(firstFrameRendered, firstFrameWaitMs)
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { context ->
+                PlayerView(context).apply {
+                    useController = true
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                }
+            },
+            update = { view ->
+                view.player = player
+                view.useController = true
+            },
+            onRelease = { view -> view.player = null },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (overlay.showThumbnail) {
+            // The thumbnail covers the still-black PlayerView; a tap still toggles the chrome.
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTap,
+                        ),
+                contentAlignment = Alignment.Center,
+            ) {
+                AsyncImage(
+                    model = VideoThumbnail(id = item.id),
+                    contentDescription = stringResource(R.string.search_video_content_description),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (overlay.showSpinner) {
+                    CircularProgressIndicator(color = Color.White)
+                }
             }
-        },
-        update = { view ->
-            view.player = player
-            view.useController = true
-        },
-        onRelease = { view -> view.player = null },
-        modifier = Modifier.fillMaxSize(),
-    )
+        }
+    }
 }
 
 @Composable
