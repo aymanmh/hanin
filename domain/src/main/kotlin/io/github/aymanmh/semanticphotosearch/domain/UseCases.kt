@@ -253,7 +253,8 @@ class RunIndexing
 
                 // Record the scope the run covers at the start, before the model/GPU load, so the
                 // banner's queued decision never compares against a stale previous run (9.4).
-                recordScope(media, appSettings, access)
+                val eligibility = catalogEligibility(media, appSettings, access)
+                writeEligibility(runStore, eligibility)
 
                 val indexedGenerations = vectorIndex.indexedGenerations()
                 val plan =
@@ -275,6 +276,7 @@ class RunIndexing
                     access = access,
                     removable = removableIds(plan.toRemove, indexedVolumes, keepVideosWithoutAccess),
                     indexedCount = vectorIndex.count(),
+                    eligibility = eligibility,
                 )
                 // Failure-only rows have no vector row, so the diff cannot see them. Remove those
                 // whose item is no longer eligible; a video failure follows the video rule above.
@@ -286,8 +288,9 @@ class RunIndexing
                                 id !in eligibleIds &&
                                 !(keepVideosWithoutAccess && kind == MediaKind.VIDEO)
                         }.keys
-                if (failureOnlyRemovals.isNotEmpty()) vectorIndex.delete(failureOnlyRemovals)
-                recordScope(media, appSettings, access)
+                if (failureOnlyRemovals.isNotEmpty()) {
+                    pruneAndWriteEligibility(vectorIndex, runStore, failureOnlyRemovals, eligibility)
+                }
 
                 val byId = media.associateBy { it.id }
                 val photoIds =
@@ -689,30 +692,6 @@ class RunIndexing
                 )
             }
 
-        private suspend fun recordScope(
-            media: List<MediaItem>,
-            appSettings: AppSettings,
-            access: PhotoAccess,
-        ) {
-            runStore.setLastEligibleCounts(
-                EligibleCounts(
-                    photos =
-                        media.count {
-                            it.kind == MediaKind.PHOTO && it.bucketId !in appSettings.excludedBucketIds
-                        },
-                    videos =
-                        media.count {
-                            it.kind == MediaKind.VIDEO && it.bucketId !in appSettings.excludedBucketIds
-                        },
-                ),
-            )
-            // The stored "excluded" count is the banner's photo count; eligibility itself counts items.
-            runStore.setLastExcludedCount(
-                media.count { it.kind == MediaKind.PHOTO && it.bucketId in appSettings.excludedBucketIds },
-            )
-            runStore.setLastAccessLevel(access)
-        }
-
         private suspend fun upsertTimed(batch: List<IndexedPhoto>) {
             val startMs = clock.nowMs()
             vectorIndex.upsert(batch)
@@ -755,6 +734,7 @@ class RunIndexing
             access: PhotoAccess,
             removable: Set<MediaId>,
             indexedCount: Int,
+            eligibility: CatalogEligibility,
         ) {
             if (removable.isEmpty()) {
                 runStore.setPendingMassRemoval(null)
@@ -763,14 +743,14 @@ class RunIndexing
 
             if (access == PhotoAccess.PARTIAL) {
                 runStore.setPendingMassRemoval(null)
-                vectorIndex.delete(removable)
+                pruneAndWriteEligibility(vectorIndex, runStore, removable, eligibility)
                 return
             }
 
             val massRemoval = removable.size.toLong() * 10 > indexedCount.toLong() * 3 && removable.size > MASS_REMOVAL_MIN_COUNT
             if (!massRemoval) {
                 runStore.setPendingMassRemoval(null)
-                vectorIndex.delete(removable)
+                pruneAndWriteEligibility(vectorIndex, runStore, removable, eligibility)
                 return
             }
 
@@ -789,7 +769,7 @@ class RunIndexing
 
                 now - pending.firstSeenMs >= MASS_REMOVAL_CONFIRM_MS -> {
                     runStore.setPendingMassRemoval(null)
-                    vectorIndex.delete(removable)
+                    pruneAndWriteEligibility(vectorIndex, runStore, removable, eligibility)
                 }
 
                 else -> {

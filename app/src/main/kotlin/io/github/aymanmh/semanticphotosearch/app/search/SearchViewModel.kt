@@ -18,6 +18,7 @@ import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
 import io.github.aymanmh.semanticphotosearch.app.model.downloadAction
 import io.github.aymanmh.semanticphotosearch.app.permissions.isBatteryOptimizationExempt
 import io.github.aymanmh.semanticphotosearch.app.viewer.ResultsSnapshotHolder
+import io.github.aymanmh.semanticphotosearch.data.index.ForegroundCatalogReconciler
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinator
 import io.github.aymanmh.semanticphotosearch.data.index.IndexingCoordinatorState
 import io.github.aymanmh.semanticphotosearch.data.model.ModelDownloadScheduler
@@ -70,6 +71,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -97,6 +99,7 @@ class SearchViewModel
         private val modelImport: ModelImportController,
         private val appForeground: AppForegroundState,
         private val reconcileIndex: ReconcileIndex,
+        private val foregroundReconciler: ForegroundCatalogReconciler,
         private val recheckAccess: RecheckAccess,
         private val searchableCount: SearchableCount,
         private val changeModel: ChangeModel,
@@ -130,6 +133,7 @@ class SearchViewModel
             observeHistory()
             observeIndexing()
             observeVectorChanges()
+            observeForegroundReconcile()
             observeSearchActions()
             observeExclusions()
             observeAccessSettings()
@@ -568,6 +572,21 @@ class SearchViewModel
                             refreshCounts()
                         }
                     }
+                }
+            }
+        }
+
+        /**
+         * A foreground MediaStore change was reconciled (13.6 A). The row prune emits a vector
+         * change too, but reloading the catalog here keeps the skipped rows and the Home counts in
+         * step even when reconcile only refreshed the eligible scope.
+         */
+        private fun observeForegroundReconcile() {
+            scope.launch {
+                foregroundReconciler.revision.drop(1).collect {
+                    reloadPhotosAndCheckChange()
+                    refreshCounts()
+                    refreshSearch()
                 }
             }
         }

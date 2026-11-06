@@ -528,6 +528,52 @@ class ReconcileIndexTest {
         assertEquals(0, pending(runStore, index, catalog, indexVideos = true))
     }
 
+    @Test
+    fun uRec17APruneThroughTheSharedHelperRemovesTheRowAndLeavesPendingZero() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seed(indexedPhoto(2))
+        val runStore = FakeIndexRunStore().apply { eligible = EligibleCounts(photos = 2) }
+        val eligibility = catalogEligibility(catalog.photos, AppSettings(), PhotoAccess.FULL)
+
+        runBlocking {
+            pruneAndWriteEligibility(index, runStore, setOf(MediaId(2)), eligibility)
+        }
+
+        assertEquals(setOf(MediaId(1)), index.rows.keys)
+        assertEquals(EligibleCounts(photos = 1), runStore.eligible)
+        assertEquals(0, pending(runStore, index, catalog, indexVideos = false))
+    }
+
+    @Test
+    fun uRec18ARowPrunedOutsideAReconcileStillLeavesPendingZeroAfterIt() {
+        val catalog = FakePhotoCatalog(mutableListOf(photo(1)), PhotoAccess.FULL)
+        val index = FakeVectorIndex()
+        index.seed(indexedPhoto(1))
+        index.seed(indexedPhoto(2))
+        val runStore = FakeIndexRunStore().apply { eligible = EligibleCounts(photos = 2) }
+        // A search/viewer path drops the row without touching the stored scope: the stale
+        // eligible count would show pending 1 until reconcile refreshes it.
+        runBlocking { index.delete(setOf(MediaId(2))) }
+        assertEquals(1, pending(runStore, index, catalog, indexVideos = false))
+
+        val useCase =
+            ReconcileIndex(
+                catalog = catalog,
+                vectorIndex = index,
+                failureLog = FakeFailureLog(),
+                embedderFactory = FakeEmbedderFactory(),
+                settings = FakeSettingsRepository(AppSettings()),
+                runStore = runStore,
+                clock = FakeClock(1_000),
+            )
+        assertEquals(ReconcileResult.NoChange, runBlocking { useCase() })
+
+        assertEquals(EligibleCounts(photos = 1), runStore.eligible)
+        assertEquals(0, pending(runStore, index, catalog, indexVideos = false))
+    }
+
     private fun pending(
         runStore: FakeIndexRunStore,
         index: FakeVectorIndex,

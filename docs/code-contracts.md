@@ -36,6 +36,8 @@ Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (ph
 >
 > **Rev. 4.1 (2026-11-04, slice 12 closed):** no signature change. `Similar(video, null)` keeps its first-frame fallback, but the UI never sends it: Find similar is disabled for a video without a frame time (§1.9).
 >
+> **Rev. 4.7 (2026-11-06, slice 13 patch 13.6):** no public signature change. `CatalogEligibility` and `pruneAndWriteEligibility` are `:domain`-internal helpers used by `ReconcileIndex` and `RunIndexing`; `ForegroundCatalogReconciler` and `MediaStoreCatalogObserver` are `:data`/`:app` internals. `IndexReconciler` stays the seam. The failure-row retry signal remains `GENERATION_MODIFIED` (or `RETRY_SKIPPED`/reindex), so no API change for B.
+>
 > **Rev. 4.6 (2026-11-05, slice 13 patches 13.4–13.5):** `FailureLog` gains `recordSkipped` (a final first-attempt failure for a zero-decoder video), and `ReconcileIndex` gains `IndexRunStore` so every successful catalog read refreshes the stored eligible scope (§1.5a, §1.9). The Viewer separates missing from unplayable in `:app`-internal state; the pause write path is the new `SetUserPaused` use case. No other signature changes.
 >
 > **Rev. 4.5 (2026-11-05, slice 13 patch 13.3 and close):** no signature change. The Viewer's first-frame overlay is `:app`-internal UI state. The slice-13 contract changes since rev. 4.2 are the onboarding step string key (rev. 4.3) and the per-kind eligible counts (rev. 4.4).

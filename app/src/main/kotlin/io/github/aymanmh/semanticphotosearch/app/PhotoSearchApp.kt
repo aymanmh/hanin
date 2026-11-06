@@ -18,6 +18,7 @@ import dagger.hilt.android.HiltAndroidApp
 import io.github.aymanmh.semanticphotosearch.BuildConfig
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingAppStartup
 import io.github.aymanmh.semanticphotosearch.app.indexing.IndexingNotifications
+import io.github.aymanmh.semanticphotosearch.app.indexing.MediaStoreCatalogObserver
 import io.github.aymanmh.semanticphotosearch.app.logging.FileLogTree
 import io.github.aymanmh.semanticphotosearch.app.ui.VideoThumbnailFetcher
 import io.github.aymanmh.semanticphotosearch.data.index.PauseSignalSource
@@ -65,6 +66,9 @@ class PhotoSearchApp :
     @Inject
     lateinit var appForeground: AppForegroundState
 
+    @Inject
+    lateinit var mediaStoreCatalogObserver: MediaStoreCatalogObserver
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val workManagerConfiguration: Configuration
@@ -89,6 +93,7 @@ class PhotoSearchApp :
         // Item I: an import cannot survive the process, so a leftover part is stale.
         modelFiles.deleteStaleImportPart(importRunning = false)
         pauseSignals.start()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(mediaStoreCatalogObserver)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
