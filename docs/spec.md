@@ -396,7 +396,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ### 8.3 Release
 - Local script, in order: `check` → `assembleRelease` → sign with the local keystore → `apksigner verify` → tag `vX.Y.Z` and push → `gh release create` with the **stable APK asset name `hanin.apk`** plus `hanin.apk.sha256`. The tag comes last. Steps and the manual equivalent: `docs/release.md`.
-- `versionName` from the tag; `versionCode` computed and always increasing. 1.0.0 was built locally (tag `v1.0.0`, `versionCode` 10000); the first published release is **1.0.1** (tag `v1.0.1`, `versionCode` 10001), higher than `v0.0.22` (`versionCode` 22).
+- `versionName` from the tag; `versionCode` computed and always increasing. The first published release is **1.0.0** (tag `v1.0.0`, `versionCode` 10000); pre-publication builds also used 10000, and 1.0.0 is higher than `v0.0.22` (`versionCode` 22).
 - The release script takes `X.Y.Z` and passes it to Gradle, because the tag is created only after a successful build; ordinary builds read the latest tag. Builds without a tag — including a shallow clone whose tags were not fetched and a source tarball with no `.git` — fall back to `0.0.0-dev` / `versionCode 1`. Those development builds cannot install over a release build, which is intentional.
 - Same signing key forever. **The keystore is backed up offline**; losing it means Obtainium users can never update.
 - The signing properties are trimmed when read, so stray whitespace in `~/.gradle/gradle.properties` does not break the build (patch 6.5).

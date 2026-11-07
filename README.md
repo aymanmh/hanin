@@ -28,5 +28,6 @@ publish a release, run `./scripts/release.sh X.Y.Z` with the `SPS_RELEASE_*` pro
 the steps and the stable `hanin.apk` release asset are documented in `docs/release.md`.
 
 The app was renamed from "Semantic Photo Search" in slice 14. The Kotlin package and namespace are
-`io.github.aymanmh.hanin` (moved in 14.5.4); the application ID is unchanged, so 1.0.1 installs
-over 1.0.0 in place. A phone with the pre-14 app (old application ID) must uninstall it and index once.
+`io.github.aymanmh.hanin` (moved in 14.5.4); the application ID is unchanged, so the published
+1.0.0 APK installs over the pre-publication 1.0.0 build in place. A phone with the pre-14 app
+(old application ID) must uninstall it and index once.
