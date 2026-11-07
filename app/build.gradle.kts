@@ -42,31 +42,33 @@ val releaseSigningConfigured =
  * git checkout) is a development build. `scripts/release.sh` passes the version being released
  * through `-Psps.versionName` / `-Psps.versionCode`, because it creates the tag only after the
  * build succeeded.
+ *
+ * `providers.exec` keeps the git lookup lazy and configuration-cache safe; a non-zero exit
+ * (for example, no tags) maps to null and falls back to the development version.
  */
-fun latestTagVersion(): Pair<String, Int>? {
-    val process =
-        try {
-            ProcessBuilder("git", "describe", "--tags", "--abbrev=0")
-                .directory(rootDir)
-                .redirectErrorStream(true)
-                .start()
-        } catch (_: Exception) {
-            return null
+val latestTagVersion =
+    providers
+        .exec {
+            commandLine("git", "describe", "--tags", "--abbrev=0")
+            workingDir = rootDir
+            isIgnoreExitValue = true
+        }.standardOutput.asText
+        .map { output ->
+            val match = Regex("^v(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(output.trim())
+            if (match == null) {
+                null
+            } else {
+                val major = match.groupValues[1].toIntOrNull()
+                val minor = match.groupValues[2].toIntOrNull()
+                val patch = match.groupValues[3].toIntOrNull()
+                if (major == null || minor == null || patch == null) {
+                    null
+                } else {
+                    "$major.$minor.$patch" to (major * 10_000 + minor * 100 + patch)
+                }
+            }
         }
-    val output =
-        process.inputStream
-            .bufferedReader()
-            .use { it.readText() }
-            .trim()
-    if (process.waitFor() != 0) return null
-    val match = Regex("^v(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(output) ?: return null
-    val major = match.groupValues[1].toIntOrNull() ?: return null
-    val minor = match.groupValues[2].toIntOrNull() ?: return null
-    val patch = match.groupValues[3].toIntOrNull() ?: return null
-    return "$major.$minor.$patch" to (major * 10_000 + minor * 100 + patch)
-}
 
-val tagVersion = latestTagVersion()
 val versionNameOverride = providers.gradleProperty("sps.versionName")
 val versionCodeOverride = providers.gradleProperty("sps.versionCode")
 
@@ -100,11 +102,11 @@ android {
         targetSdk = 36
         versionCode =
             versionCodeOverride.orNull?.trim()?.toIntOrNull()
-                ?: tagVersion?.second
+                ?: latestTagVersion.orNull?.second
                 ?: 1
         versionName =
             versionNameOverride.orNull?.trim()?.takeIf { it.isNotEmpty() }
-                ?: tagVersion?.first
+                ?: latestTagVersion.orNull?.first
                 ?: "0.0.0-dev"
 
         ndk {
