@@ -1,5 +1,7 @@
 # Slice 14: Hanin rebrand, Help and release 1.0.0
 
+**Rev. 4 (2026-11-07). Status: Closed.** Patch 14.5 reopened the slice for five follow-up patches (Help labels, palette, Gradle deprecations, package rename, repo URL/release polish) and closed it again.
+
 **Rev. 3 (2026-11-07). Status: Closed.** Patch 14.4 reopened the slice briefly for the Settings layout fix (two groups, dividers only between rows within a group) and closed it again.
 
 **Rev. 2 (2026-11-07). Status: Closed.** Rev. 1 was the plan; this revision records what landed. One commit per patch, in order; `./gradlew check`, `:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` must pass before each commit.
@@ -113,10 +115,10 @@ The full text is the prompt's "Help copy" block, verbatim in `app/src/main/res/v
 
 ## Done when
 
-- [ ] All four patches (14.1–14.4) are committed, one commit each.
+- [ ] All nine patches (14.1–14.5.5) are committed, one commit each.
 - [ ] `./gradlew check`, `:app:compileBenchmarkKotlin`, `:app:compileReleaseKotlin` pass before every commit.
 - [ ] The report lists commit hashes, changes by module, test IDs, command results, the full string/rename list, `applicationId` handling, network audit, backup rules before/after, lint findings, the same-source pending decision, the documents note and verdict, release commands and device checks.
-- [ ] Slice doc marked Closed (Rev. 3) with the closing notes.
+- [ ] Slice doc marked Closed (Rev. 4) with the closing notes.
 
 ---
 
@@ -128,8 +130,13 @@ The full text is the prompt's "Help copy" block, verbatim in `app/src/main/res/v
 |---|---|---|
 | 14.1 | `433b0d2` | Hanin name, subtitle, icon set, `applicationId`, docs and scripts |
 | 14.2 | `b168756` | Offline Help screen, U-HELP, Settings/About entries, search empty-state deep link |
-| 14.3 | the commit that adds this note | Pending clamp test, model-install hash guard, network/backup audit, Security lint, documents note, release 1.0.0 docs and asset name |
-| 14.4 | the commit that adds this Rev. 3 note | Settings rows grouped through one helper; dividers within groups only; 12 dp group gap; D-40 |
+| 14.3 | `0e9a62f` | Pending clamp test, model-install hash guard, network/backup audit, Security lint, documents note, release 1.0.0 docs and asset name |
+| 14.4 | `25776b9` | Settings rows grouped through one helper; dividers within groups only; 12 dp group gap; D-40 |
+| 14.5.1 | `3a6ddd1` | Help copy uses "Retry skipped items" and "Skipped items" |
+| 14.5.2 | `3a9b173` | Warm light/dark fallback palette from the icon masters; dynamic color unchanged |
+| 14.5.3 | `9a1558e` | `providers.exec` for the tag version; remaining `setVisible` warning recorded as AGP/KSP-side |
+| 14.5.4 | `b2b7cf6` | Package/namespace move, `HaninApp`/`HaninTheme`/`Theme.Hanin`; Worker FQNs kept stable; D-42 |
+| 14.5.5 | the commit that adds this Rev. 4 note | Repo URL, release-script guards, 1.0.1 release docs, D-41–D-43 |
 
 ### String and rename audit (14.1)
 
@@ -191,6 +198,14 @@ The masters were found at `docs/hanin-mark.svg` and `docs/hanin-mark-mono.svg`, 
 
 All Settings rows now render through one `SettingsGroup` helper: it inserts a divider between adjacent rows only, so there is none above the first row or below the last row of a group. The preference rows (media access, excluded folders, search history + clear, videos, storage, retry skipped) form group 1; Advanced, Help and About (plus the debug-only Developer entry) form group 2. The two groups are separated by 12 dp, the app's existing vertical section spacing. Row content, order, padding, icons, text and navigation are unchanged; no strings or dependencies were added.
 
+### 14.5 follow-up (14.5.1–14.5.5)
+
+- 14.5.1: the Help copy now uses the actual UI labels **Retry skipped items** and **Skipped items**; no test asserted the old copy.
+- 14.5.2: the fallback light/dark schemes come from navy `#1F2133`, amber `#F4B266` and rose `#E27D8E`; dynamic color stays on. Contrast is ≥ 4.5:1 for text roles and ≥ 3:1 for icons/dividers in both modes.
+- 14.5.3: the configuration-time `git describe` process is now `providers.exec`. The remaining `Configuration.setVisible` warning is emitted by AGP 9.4.0 and KSP 2.3.12; AGP 9.4.1 and KSP 2.3.13 were tested and still emit it, so it is recorded in `toolchain-versions.md`.
+- 14.5.4: the Kotlin package/namespace moves to `io.github.aymanmh.hanin`; `PhotoSearchApp` → `HaninApp`, `SemanticPhotoSearchTheme` → `HaninTheme`, `Theme.SemanticPhotoSearch` → `Theme.Hanin`. WorkManager persists class names, so `ModelDownloadWorker`, `UpdateWorker` and `IndexWhenChargingWorker` keep their old packages; all three unique works use `REPLACE`/`UPDATE`/`APPEND_OR_REPLACE`, no `KEEP`.
+- 14.5.5: the About URL points to `https://github.com/aymanmh/hanin`; `release.sh` now fails before building when there is no `origin` remote or `gh` is not authenticated. The 1.0.1 release order is in `release.md`.
+
 ### Device checks for the human
 
-D-34 launcher masks/themed icon, D-35 notification icon, D-36 splash, D-37 About/onboarding header in light/dark, D-38 Help from three entries + deep link + largest font/dark mode, D-39 fresh `adb install dist/hanin.apk` (1.0.0 / 10000, label Hanin, no dev tools or score overlay), D-40 Settings dividers/group gap in light/dark at the largest font. Details and pass criteria are in `docs/test-plan.md`.
+D-34 launcher masks/themed icon, D-35 notification icon, D-36 splash, D-37 About/onboarding header in light/dark, D-38 Help from three entries + deep link + largest font/dark mode, D-39 fresh `adb install dist/hanin.apk` (1.0.0 / 10000, label Hanin, no dev tools or score overlay), D-40 Settings dividers/group gap in light/dark at the largest font, D-41 palette on all screens, D-42 post-package-move smoke test, D-43 in-place 1.0.0 → 1.0.1. Details and pass criteria are in `docs/test-plan.md`.

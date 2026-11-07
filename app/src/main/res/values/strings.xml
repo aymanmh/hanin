@@ -484,7 +484,7 @@
     <string name="about_export_failed">The log archive could not be created.</string>
     <string name="about_share_logs_title">Share logs</string>
     <string name="about_close">Close</string>
-    <string name="about_github_url" translatable="false">https://github.com/aymanmh/semantic-photo-search</string>
+    <string name="about_github_url" translatable="false">https://github.com/aymanmh/hanin</string>
     <string name="about_gpl_url" translatable="false">https://www.gnu.org/licenses/gpl-3.0.html</string>
     <!-- Slice 14.2: Help screen. Copy is final; see docs/slices/14-rebrand-help-release.md. -->
     <string name="help_title">Help</string>

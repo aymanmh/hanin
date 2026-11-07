@@ -36,6 +36,16 @@ for tool in git gh sha256sum; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
 done
 
+# Fail before the build if the release cannot be published. Building first would leave
+# a local tag and overwritten dist/ files behind when the push or gh call fails.
+if ! git remote get-url origin >/dev/null 2>&1; then
+    die "no origin remote; create https://github.com/aymanmh/hanin and run: git remote add origin https://github.com/aymanmh/hanin.git"
+fi
+
+if ! gh auth status >/dev/null 2>&1; then
+    die "gh is not authenticated; run: gh auth login"
+fi
+
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     die "tag $TAG already exists"
 fi
