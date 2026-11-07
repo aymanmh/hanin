@@ -104,6 +104,32 @@ class ModelFilesTest {
         }
 
     @Test
+    fun uDl5ANonPinnedHashNeverReplacesTheInstalledModel() =
+        runTest {
+            // Slice 14.3: the pinned SHA-256 is part of the install contract, not only the
+            // worker's caller check. A mismatch deletes the part and keeps the model.
+            setLength(ModelArtifact.SIZE_BYTES)
+            RandomAccessFile(modelFile, "rw").use {
+                it.seek(0)
+                it.write(42)
+            }
+            modelFiles.partFile.writeBytes(ByteArray(1))
+            setLengthOf(modelFiles.partFile, ModelArtifact.SIZE_BYTES)
+
+            assertFalse(modelFiles.installVerifiedPart("0".repeat(64)))
+
+            assertFalse(modelFiles.partFile.exists())
+            assertEquals(
+                42,
+                RandomAccessFile(modelFile, "rw").use {
+                    it.seek(0)
+                    it.read()
+                },
+            )
+            assertEquals(ModelStatus.READY, modelFiles.status())
+        }
+
+    @Test
     fun iAStaleImportPartIsRemovedOnlyWhenNoImportIsRunning() {
         assertFalse(shouldDeleteStaleImportPart(importPartExists = false, importRunning = false))
         assertTrue(shouldDeleteStaleImportPart(importPartExists = true, importRunning = false))

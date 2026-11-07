@@ -49,6 +49,24 @@ class BannerCountsTest {
     }
 
     @Test
+    fun uPending1EligibleBelowIndexedGivesPendingZero() {
+        // Slice 14.3: the stored eligible count can lag the live indexed count after a
+        // reconcile/removal. The display must read 0, never a negative pending.
+        val counts =
+            BannerCountsRule.derive(
+                active = false,
+                progress = null,
+                indexed = 120,
+                eligible = 100,
+                skipped = 0,
+                excluded = 0,
+            )
+
+        assertEquals(0, counts.pending)
+        assertEquals(120, counts.indexed)
+    }
+
+    @Test
     fun uUi6PendingIsNeverNegative() {
         val counts =
             BannerCountsRule.derive(

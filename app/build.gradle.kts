@@ -154,7 +154,9 @@ android {
     }
 
     lint {
-        abortOnError = false
+        // Slice 14.3: the Security category is promoted to error and lint errors fail the build.
+        // The other categories stay non-fatal (warnings are still reported).
+        abortOnError = true
         checkReleaseBuilds = true
     }
 }

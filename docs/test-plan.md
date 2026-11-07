@@ -51,7 +51,7 @@ Every test has an ID. Slice docs list the IDs they must make pass. Three kinds:
 >
 > **Rev. 4.8 (2026-11-06, slice 13 patch 13.6):** U-REC 17 (the shared prune helper deletes rows/failures and writes the eligible scope together, pending 0), U-REC 18 (a row dropped outside a run is reconciled back to pending 0), and U-OBS 1–3 (the foreground MediaStore observer debounces one reconcile per burst, never runs while backgrounded, and advances the Home revision). D-28 is extended for split-screen deletions while Home, a search, or the Viewer is visible. Both A findings are in the spec decision log; the B failure-reset behaviour is recorded at §6.4.
 >
-> **Rev. 5.0 (2026-11-07, slice 14):** D-34–D-37 add the rebrand/icon/splash/About device checks; D-38 adds Help in patch 14.2. U-HELP (Help section/deep-link state) and U-PENDING (pending clamp) are added in patches 14.2–14.3; U-DL5 gains the non-pinned-hash case. The eval path example uses the new `io.github.aymanmh.hanin` application ID (the Kotlin package is unchanged).
+> **Rev. 5.0 (2026-11-07, slice 14):** D-34–D-37 add the rebrand/icon/splash/About device checks; D-38 adds Help in patch 14.2; D-39 is the 1.0.0 install check. U-HELP (Help section/deep-link state) and U-PENDING (pending clamp) are added in patches 14.2–14.3; U-DL5 gains the non-pinned-hash case. The eval path example uses the new `io.github.aymanmh.hanin` application ID (the Kotlin package is unchanged).
 >
 > **Rev. 4.7 (2026-11-05, slice 13 patches 13.4–13.5):** U-REC 13–16 (reconcile refreshes the stored eligible scope: a deleted or revoked photo/video leaves pending 0 and no orphan rows), U-DAO 18 (recordSkipped), U-NOTIF 3 (the completion copy follows `indexVideos`), U-RUN 25–26 (a zero-frame video is a final skip; a partially decodable video keeps its frames), U-VIEW 17 (missing vs unplayable), U-SKIP 1–3 (the Home skipped count equals the screen rows; the screen lists videos), U-DUR 6 (seconds ETA collapse), U-IMPORT 1–3 (one model-load state, no-op second tap), U-PAUSE 7–9 (one `SetUserPaused` writer; persistence and racing writes). D-28–D-33 added; D-12 and D-18 extended, and D-12 is the existing check that should have caught the revocation/delete pending bug.
 >
@@ -371,6 +371,9 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 4. Unknown ID: same as the default (first only, target 0).
 5. Section IDs are stable and unique; a link to the last section expands it and targets its index.
 
+**U-PENDING: pending clamp** (`:app`, slice 14.3)
+1. Inactive, stored eligible < live indexed → pending 0 (never negative).
+
 ### Download (slice 8)
 
 **U-DL: download decisions** (logic extracted to a pure function of part size, response code and headers)
@@ -378,7 +381,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 2. `.part` exists → `Range: bytes=<size>-`; `206` → append; `200` → truncate and restart.
 3. `416` or a total size ≠ `SIZE_BYTES` → delete and restart once, then fail.
 4. Free space < size + 200 MB → fail before writing.
-5. Hash mismatch → delete `.part`, one automatic retry, then fail. The retry sends no `Range`.
+5. Hash mismatch → delete `.part`, one automatic retry, then fail. The retry sends no `Range`. The install path re-checks the pinned hash as well: a non-pinned part is deleted and the installed model is left untouched (slice 14.3).
 6. A mobile-data approval re-enqueues only a download still waiting for its network (`ENQUEUED`); a running, paused, failed or never-started one keeps its state (patch 8.1).
 7. A paused download with `.part` bytes offers Resume; a cancelled download with no bytes offers Download; running/waiting offer Pause; failed offers Retry (patch 8.2).
 8. An `ENQUEUED` download is labelled "waiting for Wi-Fi" only when no unmetered connection exists and mobile data is not allowed; with the constraint met it says "Resuming…" (patch 8.2).
@@ -643,7 +646,8 @@ Eval set format (in `Android/data/io.github.aymanmh.hanin.benchmark/files/eval/`
 | D-36 | 14.1 | **Splash**: cold-start the release build from a killed state | The mark appears on `#1F2133`, centred and inside the mask/safe area; no white flash |
 | D-37 | 14.1 | **About and onboarding header**: open About from Settings and restart onboarding from the dev tools; repeat in light and dark mode and at the largest system font | Both show the mark, "Hanin" and the subtitle in the app's normal typeface; text wraps and nothing is clipped in either theme |
 | D-38 | 14.2 | **Help**: open Help from Settings, from the Help link on About, and from "Not finding it? Search tips" in an empty search result. Check the deep link, collapsing/expanding every card, and the long text in dark mode at the largest system font. | The screen opens from all three entry points; only the first card starts expanded; the Search tips link opens Help with "Searching well" expanded and visible at the top; every card expands and collapses; text wraps without clipping in dark mode and at the largest font |
+| D-39 | 14.3 | **1.0.0 release**: after the human runs `./scripts/release.sh 1.0.0`, install `dist/hanin.apk` over the previous release with `adb install -r`; open About; check the launcher label/icon and that no dev tools exist. | Updates in place with the same certificate; About shows Version 1.0.0 (10000); the launcher label is Hanin; the release APK has no Developer entry and no match-score overlay |
 
 Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**). Slice 13's device set — D-3 re-run (10k photos plus 12k frames), D-10, D-11, D-14, D-15, D-18, D-24 and D-25 — **all passed 2026-11-05**. The fixes in patches 13.1–13.3 need the short re-check list in the slice report (B1–B7, D-26, D-27); patches 13.4–13.5 add D-28–D-33 and extend D-12/D-18. Patch 13.6 extends D-28 for split-screen deletions while Home, a search or the Viewer is visible.
 
-**Release resource check (aapt2, slice 9.1–9.4):** `aapt2 dump resources app-release.apk` must contain `string/search_match_score`, `string/index_status_title`, `string/settings_model`, `string/banner_more_queued`, `string/allow_all_sheet_title`, `string/banner_loading_model` and `string/banner_preparing_gpu`; it must not contain any `string/devtools_*`, `string/developer_options_*`, `string/storage_*`, `string/partial_scope_results`, `string/partial_scope_separator`, `string/partial_manage` or `string/partial_sheet_allow_all_hint`.
+**Release resource check (aapt2, slice 9.1–9.4):** `aapt2 dump resources app-release.apk` must contain `string/search_match_score`, `string/index_status_title`, `string/settings_model`, `string/banner_more_queued`, `string/allow_all_sheet_title`, `string/banner_loading_model`, `string/banner_preparing_gpu`, `string/app_subtitle` and `string/help_title`; it must not contain any `string/devtools_*`, `string/developer_options_*`, `string/storage_*`, `string/partial_scope_results`, `string/partial_scope_separator`, `string/partial_manage` or `string/partial_sheet_allow_all_hint`.

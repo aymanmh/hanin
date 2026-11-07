@@ -5,6 +5,7 @@
  */
 package io.github.aymanmh.semanticphotosearch.app.devtools
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -493,6 +494,10 @@ class DevToolsViewModel
             return sorted[index]
         }
 
+        // Dev-tools only (debug/benchmark, never release): the eval JSON lives in the app's
+        // external files dir and is made group/other-readable so the human can `adb pull` it.
+        // It contains backend/timing data only, never photo content, paths or names.
+        @SuppressLint("SetWorldReadable")
         private fun writeResult(
             backend: BackendKind,
             descriptor: io.github.aymanmh.semanticphotosearch.domain.EmbedderDescriptor,

@@ -66,14 +66,14 @@ APK="app/build/outputs/apk/release/app-release.apk"
 "$APKSIGNER" verify --print-certs "$APK"
 
 mkdir -p dist
-cp "$APK" dist/semantic-photo-search.apk
+cp "$APK" dist/hanin.apk
 (
     cd dist
-    sha256sum semantic-photo-search.apk >semantic-photo-search.apk.sha256
+    sha256sum hanin.apk >hanin.apk.sha256
 )
 
 git tag "$TAG"
 git push --tags
-gh release create "$TAG" dist/semantic-photo-search.apk dist/semantic-photo-search.apk.sha256
+gh release create "$TAG" dist/hanin.apk dist/hanin.apk.sha256
 
 echo "Released $TAG"

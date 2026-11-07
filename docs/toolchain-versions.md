@@ -1,6 +1,6 @@
 # Toolchain versions
 
-Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2; **rev. 4.1, 2026-11-05**: slice 13 patches 13.1–13.3 changed no version or dependency; Media3 stays 1.11.1 and Kotlin 2.4.21). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
+Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2; **rev. 4.1, 2026-11-05**: slice 13 patches 13.1–13.3 changed no version or dependency; Media3 stays 1.11.1 and Kotlin 2.4.21. **Rev. 4.2, 2026-11-07**: slice 14 adds no library or version change; the splash screen uses the platform Android 12+ attributes (minSdk 33), not the `androidx.core:core-splashscreen` library, and lint's Security category is promoted via `app/lint.xml`). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
 
 ## Toolchain
 
@@ -53,6 +53,7 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 6. **No `exifinterface`.** `ImageDecoder` applies EXIF orientation itself on API 28+, and minSdk is 33.
 7. **Compose** artifacts take versions from the BOM only; never pin them individually.
 8. **targetSdk 36.** Android 17 behaviour changes are not opted into. Raising it later is a deliberate step: re-check foreground-service and media-permission behaviour first.
+9. **Lint.** `app/build.gradle.kts` sets `abortOnError = true`; `app/lint.xml` promotes the whole `Security` category to `error`, so a security warning fails `check`. Other categories still report warnings without failing. No baseline.
 
 ## Known tooling issues
 

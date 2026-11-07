@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Slice 14.3: the index database and the model are rebuildable/re-downloadable, so both are
+  excluded from cloud backup and device transfer. This is the pre-existing "no backup at all"
+  policy (allowBackup=false plus every domain excluded); the slice keeps it unchanged because
+  excluding the two named artifacts would still let other photo-derived data through.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <exclude

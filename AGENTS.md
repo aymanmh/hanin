@@ -61,7 +61,7 @@ Precedence when they disagree: the slice doc for its own scope → `code-contrac
 ## Build and run
 
 - Host prerequisites (JDK, Android SDK packages, Gradle for the wrapper, adb access) are installed by the human with `scripts/setup-host.sh`. Run `scripts/setup-host.sh --check` if a build fails for a missing tool, and report what it says instead of installing anything yourself.
-- `./gradlew check`: formatting, lint (non-fatal), unit tests.
+- `./gradlew check`: formatting, lint (errors fail; the Security category is promoted to error in `app/lint.xml`), unit tests.
 - `./gradlew :app:assembleDebug`, `:app:assembleBenchmark`, `:app:assembleRelease`.
 - **Run `check` and the `assemble*` tasks in separate Gradle invocations, never in one command line.** With `org.gradle.parallel=true`, `:app:lintAnalyzeDebugUnitTest` can read a Hilt file that `:app:kspBenchmarkKotlin` is still generating and fail with a `FileNotFoundException` (a lint/KSP race, not a code error). If `check` fails on its own with this error, report the exact command and output; do not change the build or lint configuration to work around it.
 - Variants: `debug`; `benchmark` (release-like, debug-signed, `.benchmark` suffix, includes the dev tools); `release` (no dev tools).

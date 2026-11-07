@@ -105,6 +105,12 @@ class ModelFilesImpl
             hash: String,
         ): Boolean =
             withContext(Dispatchers.IO) {
+                // Slice 14.3: only the pinned artifact may replace the current model. A wrong or
+                // corrupt part is deleted; the installed model is left untouched.
+                if (!hash.equals(ModelArtifact.SHA256, ignoreCase = true)) {
+                    part.delete()
+                    return@withContext false
+                }
                 if (!part.isFile || part.length() != ModelArtifact.SIZE_BYTES) {
                     return@withContext false
                 }

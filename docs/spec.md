@@ -389,12 +389,12 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ### 8.2 Quality
 - Spotless with ktlint, GPL license headers on every source file.
-- Android Lint runs but does not fail the build. No detekt.
+- Android Lint runs with errors fatal; the Security category is promoted to error in `app/lint.xml` (slice 14.3). Other warnings are reported, not fatal. No detekt.
 - **JVM unit tests only.** Room DAO tests use the bundled SQLite driver as a test-only dependency. One aggregate `check` task; run before merging anything big, and by the release script.
 
 ### 8.3 Release
-- Local script, in order: `check` → `assembleRelease` → sign with the local keystore → `apksigner verify` → tag `vX.Y.Z` and push → `gh release create` with a **stable APK asset name** plus its SHA-256. The tag comes last.
-- `versionName` from the tag; `versionCode` computed and always increasing.
+- Local script, in order: `check` → `assembleRelease` → sign with the local keystore → `apksigner verify` → tag `vX.Y.Z` and push → `gh release create` with the **stable APK asset name `hanin.apk`** plus `hanin.apk.sha256`. The tag comes last. Steps and the manual equivalent: `docs/release.md`.
+- `versionName` from the tag; `versionCode` computed and always increasing. The first release is **1.0.0** (tag `v1.0.0`, `versionCode` 10000); it is higher than the previous `v0.0.22` (`versionCode` 22).
 - The release script takes `X.Y.Z` and passes it to Gradle, because the tag is created only after a successful build; ordinary builds read the latest tag. Builds without a tag — including a shallow clone whose tags were not fetched and a source tarball with no `.git` — fall back to `0.0.0-dev` / `versionCode 1`. Those development builds cannot install over a release build, which is intentional.
 - Same signing key forever. **The keystore is backed up offline**; losing it means Obtainium users can never update.
 - The signing properties are trimmed when read, so stray whitespace in `~/.gradle/gradle.properties` does not break the build (patch 6.5).
@@ -666,3 +666,5 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | App name | Keep "Semantic Photo Search" | Rename to **Hanin**, subtitle "Find photos and videos by describing them", in thumbnails, launcher, About/onboarding and docs | Branding decision (2026-11-07); no public installs and the old name is not reserved |
 | Application ID | Keep `io.github.aymanmh.semanticphotosearch` | `io.github.aymanmh.hanin`; Kotlin package and namespace unchanged; keystore/alias unchanged; dev phone uninstalls the old app and indexes once | The new name owns the ID; no public installs, so the uninstall/re-index is accepted. Everything built from `${applicationId}` follows automatically; the hard-coded notification action, scripts and docs change by hand |
 | Help | Online docs or a WebView | Static, offline expandable cards from string resources; Settings → Help, an About link, and one deep link from the empty results state | The app has no network except the model download and no WebView; the copy ships with the APK |
+| Pending terms | Live indexed count minus the stored eligible count (two sources) | Keep the two terms and clamp pending at 0; no contract change | Making both terms come from one live source would need the catalog in the banner/fraction derivation (a new dependency and contract change, plus a possible MediaStore read on every progress tick); it fails the "tiny" test, so it is accepted |
+| Lint severity | All lint output non-fatal | Errors fail `check`, and `app/lint.xml` promotes the whole Security category to error; other warnings stay reported | Security regressions should block a release; the old non-fatal setting let the two existing Security warnings pass (slice 14.3) |

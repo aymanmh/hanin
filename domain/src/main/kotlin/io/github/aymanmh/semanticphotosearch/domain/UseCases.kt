@@ -111,7 +111,7 @@ class SearchPhotos
             val indexVideos = settings.settings.first().indexVideos
             val eligible = runStore.lastEligibleCounts().total(indexVideos)
             if (eligible == 0) return 1f
-            return (vectorIndex.count().toFloat() / eligible).coerceAtMost(1f)
+            return (vectorIndex.count().toFloat() / eligible).coerceIn(0f, 1f)
         }
 
         private fun emptyResult(indexedFraction: Float): SearchResult =

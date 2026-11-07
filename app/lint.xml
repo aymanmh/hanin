@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Slice 14.3: every check in Android Lint's Security category is an error. -->
+    <issue id="Security" severity="error" />
+</lint>

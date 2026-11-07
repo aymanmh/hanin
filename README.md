@@ -1,5 +1,7 @@
 # Hanin
 
+![Hanin app tile](docs/brand/hanin-app-tile.svg)
+
 Find photos and videos by describing them.
 
 Hanin is an Android app that finds the photos and videos on your phone by description: you type what

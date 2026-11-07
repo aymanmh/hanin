@@ -899,7 +899,7 @@ class SearchViewModel
                 } ?: 0
             val excluded = quietly { runStore.lastExcludedCount() } ?: 0
             val fraction =
-                if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceAtMost(1f)
+                if (eligible == 0) 1f else (indexed.toFloat() / eligible).coerceIn(0f, 1f)
             val current = mutableState.value
             val activeAccess = quietly { runStore.lastAccessLevel() }
             val activeEligible =

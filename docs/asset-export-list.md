@@ -42,11 +42,11 @@ Suggested screenshots: (1) a natural-language query with results, (2) a second q
 
 ## 4. Release assets (Obtainium)
 - Obtainium reads the APK's own icon and label; no separate store assets are needed.
-- Stable asset names: `hanin.apk` and `hanin.apk.sha256`. The release script currently names them `semantic-photo-search.apk` (slice 9, spec.md §8.3). The name is meant to never change, so rename it before the first release. The `SPS_RELEASE_*` signing properties can stay or be renamed, but must match `~/.gradle/gradle.properties`.
+- Stable asset names: `hanin.apk` and `hanin.apk.sha256`. Slice 14.3 renamed the release script's output from `semantic-photo-search.apk`; the name must never change now. The `SPS_RELEASE_*` signing properties keep their names and must match `~/.gradle/gradle.properties`.
 
 ## 5. Parked (not planned)
 If Google Play ever comes back: app icon 512 x 512 px 32-bit PNG with alpha, max 1024 KB; feature graphic 1024 x 500 px JPEG or 24-bit PNG without alpha; phone screenshots 9:16, min 1080 x 1920 px, 2 to 8 each, JPEG or 24-bit PNG without alpha, each side 320 to 3840 px with the long side at most twice the short side. For F-Droid or IzzyOnDroid, reuse the same files in that project's metadata format (not checked).
 
 ## 6. Open items
 1. ~~Make the project documents agree on the name and application ID.~~ Done in slice 14.1: the docs use "Hanin" and `io.github.aymanmh.hanin` (the Kotlin package stays `io.github.aymanmh.semanticphotosearch`).
-2. Rename the release asset (section 4); planned in slice 14.3.
+2. ~~Rename the release asset.~~ Done in slice 14.3: the script writes `dist/hanin.apk` and `dist/hanin.apk.sha256`.
