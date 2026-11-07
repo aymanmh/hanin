@@ -231,13 +231,21 @@ Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_
   - **Clear index** (photos and videos), with a confirmation. It is destructive, so it sits behind the same warning gate.
   - **Show match scores** (default off): "Shows how closely each result matches the search". It is available in every build. Every Advanced row uses the same `ListItem` padding as main Settings, so text starts at the same x in portrait, landscape and large font.
   - **Model management**: download/replace the model, import from a file, delete the model (with confirmation). The model-missing banner on Home is unchanged.
+- **Help**: a row that opens the static Help screen (§4.9).
 - No LAN settings. No in-app update check (Obtainium handles updates).
 
 ### 4.8 About
 - Version, GPL-3.0 notice, third-party licenses, model license notice, GitHub link.
   - Model license: **Apache License 2.0** (confirmed 2026-10-22 on both `google/embeddinggemma-2` and the LiteRT-LM bundle repo; Google's text: https://gemma.ai/resources/apache-2/). About shows "EmbeddingGemma 2 by Google, licensed under the Apache License 2.0" with the full license text. The app does not modify or redistribute the model (it downloads it from Hugging Face), so no NOTICE or change marking applies; the notice is shown as a courtesy and for clarity.
 - Third-party licenses include Media3 (Apache 2.0).
+- **Help** link (opens §4.9).
 - **Export logs.**
+
+### 4.9 Help
+- A standalone, static, offline screen (no WebView) reached from **Settings → Help**, a **Help** link on About, and the search-results empty state's **"Not finding it? Search tips"**.
+- Nine expandable cards in the prompt's order; all start collapsed except **What Hanin does**. A deep link expands its target as well and scrolls to it. The search empty state deep-links **Searching well**.
+- Copy lives verbatim in `app/src/main/res/values/strings.xml` (`help_*`). The settings labels it references are the actual UI labels: Media access, Search videos, Advanced, Clear index; "Retry" and "Skipped" are conceptual references to **Retry skipped items** and **Skipped items** (reported, copy unchanged).
+- There is no distinct "weak results" state in this version (only the "Less relevant" divider), so the contextual link appears only in the empty state.
 
 ---
 
@@ -657,3 +665,4 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Video info rows | Only the photo rows | Date, size, resolution, duration, path, "Opened at", "Frames indexed", then the index rows; the backend is the opened frame's | The frame that was opened is what find similar uses, so its backend is the informative one |
 | App name | Keep "Semantic Photo Search" | Rename to **Hanin**, subtitle "Find photos and videos by describing them", in thumbnails, launcher, About/onboarding and docs | Branding decision (2026-11-07); no public installs and the old name is not reserved |
 | Application ID | Keep `io.github.aymanmh.semanticphotosearch` | `io.github.aymanmh.hanin`; Kotlin package and namespace unchanged; keystore/alias unchanged; dev phone uninstalls the old app and indexes once | The new name owns the ID; no public installs, so the uninstall/re-index is accepted. Everything built from `${applicationId}` follows automatically; the hard-coded notification action, scripts and docs change by hand |
+| Help | Online docs or a WebView | Static, offline expandable cards from string resources; Settings → Help, an About link, and one deep link from the empty results state | The app has no network except the model download and no WebView; the copy ships with the APK |

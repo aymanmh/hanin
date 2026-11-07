@@ -17,6 +17,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import io.github.aymanmh.semanticphotosearch.app.DeveloperOptions
+import io.github.aymanmh.semanticphotosearch.app.help.HelpScreen
 import io.github.aymanmh.semanticphotosearch.app.onboarding.OnboardingScreen
 import io.github.aymanmh.semanticphotosearch.app.onboarding.OnboardingViewModel
 import io.github.aymanmh.semanticphotosearch.app.search.SearchViewModel
@@ -35,6 +36,11 @@ data object AdvancedSettings : NavKey
 
 @Serializable
 data object About : NavKey
+
+@Serializable
+data class Help(
+    val sectionId: String? = null,
+) : NavKey
 
 @Serializable
 data object ExcludedFolders : NavKey
@@ -85,6 +91,7 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
                         onOpenViewer = { snapshotToken, id ->
                             backStack.add(Viewer(snapshotToken = snapshotToken, startId = id.value))
                         },
+                        onOpenHelp = { sectionId -> backStack.add(Help(sectionId)) },
                     )
                 }
                 entry<Settings> {
@@ -94,6 +101,7 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
                         onOpenDeveloperOptions = { key: NavKey -> backStack.add(key) },
                         onOpenAdvanced = { backStack.add(AdvancedSettings) },
                         onOpenAbout = { backStack.add(About) },
+                        onOpenHelp = { backStack.add(Help()) },
                         onOpenExcludedFolders = { backStack.add(ExcludedFolders) },
                     )
                 }
@@ -101,7 +109,16 @@ private fun PhotoSearchContent(developerOptions: DeveloperOptions) {
                     AdvancedSettingsScreen(onBack = { backStack.removeLastOrNull() })
                 }
                 entry<About> {
-                    AboutScreen(onBack = { backStack.removeLastOrNull() })
+                    AboutScreen(
+                        onBack = { backStack.removeLastOrNull() },
+                        onOpenHelp = { backStack.add(Help()) },
+                    )
+                }
+                entry<Help> { help ->
+                    HelpScreen(
+                        initialSectionId = help.sectionId,
+                        onBack = { backStack.removeLastOrNull() },
+                    )
                 }
                 entry<ExcludedFolders> {
                     ExcludedFoldersScreen(onBack = { backStack.removeLastOrNull() })

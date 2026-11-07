@@ -70,6 +70,7 @@ fun SettingsScreen(
     onOpenDeveloperOptions: (NavKey) -> Unit,
     onOpenAdvanced: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenHelp: () -> Unit,
     onOpenExcludedFolders: () -> Unit,
 ) {
     val viewModel: SettingsViewModel = hiltViewModel()
@@ -265,6 +266,10 @@ fun SettingsScreen(
                 headlineContent = { Text(stringResource(R.string.settings_advanced)) },
                 supportingContent = { Text(stringResource(R.string.settings_advanced_body)) },
                 modifier = Modifier.clickable(onClick = onOpenAdvanced),
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.help_title)) },
+                modifier = Modifier.clickable(onClick = onOpenHelp),
             )
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_about)) },

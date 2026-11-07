@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import io.github.aymanmh.semanticphotosearch.R
+import io.github.aymanmh.semanticphotosearch.app.help.HELP_SEARCHING_WELL_ID
 import io.github.aymanmh.semanticphotosearch.app.model.DownloadAction
 import io.github.aymanmh.semanticphotosearch.app.permissions.PhotoPermissionState
 import io.github.aymanmh.semanticphotosearch.app.permissions.rememberBatteryExemptionRequester
@@ -122,6 +123,7 @@ fun SearchScreen(
     onOpenSettings: () -> Unit,
     onOpenSkippedPhotos: () -> Unit,
     onOpenViewer: (Long, MediaId) -> Unit,
+    onOpenHelp: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
@@ -266,6 +268,7 @@ fun SearchScreen(
                         onAddPhotos = requestPhotoAccess,
                         onAllowAll = onAllowAll,
                         showScores = state.showMatchScores,
+                        onOpenHelp = { onOpenHelp(HELP_SEARCHING_WELL_ID) },
                     )
                 }
             }
@@ -409,6 +412,7 @@ private fun PartialAccessEmptyState(
     videoAware: Boolean,
     onAddPhotos: () -> Unit,
     onAllowAll: () -> Unit,
+    onOpenHelp: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -431,6 +435,9 @@ private fun PartialAccessEmptyState(
             TextButton(onClick = onAllowAll) {
                 Text(stringResource(R.string.partial_zero_allow_all))
             }
+        }
+        TextButton(onClick = onOpenHelp) {
+            Text(stringResource(R.string.help_search_tips))
         }
     }
 }
@@ -852,6 +859,7 @@ private fun ResultsContent(
     onAddPhotos: () -> Unit,
     onAllowAll: () -> Unit,
     showScores: Boolean,
+    onOpenHelp: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
     // Slice 9.1: the applied generation changes only when a new result set is in the lists
@@ -893,14 +901,21 @@ private fun ResultsContent(
                     videoAware = state.indexVideos,
                     onAddPhotos = onAddPhotos,
                     onAllowAll = onAllowAll,
+                    onOpenHelp = onOpenHelp,
                 )
             }
 
             state.searched && state.allItems.isEmpty() -> {
-                CenteredMessage(
-                    stringResource(
-                        if (state.indexVideos) R.string.search_results_empty_videos else R.string.search_results_empty,
-                    ),
+                EmptyState(
+                    text =
+                        stringResource(
+                            if (state.indexVideos) {
+                                R.string.search_results_empty_videos
+                            } else {
+                                R.string.search_results_empty
+                            },
+                        ),
+                    onOpenHelp = onOpenHelp,
                 )
             }
 
@@ -1145,6 +1160,23 @@ private fun SectionHeader(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
+}
+
+@Composable
+private fun EmptyState(
+    text: String,
+    onOpenHelp: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = onOpenHelp) {
+            Text(stringResource(R.string.help_search_tips))
+        }
+    }
 }
 
 @Composable

@@ -54,6 +54,8 @@ Masters (source of truth, not edited or regenerated): `docs/brand/hanin-mark.svg
 
 ## 14.2 — Help
 
+**Status:** implemented in this patch.
+
 - A standalone Help screen reachable from **Settings → Help** and a **Help** link on About.
 - A contextual **"Not finding it? Search tips"** link in the search-results empty state and below weak results. The app has no distinct "weak" state (only the "Less relevant" divider), so this version places it only in the empty state. It opens Help scrolled to **"Searching well"**.
 - Static, offline, no WebView. Expandable cards, all collapsed except the first; the deep link expands its target.

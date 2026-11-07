@@ -362,6 +362,15 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 2. A failure row whose item is no longer in the catalog is not a row.
 3. The Home skipped count (`skippedMediaCount`, fed to the banner) equals the number of rows the Skipped screen builds from the same failure log and catalog.
 
+### Help (`:app`, slice 14.2)
+
+**U-HELP: `helpInitialState`**
+1. No deep link: only the first section (`What Hanin does`) is expanded; scroll target 0.
+2. `searching-well`: the first section and `Searching well` are expanded; scroll target 1.
+3. Deep link to the first section: same as the default.
+4. Unknown ID: same as the default (first only, target 0).
+5. Section IDs are stable and unique; a link to the last section expands it and targets its index.
+
 ### Download (slice 8)
 
 **U-DL: download decisions** (logic extracted to a pure function of part size, response code and headers)
@@ -633,6 +642,7 @@ Eval set format (in `Android/data/io.github.aymanmh.hanin.benchmark/files/eval/`
 | D-35 | 14.1 | **Notification icon**: start an indexing run and inspect the status bar and the notification shade | The Hanin small icon (bowl and dot, no halo) appears white/tinted in both; it is not clipped and not the old thumbnail icon |
 | D-36 | 14.1 | **Splash**: cold-start the release build from a killed state | The mark appears on `#1F2133`, centred and inside the mask/safe area; no white flash |
 | D-37 | 14.1 | **About and onboarding header**: open About from Settings and restart onboarding from the dev tools; repeat in light and dark mode and at the largest system font | Both show the mark, "Hanin" and the subtitle in the app's normal typeface; text wraps and nothing is clipped in either theme |
+| D-38 | 14.2 | **Help**: open Help from Settings, from the Help link on About, and from "Not finding it? Search tips" in an empty search result. Check the deep link, collapsing/expanding every card, and the long text in dark mode at the largest system font. | The screen opens from all three entry points; only the first card starts expanded; the Search tips link opens Help with "Searching well" expanded and visible at the top; every card expands and collapses; text wraps without clipping in dark mode and at the largest font |
 
 Re-runs with videos on (rev. 4.0): D-7, D-8b, D-8c and D-18 after slice 11 (**all passed 2026-11-04**). Slice 13's device set — D-3 re-run (10k photos plus 12k frames), D-10, D-11, D-14, D-15, D-18, D-24 and D-25 — **all passed 2026-11-05**. The fixes in patches 13.1–13.3 need the short re-check list in the slice report (B1–B7, D-26, D-27); patches 13.4–13.5 add D-28–D-33 and extend D-12/D-18. Patch 13.6 extends D-28 for split-screen deletions while Home, a search or the Viewer is visible.
 

@@ -51,7 +51,10 @@ import io.github.aymanmh.semanticphotosearch.app.about.AboutViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(
+    onBack: () -> Unit,
+    onOpenHelp: () -> Unit,
+) {
     val viewModel: AboutViewModel = hiltViewModel()
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
@@ -131,6 +134,9 @@ fun AboutScreen(onBack: () -> Unit) {
             }
             TextButton(onClick = { openUrl(context, githubUrl) }) {
                 Text(stringResource(R.string.about_source))
+            }
+            TextButton(onClick = onOpenHelp) {
+                Text(stringResource(R.string.help_title))
             }
 
             HorizontalDivider()
