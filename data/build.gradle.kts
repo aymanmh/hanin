@@ -13,7 +13,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.aymanmh.semanticphotosearch.data"
+    namespace = "io.github.aymanmh.hanin.data"
     compileSdk {
         version = release(37)
     }

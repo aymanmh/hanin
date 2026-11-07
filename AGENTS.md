@@ -4,7 +4,7 @@ Rules for any coding agent working in this repository. Read this file first, eve
 
 ## The project
 
-**Hanin**: on-device semantic photo and video search for Android. The user types a description, the app finds matching photos and videos using EmbeddingGemma 2 embeddings computed on the phone with LiteRT-LM. No accounts, no cloud, GPL-3.0. v1 ships with photos and videos (phase 2, slices 10–13). The Kotlin package and namespace stay `io.github.aymanmh.semanticphotosearch`; the application ID is `io.github.aymanmh.hanin` (renamed in slice 14).
+**Hanin**: on-device semantic photo and video search for Android. The user types a description, the app finds matching photos and videos using EmbeddingGemma 2 embeddings computed on the phone with LiteRT-LM. No accounts, no cloud, GPL-3.0. v1 ships with photos and videos (phase 2, slices 10–13). The Kotlin package and namespace are `io.github.aymanmh.hanin`; the application ID is the same (both renamed in slice 14; the package moved in 14.5.4).
 
 ## Documents (in `docs/`)
 

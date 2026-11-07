@@ -73,7 +73,7 @@ val versionNameOverride = providers.gradleProperty("sps.versionName")
 val versionCodeOverride = providers.gradleProperty("sps.versionCode")
 
 android {
-    namespace = "io.github.aymanmh.semanticphotosearch"
+    namespace = "io.github.aymanmh.hanin"
     compileSdk {
         version = release(37)
     }

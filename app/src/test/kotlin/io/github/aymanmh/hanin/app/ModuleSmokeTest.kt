@@ -1,0 +1,16 @@
+/*
+ * Hanin
+ * Copyright (C) 2026 aymanmh
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.aymanmh.hanin.app
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModuleSmokeTest {
+    @Test
+    fun moduleIsSetUp() {
+        assertTrue(true)
+    }
+}

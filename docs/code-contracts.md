@@ -2,6 +2,8 @@
 
 Kotlin signatures, the Room schema and the DataStore keys for phases 1 and 2 (photos and videos). A coding LLM implements **against these**; changing a signature is a spec change, not an implementation detail. Runtime behaviour (state machines, MediaStore, download, manifest) is in `runtime-behaviour.md`. Written 2026-10-22 from `spec.md`, `toolchain-versions.md` and the benchmark app's `LiteRtRuntime.kt` / `EmbeddingRuntime.kt`.
 
+> **Rev. 5.1 (2026-11-07, slice 14.5.4):** the Kotlin package root moves to `io.github.aymanmh.hanin`; signatures, the Room schema and the DataStore keys are unchanged. The three WorkManager Worker classes keep their old packages so persisted work specs still resolve.
+>
 > **Rev. 2 (2026-10-22, after slice 1):** added `Clock` and the port interfaces of §1.5a; use cases are implemented in `:domain`; revised use-case constructors; `IndexProgress.abort`; `EmbedderFactory.descriptorFor`; `ModelEngine.unload`; `VectorIndex.get`/`indexedVolumes`; `IndexDiff` `rebuiltVolumes`; ETA in active time; query extension stripping; year boundaries; three new DataStore keys.
 >
 > **Rev. 2.1 (2026-10-22, slice-1 follow-up review):** ETA rule order made explicit (§1.8); `queryWithoutYear` strips the separators around the year (§1.8); `indexedFraction` written as float division (§1.9); new `ImageDecodeException` and an exact failure classification for `RunIndexing` (§1.5, §1.9).
@@ -82,7 +84,7 @@ The preprocessor is also where an unreadable file fails: decode failure counts a
 
 ## 1. `:domain` (pure Kotlin, no Android)
 
-Package root: `io.github.aymanmh.semanticphotosearch.domain`. Dependencies: `kotlinx-coroutines-core`, `javax.inject` (via `hilt-core`).
+Package root: `io.github.aymanmh.hanin.domain`. Dependencies: `kotlinx-coroutines-core`, `javax.inject` (via `hilt-core`).
 
 ### 1.1 Basic types
 

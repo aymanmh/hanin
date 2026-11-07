@@ -10,7 +10,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.aymanmh.semanticphotosearch.embedding.litert"
+    namespace = "io.github.aymanmh.hanin.embedding.litert"
     compileSdk {
         version = release(37)
     }

@@ -48,5 +48,5 @@ Suggested screenshots: (1) a natural-language query with results, (2) a second q
 If Google Play ever comes back: app icon 512 x 512 px 32-bit PNG with alpha, max 1024 KB; feature graphic 1024 x 500 px JPEG or 24-bit PNG without alpha; phone screenshots 9:16, min 1080 x 1920 px, 2 to 8 each, JPEG or 24-bit PNG without alpha, each side 320 to 3840 px with the long side at most twice the short side. For F-Droid or IzzyOnDroid, reuse the same files in that project's metadata format (not checked).
 
 ## 6. Open items
-1. ~~Make the project documents agree on the name and application ID.~~ Done in slice 14.1: the docs use "Hanin" and `io.github.aymanmh.hanin` (the Kotlin package stays `io.github.aymanmh.semanticphotosearch`).
+1. ~~Make the project documents agree on the name and application ID.~~ Done in slice 14.1: the docs use "Hanin" and `io.github.aymanmh.hanin` (the Kotlin package stayed `io.github.aymanmh.semanticphotosearch`; it moved to `io.github.aymanmh.hanin` in 14.5.4).
 2. ~~Rename the release asset.~~ Done in slice 14.3: the script writes `dist/hanin.apk` and `dist/hanin.apk.sha256`.
