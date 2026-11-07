@@ -171,113 +171,138 @@ fun SettingsScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_media_access)) },
-                supportingContent = {
-                    Text(
-                        photoAccessSubtitle(
-                            subtitle = surfaces.settingsSubtitle,
-                            selectedPhotoCount = state.selectedPhotoCount,
-                            videoAware = state.settings.indexVideos,
-                        ),
-                    )
-                },
-                modifier = Modifier.clickable { photoAccessOpen = true },
-            )
-            HorizontalDivider()
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_excluded_folders)) },
-                supportingContent = { Text(excludedFoldersSummary(state)) },
-                modifier = Modifier.clickable(onClick = onOpenExcludedFolders),
-            )
-            HorizontalDivider()
-
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_search_history)) },
-                supportingContent = { Text(stringResource(R.string.settings_search_history_toggle)) },
-                trailingContent = {
-                    Switch(
-                        checked = state.settings.historyEnabled,
-                        onCheckedChange = viewModel::setHistoryEnabled,
-                    )
-                },
-            )
-            TextButton(
-                onClick = viewModel::clearHistory,
-                enabled = state.recentSearches.isNotEmpty(),
-                modifier = Modifier.padding(horizontal = 16.dp),
-            ) {
-                Text(stringResource(R.string.settings_search_history_clear))
-            }
-            HorizontalDivider()
-
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_videos)) },
-                supportingContent = {
-                    Text(
-                        stringResource(
-                            if (state.settings.indexVideos) {
-                                R.string.settings_videos_body_on
-                            } else {
-                                R.string.settings_videos_body_off
-                            },
-                        ),
-                    )
-                },
-                trailingContent = {
-                    Switch(
-                        checked = state.settings.indexVideos,
-                        enabled = !state.busy,
-                        onCheckedChange = { enabled ->
-                            if (enabled) confirmVideosOn = true else confirmVideosOff = true
+            SettingsGroup(
+                rows =
+                    listOf(
+                        {
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.settings_media_access)) },
+                                supportingContent = {
+                                    Text(
+                                        photoAccessSubtitle(
+                                            subtitle = surfaces.settingsSubtitle,
+                                            selectedPhotoCount = state.selectedPhotoCount,
+                                            videoAware = state.settings.indexVideos,
+                                        ),
+                                    )
+                                },
+                                modifier = Modifier.clickable { photoAccessOpen = true },
+                            )
                         },
-                    )
-                },
+                        {
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.settings_excluded_folders)) },
+                                supportingContent = { Text(excludedFoldersSummary(state)) },
+                                modifier = Modifier.clickable(onClick = onOpenExcludedFolders),
+                            )
+                        },
+                        {
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.settings_search_history)) },
+                                supportingContent = { Text(stringResource(R.string.settings_search_history_toggle)) },
+                                trailingContent = {
+                                    Switch(
+                                        checked = state.settings.historyEnabled,
+                                        onCheckedChange = viewModel::setHistoryEnabled,
+                                    )
+                                },
+                            )
+                            TextButton(
+                                onClick = viewModel::clearHistory,
+                                enabled = state.recentSearches.isNotEmpty(),
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            ) {
+                                Text(stringResource(R.string.settings_search_history_clear))
+                            }
+                        },
+                        {
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.settings_videos)) },
+                                supportingContent = {
+                                    Text(
+                                        stringResource(
+                                            if (state.settings.indexVideos) {
+                                                R.string.settings_videos_body_on
+                                            } else {
+                                                R.string.settings_videos_body_off
+                                            },
+                                        ),
+                                    )
+                                },
+                                trailingContent = {
+                                    Switch(
+                                        checked = state.settings.indexVideos,
+                                        enabled = !state.busy,
+                                        onCheckedChange = { enabled ->
+                                            if (enabled) confirmVideosOn = true else confirmVideosOff = true
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                        {
+                            SettingsSection(title = stringResource(R.string.settings_storage)) {
+                                Text(
+                                    stringResource(R.string.settings_storage_model, state.modelSizeBytes / MEGABYTE),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    stringResource(
+                                        R.string.settings_storage_database,
+                                        state.databaseSizeBytes / MEGABYTE,
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                if (state.settings.indexVideos) {
+                                    Text(
+                                        stringResource(
+                                            R.string.settings_storage_videos,
+                                            state.videoCount,
+                                            state.frameCount,
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        },
+                        {
+                            SettingsSection(title = stringResource(R.string.settings_retry_skipped)) {
+                                OutlinedButton(onClick = viewModel::retrySkipped, enabled = !state.busy) {
+                                    Text(stringResource(R.string.settings_retry_skipped))
+                                }
+                            }
+                        },
+                    ),
             )
-            HorizontalDivider()
-
-            SettingsSection(title = stringResource(R.string.settings_storage)) {
-                Text(
-                    stringResource(R.string.settings_storage_model, state.modelSizeBytes / MEGABYTE),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    stringResource(R.string.settings_storage_database, state.databaseSizeBytes / MEGABYTE),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (state.settings.indexVideos) {
-                    Text(
-                        stringResource(R.string.settings_storage_videos, state.videoCount, state.frameCount),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            HorizontalDivider()
-
-            SettingsSection(title = stringResource(R.string.settings_retry_skipped)) {
-                OutlinedButton(onClick = viewModel::retrySkipped, enabled = !state.busy) {
-                    Text(stringResource(R.string.settings_retry_skipped))
-                }
-            }
-            HorizontalDivider()
-
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_advanced)) },
-                supportingContent = { Text(stringResource(R.string.settings_advanced_body)) },
-                modifier = Modifier.clickable(onClick = onOpenAdvanced),
+            SettingsGroup(
+                rows =
+                    buildList {
+                        add({
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.settings_advanced)) },
+                                supportingContent = { Text(stringResource(R.string.settings_advanced_body)) },
+                                modifier = Modifier.clickable(onClick = onOpenAdvanced),
+                            )
+                        })
+                        add({
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.help_title)) },
+                                modifier = Modifier.clickable(onClick = onOpenHelp),
+                            )
+                        })
+                        add({
+                            ListItem(
+                                headlineContent = { Text(stringResource(R.string.settings_about)) },
+                                modifier = Modifier.clickable(onClick = onOpenAbout),
+                            )
+                        })
+                        if (developerOptions.isAvailable) {
+                            add({ developerOptions.DeveloperEntry(onOpen = onOpenDeveloperOptions) })
+                        }
+                    },
             )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.help_title)) },
-                modifier = Modifier.clickable(onClick = onOpenHelp),
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_about)) },
-                modifier = Modifier.clickable(onClick = onOpenAbout),
-            )
-            if (developerOptions.isAvailable) {
-                developerOptions.DeveloperEntry(onOpen = onOpenDeveloperOptions)
-            }
         }
     }
 
@@ -424,6 +449,26 @@ private fun SettingsSection(
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         content()
+    }
+}
+
+/**
+ * Renders one group of Settings rows. Dividers are inserted between adjacent rows only, so every
+ * row is treated the same way and a new row cannot be added without its divider. The group has no
+ * leading or trailing divider; callers separate groups with layout spacing.
+ */
+@Composable
+private fun SettingsGroup(
+    modifier: Modifier = Modifier,
+    rows: List<@Composable () -> Unit>,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        rows.forEachIndexed { index, row ->
+            row()
+            if (index != rows.lastIndex) {
+                HorizontalDivider()
+            }
+        }
     }
 }
 

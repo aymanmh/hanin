@@ -1,5 +1,7 @@
 # Slice 14: Hanin rebrand, Help and release 1.0.0
 
+**Rev. 3 (2026-11-07). Status: Closed.** Patch 14.4 reopened the slice briefly for the Settings layout fix (two groups, dividers only between rows within a group) and closed it again.
+
 **Rev. 2 (2026-11-07). Status: Closed.** Rev. 1 was the plan; this revision records what landed. One commit per patch, in order; `./gradlew check`, `:app:compileBenchmarkKotlin` and `:app:compileReleaseKotlin` must pass before each commit.
 
 **Prerequisites:** slices 0–13 (including 1a and 9). Distribution is a sideloaded GitHub-release APK tracked by Obtainium. There is no Play Store listing, so `asset-export-list.md` §3 (Play listing) and §4 (social preview) are out of scope. Historical slice docs keep their content.
@@ -111,10 +113,10 @@ The full text is the prompt's "Help copy" block, verbatim in `app/src/main/res/v
 
 ## Done when
 
-- [ ] All three patches are committed, one commit each.
+- [ ] All four patches (14.1–14.4) are committed, one commit each.
 - [ ] `./gradlew check`, `:app:compileBenchmarkKotlin`, `:app:compileReleaseKotlin` pass before every commit.
 - [ ] The report lists commit hashes, changes by module, test IDs, command results, the full string/rename list, `applicationId` handling, network audit, backup rules before/after, lint findings, the same-source pending decision, the documents note and verdict, release commands and device checks.
-- [ ] Slice doc marked Closed (Rev. 2) with the closing notes.
+- [ ] Slice doc marked Closed (Rev. 3) with the closing notes.
 
 ---
 
@@ -127,6 +129,7 @@ The full text is the prompt's "Help copy" block, verbatim in `app/src/main/res/v
 | 14.1 | `433b0d2` | Hanin name, subtitle, icon set, `applicationId`, docs and scripts |
 | 14.2 | `b168756` | Offline Help screen, U-HELP, Settings/About entries, search empty-state deep link |
 | 14.3 | the commit that adds this note | Pending clamp test, model-install hash guard, network/backup audit, Security lint, documents note, release 1.0.0 docs and asset name |
+| 14.4 | the commit that adds this Rev. 3 note | Settings rows grouped through one helper; dividers within groups only; 12 dp group gap; D-40 |
 
 ### String and rename audit (14.1)
 
@@ -184,6 +187,10 @@ The masters were found at `docs/hanin-mark.svg` and `docs/hanin-mark-mono.svg`, 
 - Verified locally with `:app:assembleRelease -Psps.versionName=1.0.0 -Psps.versionCode=10000`: one signed APK; `apksigner verify` shows the release certificate; `aapt2 dump badging` shows `io.github.aymanmh.hanin`, versionCode 10000, versionName 1.0.0 and label Hanin; the release resources contain no `devtools_*` strings and 22 `help_*` strings.
 - Asset: `dist/hanin.apk` + `hanin.apk.sha256` (stable). Steps in `docs/release.md`. **The tag and GitHub release were not created.**
 
+### Settings layout (14.4)
+
+All Settings rows now render through one `SettingsGroup` helper: it inserts a divider between adjacent rows only, so there is none above the first row or below the last row of a group. The preference rows (media access, excluded folders, search history + clear, videos, storage, retry skipped) form group 1; Advanced, Help and About (plus the debug-only Developer entry) form group 2. The two groups are separated by 12 dp, the app's existing vertical section spacing. Row content, order, padding, icons, text and navigation are unchanged; no strings or dependencies were added.
+
 ### Device checks for the human
 
-D-34 launcher masks/themed icon, D-35 notification icon, D-36 splash, D-37 About/onboarding header in light/dark, D-38 Help from three entries + deep link + largest font/dark mode, D-39 install `dist/hanin.apk` over the previous release (1.0.0 / 10000, label Hanin, no dev tools). Details and pass criteria are in `docs/test-plan.md`.
+D-34 launcher masks/themed icon, D-35 notification icon, D-36 splash, D-37 About/onboarding header in light/dark, D-38 Help from three entries + deep link + largest font/dark mode, D-39 fresh `adb install dist/hanin.apk` (1.0.0 / 10000, label Hanin, no dev tools or score overlay), D-40 Settings dividers/group gap in light/dark at the largest font. Details and pass criteria are in `docs/test-plan.md`.

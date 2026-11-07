@@ -83,7 +83,8 @@ Check that `package: name='io.github.aymanmh.hanin' versionCode='10000' versionN
 
 ## After the release
 
-- Install `dist/hanin.apk` on the S22 over the previous release (`adb install -r`); it must update
-  in place.
+- Fresh-install `dist/hanin.apk` on the S22 (`adb install dist/hanin.apk`); there are no existing
+  users and the applicationId changed, so an in-place upgrade over a previous release is not
+  meaningful.
 - Confirm About shows Version 1.0.0 (10000) and the launcher label is Hanin.
 - Record the release result in the slice/report; do not move the tag.
