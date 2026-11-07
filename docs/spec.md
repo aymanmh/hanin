@@ -244,7 +244,7 @@ Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_
 ### 4.9 Help
 - A standalone, static, offline screen (no WebView) reached from **Settings → Help**, a **Help** link on About, and the search-results empty state's **"Not finding it? Search tips"**.
 - Nine expandable cards in the prompt's order; all start collapsed except **What Hanin does**. A deep link expands its target as well and scrolls to it. The search empty state deep-links **Searching well**.
-- Copy lives verbatim in `app/src/main/res/values/strings.xml` (`help_*`). The settings labels it references are the actual UI labels: Media access, Search videos, Advanced, Clear index; "Retry" and "Skipped" are conceptual references to **Retry skipped items** and **Skipped items** (reported, copy unchanged).
+- Copy lives verbatim in `app/src/main/res/values/strings.xml` (`help_*`). The settings labels it references are the actual UI labels: Media access, Search videos, Advanced, Clear index, **Retry skipped items** and **Skipped items**.
 - There is no distinct "weak results" state in this version (only the "Less relevant" divider), so the contextual link appears only in the empty state.
 
 ---
