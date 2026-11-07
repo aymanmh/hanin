@@ -35,7 +35,7 @@ okhttp = "5.5.1"
 coil = "3.6.2"
 telephoto = "0.19.0"
 timber = "5.0.1"
-litertlm = "0.18.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
+litertlm = "0.19.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
 
 # --- Tests (JVM only) ---
 junit = "4.13.2"

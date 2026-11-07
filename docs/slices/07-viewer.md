@@ -128,7 +128,7 @@ object ViewerPaging {
 | Model | `metadata.modelId` + `metadata.quantization` | e.g. `embeddinggemma-2-text-vision-440m (bundle-92dcbea10889)` |
 | Token budget | `metadata.visionTokens` | e.g. `70` |
 | Backend | `VectorIndex.get(id).backend` | `GPU` / `CPU` |
-| Runtime | `descriptorFor(settings.visionTokens).runtimeVersion` | e.g. `LiteRT-LM 0.18.1`, labelled as the runtime in use |
+| Runtime | `descriptorFor(settings.visionTokens).runtimeVersion` | e.g. `LiteRT-LM 0.19.1`, labelled as the runtime in use |
 
 - Photo not indexed yet: the index rows are replaced by one line "Not indexed yet".
 - No index metadata (fresh install, never indexed): the same single line.

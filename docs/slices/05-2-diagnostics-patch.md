@@ -48,6 +48,6 @@ U-DIAG 1–4 (pure parts). `./gradlew check` and the existing U-RUN, U-COORD, U-
 
 ## Decision rules after D-6b (for the human, not the agent)
 - `readMs` ≳ 150 ms: decoding real photos dominates. Try a 768 px or 512 px long side (change the pure sizing helper only), re-run E-1 and compare against `spec.md` A.5. Adopt the smaller size only if recall@10 and MRR stay within ~1 point.
-- `embedMs` ≈ 650 ms at thermal 0 while E-1 shows 404 ms: the difference is in the service context (wake lock, process priority, concurrent cache rebuilds) or in 0.18.1 under sustained load. Check cache rebuilds first (rebuild interval is ~20 s in bulk mode), then the foreground-service run state.
+- `embedMs` ≈ 650 ms at thermal 0 while E-1 shows 404 ms: the difference is in the service context (wake lock, process priority, concurrent cache rebuilds) or in 0.19.1 under sustained load. Check cache rebuilds first (rebuild interval is ~20 s in bulk mode), then the foreground-service run state.
 - `upsertMs` more than ~10 ms: look at the batch transaction and the cache rebuild trigger.
 - Record the outcome in `spec.md` §11.6 and the decision log.

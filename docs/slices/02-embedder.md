@@ -10,7 +10,7 @@
 - The benchmark app's `LiteRtRuntime.kt` (the human provides it): **port this; do not re-derive the LiteRT-LM API**
 
 ## Goal
-The app can load EmbeddingGemma 2 on GPU and CPU, embed text and images through the real preprocessor, and prove on the phone that quality and speed match the spike. This is the go/no-go for LiteRT-LM 0.18.1 and 1024 px JPEG input.
+The app can load EmbeddingGemma 2 on GPU and CPU, embed text and images through the real preprocessor, and prove on the phone that quality and speed match the spike. This is the go/no-go for LiteRT-LM 0.19.1 and 1024 px JPEG input.
 
 ## Build
 

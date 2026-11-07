@@ -76,7 +76,7 @@ The spike embedded pre-made PNGs scaled to a 512 px long side. Real photos are 3
 2. Re-encode as **JPEG, quality 90**.
 3. Pass those bytes as `EncodedImage` to `Embedder.embedImage`.
 
-The engine resizes to its own vision input, so 1024 px vs 512 px mainly changes decode cost and may slightly change quality. **Verification (part of the 0.18.1 quick check):** on the 200-photo eval set, compare recall@10, MRR and ms/image against the spike's numbers. Recall or MRR more than ~1 point lower, or a clearly slower embed, means revisiting the size or format (PNG vs JPEG).
+The engine resizes to its own vision input, so 1024 px vs 512 px mainly changes decode cost and may slightly change quality. **Verification (part of the 0.19.1 quick check):** on the 200-photo eval set, compare recall@10, MRR and ms/image against the spike's numbers. Recall or MRR more than ~1 point lower, or a clearly slower embed, means revisiting the size or format (PNG vs JPEG).
 
 The preprocessor is also where an unreadable file fails: decode failure counts as an indexing attempt (§3.3 `index_failure`).
 
@@ -143,7 +143,7 @@ data class Folder(val bucketId: Long, val name: String, val photoCount: Int, val
 data class EmbedderDescriptor(
     val modelId: String,             // "embeddinggemma-2-text-vision-440m"
     val runtime: String,             // "litert-lm"
-    val runtimeVersion: String,      // "0.18.1"
+    val runtimeVersion: String,      // "0.19.1"
     val quantization: String,        // "bundle-" + first 12 hex chars of ModelArtifact.SHA256; changes whenever the model file changes
     val visionTokens: Int,           // 70 or 140
     val dims: Int,                   // 768

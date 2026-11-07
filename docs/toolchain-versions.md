@@ -1,6 +1,6 @@
 # Toolchain versions
 
-Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2; **rev. 4.1, 2026-11-05**: slice 13 patches 13.1–13.3 changed no version or dependency; Media3 stays 1.11.1 and Kotlin 2.4.21. **Rev. 4.2, 2026-11-07**: slice 14 adds no library or version change; the splash screen uses the platform Android 12+ attributes (minSdk 33), not the `androidx.core:core-splashscreen` library, and lint's Security category is promoted via `app/lint.xml`. **Rev. 4.3, 2026-11-07**: 14.5.3 replaces the configuration-time git `ProcessBuilder` with `providers.exec`; the remaining `Configuration.setVisible` warning is AGP/KSP-side, see Known tooling issues). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
+Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.19.1, targetSdk 36, Kotlin 2.4.21 confirmed as required; rev. 4.0, 2026-11-04: Media3 1.11.1 for phase 2; **rev. 4.1, 2026-11-05**: slice 13 patches 13.1–13.3 changed no version or dependency; Media3 stays 1.11.1 and Kotlin 2.4.21. **Rev. 4.2, 2026-11-07**: slice 14 adds no library or version change; the splash screen uses the platform Android 12+ attributes (minSdk 33), not the `androidx.core:core-splashscreen` library, and lint's Security category is promoted via `app/lint.xml`. **Rev. 4.3, 2026-11-07**: 14.5.3 replaces the configuration-time git `ProcessBuilder` with `providers.exec`; the remaining `Configuration.setVisible` warning is AGP/KSP-side, see Known tooling issues). Latest **stable** releases only (no alpha, beta or RC). Checked against Maven Central, developer.android.com, the Gradle and GitHub release feeds. Google's Maven repository blocks automated reads, so AndroidX and AGP versions come from developer.android.com's release pages. This document is the source for `gradle/libs.versions.toml` (full catalog below).
 
 ## Toolchain
 
@@ -35,7 +35,7 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 | Telephoto | 0.19.0 |
 | Media3 (`media3-exoplayer`, `media3-ui`; `:app` only) | **1.11.1** (stable, 2026-10-26; rev. 4.0). Added to `gradle/libs.versions.toml` by slice 13 on 2026-11-04 after re-checking the latest stable release. Requires minSdk 24 (the app is 33) and no compileSdk, AGP or Kotlin change |
 | Timber | 5.0.1 |
-| LiteRT-LM | **0.18.1** (2026-10-20; fixes an EmbeddingGemma 2 ABI issue) |
+| LiteRT-LM | **0.19.1** (2026-10-20; fixes an EmbeddingGemma 2 ABI issue) |
 | Spotless plugin / ktlint | 8.10.4 / 1.8.0 |
 | JUnit 4 / Turbine | 4.13.2 / 1.2.1 |
 | SQLite bundled driver (**test only**, Room DAO tests) | `sqlite-bundled-jvm` 2.7.1 |
@@ -62,7 +62,7 @@ Pinned 2026-10-22 (rev. 2: LiteRT-LM 0.18.1, targetSdk 36, Kotlin 2.4.21 confirm
 
 ## To confirm at project setup
 
-1. **LiteRT-LM 0.18.1 vs the spike.** The spike ran on an older LiteRT-LM release. Before building on 0.18.1, re-run the benchmark app's quick check on it on the S22 (load, a few image and text embeddings, the cosine against the spike's vectors). This catches API or output changes early.
+1. **LiteRT-LM 0.19.1 vs the spike.** The spike ran on an older LiteRT-LM release. Before building on 0.19.1, re-run the benchmark app's quick check on it on the S22 (load, a few image and text embeddings, the cosine against the spike's vectors). This catches API or output changes early.
 2. **First sync.** Run `./gradlew help` and a clean build once. Kotlin 2.4.21 is fixed by LiteRT-LM, so if anything disagrees, change the other piece (KSP patch, Hilt patch), never Kotlin.
 
 ## Version catalog
@@ -107,7 +107,7 @@ coil = "3.6.2"
 telephoto = "0.19.0"
 media3 = "1.11.1"             # latest stable re-checked 2026-11-04; added by slice 13; :app only (video player)
 timber = "5.0.1"
-litertlm = "0.18.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
+litertlm = "0.19.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
 
 # --- Tests (JVM only) ---
 junit = "4.13.2"

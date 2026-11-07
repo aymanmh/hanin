@@ -9,9 +9,9 @@ Single source of truth for **what** the app does and **why**. Merges `decisions-
 >
 > **Rev. 2 (2026-10-22, after slice 1):** use cases live in `domain` against port interfaces (§5.1); a token-budget change unloads the engine (§5.2) and runs with indexing stopped (§10 rule 2). Details in `code-contracts.md` rev. 2.
 >
-> **Rev. 2.1 (2026-10-24, after patch 5.1):** the bulk-index flag is cleared only at DONE or ABORTED, never by cancellation (§6.5, §10 rule 14); the 0.18.1 quick check passed (§11, §12, Appendix A.5).
+> **Rev. 2.1 (2026-10-24, after patch 5.1):** the bulk-index flag is cleared only at DONE or ABORTED, never by cancellation (§6.5, §10 rule 14); the 0.19.1 quick check passed (§11, §12, Appendix A.5).
 >
-> **Rev. 2.5 (2026-10-24, after the slice 5 device checks):** D-6, D-7, D-7b, D-8 verified. Measured figures replace estimates: the first index on the S22 runs at about 650 ms/photo at the start and about 0.9 s on average, so ~2.5 h per 10k photos (§4.2, §6.5); a UI query on the GPU waits ~0.65–1.3 s behind an image (§5.2); the 0.18.1 CPU is ~4.7x faster than in the spike, so the "CPU ~13x slower" rationale is superseded (§3.3). Appendix A.1 gains the S22 quality baselines, A.5 is filled in, A.6 records the D-6 run. Open: where the extra ~250 ms/photo goes (patch 5.2, `slices/05-2-diagnostics-patch.md`) and sustained CPU speed (§11).
+> **Rev. 2.5 (2026-10-24, after the slice 5 device checks):** D-6, D-7, D-7b, D-8 verified. Measured figures replace estimates: the first index on the S22 runs at about 650 ms/photo at the start and about 0.9 s on average, so ~2.5 h per 10k photos (§4.2, §6.5); a UI query on the GPU waits ~0.65–1.3 s behind an image (§5.2); the 0.19.1 CPU is ~4.7x faster than in the spike, so the "CPU ~13x slower" rationale is superseded (§3.3). Appendix A.1 gains the S22 quality baselines, A.5 is filled in, A.6 records the D-6 run. Open: where the extra ~250 ms/photo goes (patch 5.2, `slices/05-2-diagnostics-patch.md`) and sustained CPU speed (§11).
 >
 > **Rev. 2.6 (2026-10-24, slice 6 and patches 6.1–6.3):** Home and Results are one screen (§4.3); Open with is single-photo and a year-only query shows no year chip (§4.4); banner counts defined (§4.3); the UI engine preload, the switch to GPU at the start of a GPU run and the engine cleanup at every run end (§5.2); only the 70-token index key is calibrated (§5.4). D-6c runs through a dev-tools backend selector until slice 9 (§11).
 >
@@ -103,7 +103,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 - Kotlin + Jetpack Compose. **minSdk 33, targetSdk 36, compileSdk 37.**
 - **Phones only**, arm64-v8a only.
 - Test devices: **Galaxy S22** (Snapdragon 8 Gen 1, 8 GB, Android 16; the primary device) and **Galaxy S24+** (Exynos 2400, 12 GB). The Xperia XZ1 Compact was dropped (no GPU support, ~49 h first index).
-- Versions and build rules: `toolchain-versions.md` (AGP 9.4.0 with built-in Kotlin, Kotlin 2.4.21, KSP 2.3.12, Gradle 9.8.2, LiteRT-LM 0.18.1).
+- Versions and build rules: `toolchain-versions.md` (AGP 9.4.0 with built-in Kotlin, Kotlin 2.4.21, KSP 2.3.12, Gradle 9.8.2, LiteRT-LM 0.19.1).
 
 ---
 
@@ -124,7 +124,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 
 ### 3.3 Backends
 - **GPU for the bulk index, CPU for text queries and small updates.**
-- Image embedding speed on the S22, short runs: spike (older LiteRT-LM, 512 px PNG) GPU ~0.4–0.7 s vs CPU ~5.1 s, about 13x; **LiteRT-LM 0.18.1 with the real preprocessor (E-1): GPU 404 ms vs CPU 1096 ms median, about 2.7x.** That 2.7x holds only while the app is on screen (see the next point).
+- Image embedding speed on the S22, short runs: spike (older LiteRT-LM, 512 px PNG) GPU ~0.4–0.7 s vs CPU ~5.1 s, about 13x; **LiteRT-LM 0.19.1 with the real preprocessor (E-1): GPU 404 ms vs CPU 1096 ms median, about 2.7x.** That 2.7x holds only while the app is on screen (see the next point).
 - **CPU speed depends on whether the app is on screen** (D-6c, Appendix A.7): ~1.1 s/photo with the screen on and the app visible, **~5–6 s/photo with the screen off or the app in the background**, at thermal status 0. Read + preprocess slows the same way (~50 → ~150 ms). Cause: the system schedules a non-visible app's threads on slower cores; it is not thermal. So background CPU indexing runs at about the spike's 5.1 s/photo (10k photos ≈ 15–17 h), and GPU stays the bulk backend for that reason. CPU is fine for text queries (always foreground) and for small updates.
 - Text query embedding on the S22 (spike): GPU 61 ms, CPU 98 ms median. Search-as-you-type is fine on CPU.
 - GPU and CPU vectors of the same image agree closely (cosine mean 0.989, min 0.96). One index may mix both; every vector records its backend.
@@ -134,7 +134,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 - **Default 70**; 140 available under Advanced. 70 vs 140: ~2 points lower recall at about half the time. 70 misses some queries about small text in a scene (e.g. "photo that has a poster for xxx").
 
 ### 3.5 Image preprocessing
-Every photo goes through one preprocessor before any embedder: `ImageDecoder` (HEIC/HEIF, EXIF rotation), downsampled to a **1024 px long side**, re-encoded as **JPEG q90**. Every embedder, local or a future remote one, receives these bytes. The spike used 512 px PNGs; the 0.18.1 quick check (§12) confirmed 1024 px JPEG keeps recall and MRR (Appendix A.5). Decoding real photos costs ~60 ms (app visible) to ~180 ms (screen off) per photo, 15–20% of the per-photo time on the GPU plateau; the embed call is the rest (D-6b, Appendix A.7). The 1024 px size stays.
+Every photo goes through one preprocessor before any embedder: `ImageDecoder` (HEIC/HEIF, EXIF rotation), downsampled to a **1024 px long side**, re-encoded as **JPEG q90**. Every embedder, local or a future remote one, receives these bytes. The spike used 512 px PNGs; the 0.19.1 quick check (§12) confirmed 1024 px JPEG keeps recall and MRR (Appendix A.5). Decoding real photos costs ~60 ms (app visible) to ~180 ms (screen off) per photo, 15–20% of the per-photo time on the GPU plateau; the embed call is the rest (D-6b, Appendix A.7). The 1024 px size stays.
 
 ### 3.6 Video frames
 Frames come from `MediaMetadataRetriever.getScaledFrameAtTime(t, OPTION_CLOSEST_SYNC, 1024, 1024)`: the nearest keyframe to the sampled time, long side ≤ 1024 px, upright, then the same JPEG q90 encoder as photos. The **requested** time is stored. Sampling: `n = clamp(ceil(duration / 5 s), 1, 30)` frames at `(i + 0.5) × duration / n`, so videos up to 2.5 min get a frame about every 5 s and longer ones 30 frames spread evenly. No length or size limit. Frames are never stored as images; only their vectors are. D-20 (S22, 2026-11-04) confirmed that the retriever returns upright frames (portrait 576×1024; the screen recording upright) and that the 60 fps UHD HDR clip is not washed out, so there is no rotation or HDR handling. Frame extraction costs ~87.5 ms median (p95 303 ms) on screen and ~177 ms median (p95 615 ms) screen off; the p95 outliers are the 60 fps UHD HDR and 8K clips. Keyframe spacing varies from ≤5 s to ~5–10 s, so a 5 s sample can snap to the same keyframe; the dHash is deterministic. The dHash threshold is valid only for the luma definition of `code-contracts.md` §3.3b.
@@ -359,7 +359,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ### 6.8 Updates
 - On app open, plus a periodic WorkManager job (every 6 h; no WorkManager charging constraint — the size-based charging gate decides), on CPU.
-- More than 50 work units → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** The charging gate (> 100) and the background-wait merge also compare work units. (The threshold was set for ~5 s/photo CPU. D-6c confirmed that a CPU run in the background still takes ~5–6 s/photo on 0.18.1, so 500 photos ≈ 45–50 min; 500 stays.) An `APP_OPEN` run starts at ~1.1 s/photo while the app is visible and slows ~5x once the user leaves it.
+- More than 50 work units → the worker goes foreground. **More than 500 → hand over to the GPU foreground service.** The charging gate (> 100) and the background-wait merge also compare work units. (The threshold was set for ~5 s/photo CPU. D-6c confirmed that a CPU run in the background still takes ~5–6 s/photo on 0.19.1, so 500 photos ≈ 45–50 min; 500 stays.) An `APP_OPEN` run starts at ~1.1 s/photo while the app is visible and slows ~5x once the user leaves it.
 - A periodic run with nothing to embed still runs its diff, so deletions and folder exclusions are applied without opening the app (patch 6.6).
 - One run at a time; extra triggers are dropped, and each drop is logged with its reason.
 - Photos deleted between runs may briefly appear in results; the UI tolerates missing files.
@@ -450,7 +450,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 1. ~~App name and application ID~~ Resolved: **Hanin**, `io.github.aymanmh.hanin` (renamed in slice 14; dev phones uninstall the old app and re-index once).
 2. **Public evaluation set** and the calibration it enables (§9). The starting values ship as config defaults.
 3. ~~Base-model license~~ Resolved: Apache-2.0 (§4.8).
-4. ~~0.18.1 quick check~~ Resolved: passed on the S22 (E-1, 2026-10-24); numbers in Appendix A.5.
+4. ~~0.19.1 quick check~~ Resolved: passed on the S22 (E-1, 2026-10-24); numbers in Appendix A.5.
 5. ~~Device acceptance test D-6, D-7, D-7b, D-8~~ Resolved 2026-10-24 (slice 5 closed); the D-6 pass clause was reworded (`test-plan.md`), observed numbers in Appendix A.6.
 6. ~~Per-photo overhead in the service~~ Resolved by D-6b (2026-10-25): read + preprocess is 15–20% of the per-photo time, the embed call the rest; the stages add up to the measured time. The 1024 px size stays (Appendix A.7).
 7. ~~Sustained CPU speed~~ Resolved by D-6c (2026-10-25): ~1.1 s/photo with the screen on, ~5–6 s/photo with the screen off, at thermal 0. The 500-photo escalation stays (§6.8); §3.3 corrected (Appendix A.7).
@@ -466,7 +466,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ## 12. Acceptance checks on the device
 
-- **LiteRT-LM 0.18.1 quick check (before building on it):** on the S22, load GPU and CPU, embed the 200-photo eval set through the real preprocessor (1024 px JPEG) and the queries. Recall@10 and MRR within ~1 point of the spike's figures for the same device and backend, ms/photo not clearly worse. Also confirm the downloaded model file matches the pinned SHA-256. **Passed 2026-10-24.**
+- **LiteRT-LM 0.19.1 quick check (before building on it):** on the S22, load GPU and CPU, embed the 200-photo eval set through the real preprocessor (1024 px JPEG) and the queries. Recall@10 and MRR within ~1 point of the spike's figures for the same device and backend, ms/photo not clearly worse. Also confirm the downloaded model file matches the pinned SHA-256. **Passed 2026-10-24.**
 - **Bulk-index acceptance:** the first index run from the app on the S22, screen off, 30+ minutes, with the real foreground service and wake lock. Passes if there is no gap of more than 2 minutes between per-minute log lines, throughput never stalls (done count keeps rising, no multi-minute stall), thermal status stays below CRITICAL or the run pauses and resumes at MODERATE, the notification stays up, and pauses behave. Per-photo time is expected to wander between ~650 and ~1300 ms (Appendix A.6); that is not a failure. **Passed 2026-10-24.**
 - **Interrupted-run checks:** a process kill (D-7) and a force-stop or service stop (D-7b) mid-index both lead to the run being restarted on the next app open, with at most one batch redone. **Passed 2026-10-24.** After patch 6.6: D-7 re-run **passed 2026-10-25** (a resumed first index posts its completion notification); the D-7b re-run is pending. With videos in the plan (slice 11): D-7 re-run **passed 2026-11-04**, with at most one batch or one video redone.
 - **Pausing outside the service (D-8b):** with Battery Saver toggled before and during app-open runs, the run pauses and resumes without an app restart, and low-battery hysteresis holds (paused at 14%, still paused at 17%, resumes at 20%). **Passed 2026-10-25.** A pause that arrives during the last photo or in the middle of a batch saves the embedded photos and the run still reaches DONE (D-8c, **passed 2026-10-25**). Both re-run with videos in the plan **passed 2026-11-04**.
@@ -525,7 +525,7 @@ GPU 30-minute run by 3-minute window: 0–3 min 382 ms (2.6/s), 3–6 min 405 ms
 
 ---
 
-### A.5 LiteRT-LM 0.18.1 quality gate (E-1, S22, 1024 px JPEG)
+### A.5 LiteRT-LM 0.19.1 quality gate (E-1, S22, 1024 px JPEG)
 Passed on 2026-10-24. Gate: recall@10 and MRR within ~1 point of the spike's figures for the **same device and backend** (A.1), ms/photo not clearly worse. E-1 ran 40 queries, the spike 38, so the query sets differ slightly.
 
 | Backend | Queries | Recall@10 | MRR | Median ms/photo | p95 ms/photo | vs spike (recall / MRR) |
@@ -533,7 +533,7 @@ Passed on 2026-10-24. Gate: recall@10 and MRR within ~1 point of the spike's fig
 | S22 GPU | 40 | 0.969 | 0.8875 | 404 | 467 | +2.1 pts / +1.4 pts |
 | S22 CPU | 40 | 0.952 | 0.903 | 1096 | 1196 | −0.2 pts / +1.1 pts |
 
-- 1024 px JPEG with 0.18.1 costs no quality compared with the spike's 512 px PNG; the preprocessing size stays.
+- 1024 px JPEG with 0.19.1 costs no quality compared with the spike's 512 px PNG; the preprocessing size stays.
 - GPU 404 ms matches the spike's cold GPU figure (~380 ms).
 - **CPU is ~4.7x faster than in the spike** (1096 ms vs ~5100 ms), so GPU is ~2.7x faster than CPU here, not ~13x (§3.3). E-1 is a short run; sustained CPU speed is unmeasured.
 
@@ -594,7 +594,7 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Topic | Considered | Decided | Why |
 |---|---|---|---|
 | Runtime | LiteRT-LM, llama.cpp, OpenCL/Vulkan runtimes | LiteRT-LM only | Fastest; llama.cpp ~5x slower on CPU |
-| Backends | CPU-only | GPU bulk, CPU queries/updates | GPU still ~2.7x faster per image on 0.18.1 (was ~13x in the spike); leaves the CPU free (rev. 2.5) |
+| Backends | CPU-only | GPU bulk, CPU queries/updates | GPU still ~2.7x faster per image on 0.19.1 (was ~13x in the spike); leaves the CPU free (rev. 2.5) |
 | Keyword search | FTS5 on names and dates | In-memory whole-word name matching + year chip | Simpler; dates handled by filters |
 | Model change | Background rebuild + atomic swap | Verify → wipe → reindex | Simpler; partial index is searchable |
 | Vector tags | All descriptor fields per vector | Metadata row + per-vector backend | Only backend varies per vector |

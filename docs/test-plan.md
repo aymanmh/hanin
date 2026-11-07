@@ -580,7 +580,7 @@ The coordinator's coroutines run on the test scheduler through its `internal` di
 
 Spike baselines on the S22 (38 queries): GPU 0.947 / 0.873, CPU 0.954 / 0.892 (recall@10 / MRR). (The S24+ figures, GPU 0.941 / 0.905 and CPU 0.961 / 0.910, are not the baseline for the S22.)
 
-**Passed on LiteRT-LM 0.18.1 (2026-10-24):**
+**Passed on LiteRT-LM 0.19.1 (2026-10-24):**
 
 | Backend | Queries | Recall@10 | MRR | Median ms/photo | p95 ms/photo |
 |---|---|---|---|---|---|

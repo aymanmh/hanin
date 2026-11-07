@@ -8,7 +8,7 @@ package io.github.aymanmh.hanin.domain
 data class EmbedderDescriptor(
     val modelId: String, // ModelArtifact.MODEL_ID
     val runtime: String, // "litert-lm"
-    val runtimeVersion: String, // "0.18.1"
+    val runtimeVersion: String, // "0.19.1"
     val quantization: String, // from the model artifact config
     val visionTokens: Int, // 70 or 140
     val dims: Int, // 768
