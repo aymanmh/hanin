@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hanin
-# Copyright (C) 2026 aymanmh
+#
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Create the pinned development signing keystore if it does not exist.

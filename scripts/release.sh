@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hanin
-# Copyright (C) 2026 aymanmh
+#
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Build, verify, tag and publish a release. Stops at the first failure; the tag is created
