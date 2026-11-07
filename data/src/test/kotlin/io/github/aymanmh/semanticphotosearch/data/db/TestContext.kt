@@ -1,5 +1,5 @@
 /*
- * Semantic Photo Search
+ * Hanin
  * Copyright (C) 2026 aymanmh
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -18,7 +18,7 @@ internal class TestContext(
 ) : ContextWrapper(null) {
     override fun getApplicationContext(): Context = this
 
-    override fun getPackageName(): String = "io.github.aymanmh.semanticphotosearch.test"
+    override fun getPackageName(): String = "io.github.aymanmh.hanin.test"
 
     override fun getDatabasePath(name: String): File = File(root, name)
 

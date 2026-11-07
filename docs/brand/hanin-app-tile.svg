@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-labelledby="t">
+  <title id="t">Hanin app tile</title>
+  <defs>
+    <linearGradient id="bowl" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0" stop-color="#F4B266"/>
+      <stop offset="1" stop-color="#E27D8E"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset="0" stop-color="#FFD88A" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#FFD88A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="200" height="200" rx="44" fill="#1F2133"/>
+  <path d="M 40 90 C 40 140 84 154 120 148 C 152 143 168 120 170 86"
+        fill="none" stroke="url(#bowl)" stroke-width="24"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="104" cy="76" r="36" fill="url(#halo)"/>
+  <circle cx="104" cy="76" r="17" fill="#FFE9B8"/>
+</svg>

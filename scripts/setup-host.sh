@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Semantic Photo Search: host setup check for Ubuntu (x86_64).
+# Hanin: host setup check for Ubuntu (x86_64).
 #
 # Checks the base tools the build needs (JDK, Android SDK pieces, a Gradle to
 # bootstrap the wrapper, git, gh, adb access to the phone, environment variables),
@@ -256,7 +256,7 @@ run_checks() {
 
 print_summary() {
   echo
-  echo "${C_B}Semantic Photo Search: host check${C_0}   ${C_DIM}(SDK: $ANDROID_HOME_DIR, rc: $RC_FILE)${C_0}"
+  echo "${C_B}Hanin: host check${C_0}   ${C_DIM}(SDK: $ANDROID_HOME_DIR, rc: $RC_FILE)${C_0}"
   echo
   local r st name found detail tag
   for r in "${ROWS[@]}"; do

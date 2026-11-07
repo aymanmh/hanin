@@ -4,5 +4,11 @@
         <item name="android:windowBackground">@color/window_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- Slice 14.1: Android 12+ platform splash screen. The 108 dp adaptive-icon foreground
+             carries the mark at ≈ 56 dp inside the 66 dp safe zone; the system scales it to the
+             splash icon area. No SplashScreen library is added (minSdk 33). -->
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
     </style>
 </resources>

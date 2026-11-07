@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Semantic Photo Search</string>
+    <string name="app_name">Hanin</string>
+    <string name="app_subtitle">Find photos and videos by describing them</string>
     <string name="settings_title">Settings</string>
     <string name="settings_open_content_description">Open settings</string>
     <string name="back_content_description">Back</string>
@@ -221,7 +222,7 @@
     <string name="viewer_info_opened_at">Opened at</string>
     <string name="viewer_info_frames_indexed">Frames indexed</string>
 
-    <string name="onboarding_title">Set up Semantic Photo Search</string>
+    <string name="onboarding_title">Set up Hanin</string>
     <string name="onboarding_step">Step %1$d of %2$d</string>
     <string name="onboarding_back">Back</string>
     <string name="onboarding_continue">Continue</string>
@@ -230,7 +231,7 @@
     <string name="onboarding_import_dismiss">Dismiss</string>
 
     <string name="onboarding_photos_title">Media access</string>
-    <string name="onboarding_photos_body">Semantic Photo Search reads your photos and videos to build a search index on this device. It never changes, moves or deletes them.</string>
+    <string name="onboarding_photos_body">Hanin reads your photos and videos to build a search index on this device. It never changes, moves or deletes them.</string>
     <string name="onboarding_photos_full">Full Media access is granted.</string>
     <string name="onboarding_photos_partial">Selected photos and videos only. You can select more at any time.</string>
     <string name="onboarding_photos_none">Media access is needed to index and search your photos and videos.</string>
@@ -469,7 +470,7 @@
     <string name="about_title">About</string>
     <string name="about_version">Version %1$s (%2$d)</string>
     <string name="about_license_title">License</string>
-    <string name="about_gpl_notice">Semantic Photo Search is free software, licensed under the GNU General Public License v3.0 or later.</string>
+    <string name="about_gpl_notice">Hanin is free software, licensed under the GNU General Public License v3.0 or later.</string>
     <string name="about_gpl_link">Read the GNU GPL v3.0</string>
     <string name="about_source">Source code on GitHub</string>
     <string name="about_model_license_title">Model license</string>

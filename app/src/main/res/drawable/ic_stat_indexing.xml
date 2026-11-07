@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Slice 14.1: small-size Hanin mark (no halo, stroke 30 and dot radius 22 on the 200
+         grid, scaled by 0.11 and centred). White so the system tints it for the status bar. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4.85,9.03 C4.85,14.53 9.69,16.07 13.65,15.41 C17.17,14.77 18.93,12.33 19.15,8.59"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.3" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.44,7.49m-2.42,0a2.42,2.42 0,1 1,4.84 0a2.42,2.42 0,1 1,-4.84 0" />
+</vector>

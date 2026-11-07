@@ -1,10 +1,12 @@
-# Semantic Photo Search
+# Hanin
 
-Semantic Photo Search is an Android app that finds photos by describing them: you type what you
-are looking for and the app ranks your pictures by meaning rather than by file name or album. The
+Find photos and videos by describing them.
+
+Hanin is an Android app that finds the photos and videos on your phone by description: you type what
+you are looking for and the app ranks your media by meaning rather than by file name or album. The
 embeddings are computed on the phone with EmbeddingGemma 2 and LiteRT-LM; there are no accounts, no
-cloud and no analytics. Phase 1 is photos only, and the app requires a 64-bit ARM device running
-Android 13 or newer. The project is licensed under GPL-3.0.
+cloud and no analytics. Videos are optional and searched by frames, not by sound. It requires a
+64-bit ARM device running Android 13 or newer. The project is licensed under GPL-3.0.
 
 To build, install a JDK 21 and the Android SDK pieces listed in `scripts/setup-host.sh` (run
 `./scripts/setup-host.sh --check` to see what is missing), then run `./gradlew check` and one of
@@ -20,5 +22,9 @@ Release builds take `versionName`/`versionCode` from the latest `vX.Y.Z` Git tag
 tags (including a shallow clone whose tags were not fetched, or a source tarball with no `.git`)
 builds as `0.0.0-dev` with `versionCode 1`; such a development build cannot install over a release
 build, so use the debug or benchmark variant on a phone that already has a release. To build and
-publish a release, run `./scripts/release.sh X.Y.Z` with the `SPS_RELEASE_*` properties configured.
+publish a release, run `./scripts/release.sh X.Y.Z` with the `SPS_RELEASE_*` properties configured;
+the steps and the stable `hanin.apk` release asset are documented in `docs/release.md`.
 
+The app was renamed from "Semantic Photo Search" in slice 14. The Kotlin package and namespace stay
+`io.github.aymanmh.semanticphotosearch`; only the `applicationId` changed, so a phone with the old
+app must uninstall it and index once again.

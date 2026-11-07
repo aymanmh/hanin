@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Slice 14.1: hanin-mark-mono.svg geometry; the launcher tints this opaque layer. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30.36,48.74 C30.36,66.94 46.38,72.04 59.48,69.86 C71.13,68.04 76.95,59.66 77.68,47.29"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="8.74" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M53.66,37.46m-6.19,0a6.19,6.19 0,1 1,12.38 0a6.19,6.19 0,1 1,-12.38 0" />
+</vector>

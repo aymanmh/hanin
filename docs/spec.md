@@ -1,6 +1,9 @@
-# Semantic Photo Search: specification
+# Hanin: specification
 
 Single source of truth for **what** the app does and **why**. Merges `decisions-summary.md` (planning and benchmark spike) and `requirements-summary.md` (design interview, reviews, sustained benchmarks) as of 2026-10-22. Those two documents are now history and should not be given to a coding LLM.
+
+> **Rev. 5.0 (2026-11-07, slice 14):** the app was renamed from "Semantic Photo Search" to **Hanin**, subtitle "Find photos and videos by describing them". The user-facing name, launcher label, icon, About/onboarding header and documentation change; the Kotlin package and namespace stay `io.github.aymanmh.semanticphotosearch`, while `applicationId` becomes `io.github.aymanmh.hanin`. A development phone that had the old app must uninstall it and index once again (no public installs). New decision-log entries for the rename and the new ID. Help screen and 1.0.0 release are part of the same slice.
+>
 
 > **Rev. 2 (2026-10-22, after slice 1):** use cases live in `domain` against port interfaces (§5.1); a token-budget change unloads the engine (§5.2) and runs with indexing stopped (§10 rule 2). Details in `code-contracts.md` rev. 2.
 >
@@ -70,7 +73,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 ## 1. Product
 
 - Local-first Android app to search the photos and videos on the phone with natural language, using EmbeddingGemma 2 embeddings computed on the device. **No accounts, no cloud.** The only network use is the one-time model download from Hugging Face.
-- Open source, **GPL-3.0**. Distributed as an APK on GitHub releases, installed and updated through Obtainium. Not on Google Play or F-Droid. **Name: Semantic Photo Search.** Application ID: **`io.github.aymanmh.semanticphotosearch`** (permanent).
+- Open source, **GPL-3.0**. Distributed as an APK on GitHub releases, installed and updated through Obtainium. Not on Google Play or F-Droid. **Name: Hanin.** Application ID: **`io.github.aymanmh.hanin`** (renamed from `io.github.aymanmh.semanticphotosearch` in slice 14; the Kotlin package and namespace keep the old name).
 - Read-only: search and a viewer (swipe, zoom, share, "open with", "find similar"; videos play in-app from the matching moment). The app **never edits, moves or deletes** the user's files.
 - Videos are optional: the user chooses in onboarding (with a time estimate) and can change it in Settings. They are searched by frames, not by sound.
 
@@ -434,7 +437,7 @@ Mechanics (triggers, state machine, pause rules, MediaStore query, wipe guards):
 
 ## 11. Open items
 
-1. ~~App name and application ID~~ Resolved: Semantic Photo Search, `io.github.aymanmh.semanticphotosearch`.
+1. ~~App name and application ID~~ Resolved: **Hanin**, `io.github.aymanmh.hanin` (renamed in slice 14; dev phones uninstall the old app and re-index once).
 2. **Public evaluation set** and the calibration it enables (§9). The starting values ship as config defaults.
 3. ~~Base-model license~~ Resolved: Apache-2.0 (§4.8).
 4. ~~0.18.1 quick check~~ Resolved: passed on the S22 (E-1, 2026-10-24); numbers in Appendix A.5.
@@ -652,3 +655,5 @@ Source: the per-minute diagnostics log with patch 5.2's stage medians (read + pr
 | Failure-row retry signal | Size or `DATE_MODIFIED` also retries | Below 3 attempts the next run retries anyway; a skipped item retries only on a `GENERATION_MODIFIED` change, a reindex, or manual "Retry skipped". Size/date alone keep the row and do not retry a skipped item | MediaStore's generation is the documented change detector; a copy that leaves the generation unchanged is still the same item (13.6 B, current behaviour confirmed) |
 | Video estimate per-video term | Add a per-video extraction term (open item 14) | Keep 0.9 s/work unit with no per-video term | D-25 confirmed the estimate accurate on device (2026-11-05); the range already covers extraction |
 | Video info rows | Only the photo rows | Date, size, resolution, duration, path, "Opened at", "Frames indexed", then the index rows; the backend is the opened frame's | The frame that was opened is what find similar uses, so its backend is the informative one |
+| App name | Keep "Semantic Photo Search" | Rename to **Hanin**, subtitle "Find photos and videos by describing them", in thumbnails, launcher, About/onboarding and docs | Branding decision (2026-11-07); no public installs and the old name is not reserved |
+| Application ID | Keep `io.github.aymanmh.semanticphotosearch` | `io.github.aymanmh.hanin`; Kotlin package and namespace unchanged; keystore/alias unchanged; dev phone uninstalls the old app and indexes once | The new name owns the ID; no public installs, so the uninstall/re-index is accepted. Everything built from `${applicationId}` follows automatically; the hard-coded notification action, scripts and docs change by hand |

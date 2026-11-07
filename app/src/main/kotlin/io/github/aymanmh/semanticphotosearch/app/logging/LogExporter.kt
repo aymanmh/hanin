@@ -1,5 +1,5 @@
 /*
- * Semantic Photo Search
+ * Hanin
  * Copyright (C) 2026 aymanmh
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -68,6 +68,6 @@ class LogExporter
         private companion object {
             const val LOGS_DIRECTORY = "logs"
             const val EXPORTS_DIRECTORY = "exports"
-            const val ARCHIVE_NAME = "semantic-photo-search-logs.zip"
+            const val ARCHIVE_NAME = "hanin-logs.zip"
         }
     }

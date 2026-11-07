@@ -1,5 +1,5 @@
 /*
- * Semantic Photo Search
+ * Hanin
  * Copyright (C) 2026 aymanmh
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -140,7 +140,7 @@ object IndexingNotifications {
         val builder =
             NotificationCompat
                 .Builder(context, CHANNEL_INDEXING)
-                .setSmallIcon(R.drawable.ic_indexing)
+                .setSmallIcon(R.drawable.ic_stat_indexing)
                 .setContentTitle(context.getString(R.string.indexing_notification_title))
                 .setContentText(text)
                 .setSubText(subText)
@@ -177,7 +177,7 @@ object IndexingNotifications {
     fun worker(context: Context): Notification =
         NotificationCompat
             .Builder(context, CHANNEL_INDEXING)
-            .setSmallIcon(R.drawable.ic_indexing)
+            .setSmallIcon(R.drawable.ic_stat_indexing)
             .setContentTitle(context.getString(R.string.indexing_worker_title))
             .setContentText(context.getString(R.string.indexing_worker_text))
             .setOngoing(true)
@@ -218,7 +218,7 @@ object IndexingNotifications {
             }
         return NotificationCompat
             .Builder(context, CHANNEL_DONE)
-            .setSmallIcon(R.drawable.ic_indexing)
+            .setSmallIcon(R.drawable.ic_stat_indexing)
             .setContentTitle(context.getString(R.string.indexing_done_title))
             .setContentText(text)
             .setAutoCancel(true)
@@ -244,7 +244,7 @@ object IndexingNotifications {
             }
         return NotificationCompat
             .Builder(context, CHANNEL_DONE)
-            .setSmallIcon(R.drawable.ic_indexing)
+            .setSmallIcon(R.drawable.ic_stat_indexing)
             .setContentTitle(context.getString(title))
             .setContentText(context.getString(text))
             .setAutoCancel(true)

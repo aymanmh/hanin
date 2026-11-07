@@ -8,11 +8,11 @@ Excluded Folders behaviour). `benchmark` build unless a row says otherwise.
 Useful commands while reproducing:
 
 ```bash
-adb shell am get-standby-bucket io.github.aymanmh.semanticphotosearch
-adb shell dumpsys jobscheduler | grep -A12 io.github.aymanmh.semanticphotosearch
-adb shell am kill io.github.aymanmh.semanticphotosearch
+adb shell am get-standby-bucket io.github.aymanmh.hanin
+adb shell dumpsys jobscheduler | grep -A12 io.github.aymanmh.hanin
+adb shell am kill io.github.aymanmh.hanin
 adb shell settings put global always_finish_activities 1   # "Don't keep activities"; 0 to undo
-adb shell dumpsys activity services io.github.aymanmh.semanticphotosearch   # foregroundServiceType
+adb shell dumpsys activity services io.github.aymanmh.hanin   # foregroundServiceType
 ```
 
 ## Onboarding and permissions

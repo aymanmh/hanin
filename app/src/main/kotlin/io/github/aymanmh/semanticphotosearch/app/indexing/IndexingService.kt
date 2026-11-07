@@ -1,5 +1,5 @@
 /*
- * Semantic Photo Search
+ * Hanin
  * Copyright (C) 2026 aymanmh
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -322,7 +322,7 @@ class IndexingService : Service() {
 
     companion object {
         private const val ACTION_TOGGLE_PAUSE =
-            "io.github.aymanmh.semanticphotosearch.action.TOGGLE_PAUSE_INDEXING"
+            "io.github.aymanmh.hanin.action.TOGGLE_PAUSE_INDEXING"
         private const val EXTRA_TRIGGER = "trigger"
         private const val EXTRA_FORCE_NOW = "force_now"
 

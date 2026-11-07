@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Slice 14.1: hanin-mark.svg scaled by 0.364 and centred in the 108 dp adaptive-icon
+         foreground. Mark width ≈ 56 dp, inside the 66 dp safe zone. -->
+    <path
+        android:pathData="M53.66,30.55m-13.1,0a13.1,13.1 0,1 1,26.2 0a13.1,13.1 0,1 1,-26.2 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="53.66"
+                android:centerY="43.65"
+                android:gradientRadius="13.1"
+                android:type="radial">
+                <item
+                    android:color="#99FFD88A"
+                    android:offset="0" />
+                <item
+                    android:color="#00FFD88A"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M30.36,48.74 C30.36,66.94 46.38,72.04 59.48,69.86 C71.13,68.04 76.95,59.66 77.68,47.29"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="8.74">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="61.88"
+                android:endY="56.31"
+                android:startX="14.56"
+                android:startY="47.28"
+                android:type="linear">
+                <item
+                    android:color="#F4B266"
+                    android:offset="0" />
+                <item
+                    android:color="#E27D8E"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFE9B8"
+        android:pathData="M53.66,37.46m-6.19,0a6.19,6.19 0,1 1,12.38 0a6.19,6.19 0,1 1,-12.38 0" />
+</vector>

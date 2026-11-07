@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Semantic Photo Search
+# Hanin
 # Copyright (C) 2026 aymanmh
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-PACKAGE="io.github.aymanmh.semanticphotosearch.benchmark"
+PACKAGE="io.github.aymanmh.hanin.benchmark"
 APK="${1:-app/build/outputs/apk/benchmark/app-benchmark.apk}"
 ADB="${ADB:-adb}"
 
