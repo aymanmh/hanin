@@ -10,6 +10,12 @@ for design and review, and Deepseek V4.1-Flash-1017 for generating the code.
 
 Find photos and videos by describing them.
 
+
+
+https://github.com/user-attachments/assets/bc8581fb-210f-4195-8729-85b784f264b2
+
+
+
 Hanin is an Android app that finds the photos and videos on your phone by description: you type what
 you are looking for and the app ranks your media by meaning rather than by file name or album. The
 embeddings are computed on the phone with EmbeddingGemma 2 and LiteRT-LM; there are no accounts, no
