@@ -2,6 +2,12 @@
 
 ![Hanin app tile](docs/brand/hanin-app-tile.svg)
 
+
+This project is my (AI slop) experiment of using llms to code a porject from start to finish, I used Claude Opus 5.5 
+for design and review, and Deepseek V4.1-Flash-1017 for generating the code. 
+
+---
+
 Find photos and videos by describing them.
 
 Hanin is an Android app that finds the photos and videos on your phone by description: you type what
@@ -27,7 +33,3 @@ build, so use the debug or benchmark variant on a phone that already has a relea
 publish a release, run `./scripts/release.sh X.Y.Z` with the `SPS_RELEASE_*` properties configured;
 the steps and the stable `hanin.apk` release asset are documented in `docs/release.md`.
 
-The app was renamed from "Semantic Photo Search" in slice 14. The Kotlin package and namespace are
-`io.github.aymanmh.hanin` (moved in 14.5.4); the application ID is unchanged, so the published
-1.0.0 APK installs over the pre-publication 1.0.0 build in place. A phone with the pre-14 app
-(old application ID) must uninstall it and index once.

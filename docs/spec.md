@@ -103,7 +103,7 @@ The companion documents are more detailed than this one. If one disagrees with `
 - Kotlin + Jetpack Compose. **minSdk 33, targetSdk 36, compileSdk 37.**
 - **Phones only**, arm64-v8a only.
 - Test devices: **Galaxy S22** (Snapdragon 8 Gen 1, 8 GB, Android 16; the primary device) and **Galaxy S24+** (Exynos 2400, 12 GB). The Xperia XZ1 Compact was dropped (no GPU support, ~49 h first index).
-- Versions and build rules: `toolchain-versions.md` (AGP 9.4.0 with built-in Kotlin, Kotlin 2.4.21, KSP 2.3.12, Gradle 9.8.2, LiteRT-LM 0.19.1).
+- Versions and build rules: `toolchain-versions.md` (AGP 9.4.0 with built-in Kotlin, Kotlin 2.4.21, KSP 2.3.12, Gradle 9.8.2, LiteRT-LM 0.20.1).
 
 ---
 

@@ -107,7 +107,7 @@ coil = "3.6.2"
 telephoto = "0.19.0"
 media3 = "1.11.1"             # latest stable re-checked 2026-11-04; added by slice 13; :app only (video player)
 timber = "5.0.1"
-litertlm = "0.19.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
+litertlm = "0.20.1"           # 2026-10-20; fixes an EmbeddingGemma 2 ABI issue. Requires Kotlin 2.4.21
 
 # --- Tests (JVM only) ---
 junit = "4.13.2"

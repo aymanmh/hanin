@@ -143,7 +143,7 @@ data class Folder(val bucketId: Long, val name: String, val photoCount: Int, val
 data class EmbedderDescriptor(
     val modelId: String,             // "embeddinggemma-2-text-vision-440m"
     val runtime: String,             // "litert-lm"
-    val runtimeVersion: String,      // "0.19.1"
+    val runtimeVersion: String,      //
     val quantization: String,        // "bundle-" + first 12 hex chars of ModelArtifact.SHA256; changes whenever the model file changes
     val visionTokens: Int,           // 70 or 140
     val dims: Int,                   // 768
