@@ -3,8 +3,8 @@
 ![Hanin app tile](docs/brand/hanin-app-tile.svg)
 
 
-This project is my (AI slop) experiment of using llms to code a porject from start to finish, I used Claude Opus 5.5 
-for design and review, and Deepseek V4.1-Flash-1017 for generating the code. 
+
+This project is my (AI slop) experiment of using LLMs to code a project from start to finish; I used Claude Opus 5.5 for design and review and Deepseek V4.1-Flash-1017 for code generation.
 
 ---
 
